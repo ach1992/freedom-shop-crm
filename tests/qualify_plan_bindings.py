@@ -261,7 +261,7 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
         lambda value,verb:check_equal(sql(f"SELECT state FROM send_list WHERE id={value}").strip(),"4"))
     lifecycle("draft",preview(draft("segment",title="Fixture lifecycle saved draft",
         definition={"kind":"users","ids":[74002]}),"save"),("discard",),
-        lambda value,verb:check_equal(sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{value}'").strip(),"discarded"))
+        lambda value,verb:check_equal(sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{value}'").strip(),"0"))
     actual=ok(native(dict(operation="capabilities")))["contract"]["native_transitions"]
     assert covered=={k:set(v) for k,v in actual.items()},(covered,actual)
     print("NATIVE_TRANSITION_LIFECYCLE_PASS "+json.dumps({k:sorted(v) for k,v in covered.items()},sort_keys=True),flush=True)
