@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/dispatch.php';
 require_once __DIR__.'/owner_session.php';
 require_once __DIR__.'/owner_console.php';
+require_once __DIR__.'/update_state.php';
 
 // Convert native result objects for presentation only; never convert the
 // submitted typed request (empty JSON object identity must be preserved).
@@ -381,11 +382,28 @@ function growthOwnerResult(?array $result): string {
     }
     return $html.growthOwnerDetails('Response JSON',$result,true).'</section>';
 }
-function growthOwnerSettings(array $config,array $principal): string {
+function growthOwnerSettings(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
     $data=['username'=>$principal['name'],'capabilities'=>$principal['capabilities'],'instances'=>[]];
     foreach ($principal['instances'] as $key=>$binding)
         $data['instances'][$key]=['name'=>$config['instances'][$key]['name'],'native_coordination'=>$binding!==[]&&in_array('coordinate',$principal['capabilities'],true)];
-    return '<h1>Settings</h1><section><h2>Owner session</h2>'.growthOwnerFacts($data).'</section><section><h2>Updates</h2><p class="muted">Installed update controls are not available in this development slice.</p></section>';
+    $html='<h1>Settings</h1><section><h2>Owner session</h2>'.growthOwnerFacts($data).'</section><section><h2>Updates</h2>';
+    try {
+        $installed=$outcome['installed']??growthUpdateInstalled(dirname(__DIR__),$config);
+        $html.='<p><strong>'.growthOwnerEscape(growthOwnerLabel($installed['state'])).'</strong></p>';
+        if ($installed['state']==='unadopted') $html.='<p class="muted">No verified installed identity. Use the documented one-time local adoption before managed updates.</p>';
+        else {
+            $html.=growthOwnerFacts(array_intersect_key($installed,array_flip(['provenance','version','commit','runtime_sha256','adopted_at'])));
+            if (isset($installed['error'])) $html.=growthOwnerNotice($installed['error']['code'],true);
+            $html.=growthOwnerDetails('Installed verification',$installed);
+        }
+        if ($outcome!==null&&array_key_exists('available',$outcome)) {
+            $available=$outcome['available'];
+            if ($available===null) $html.=growthOwnerNotice('No newer published Stable release is available.');
+            else $html.='<h3>Available Stable '.growthOwnerEscape($available['version']).'</h3><p class="value">'.growthOwnerEscape($available['notes']).'</p>';
+        }
+    } catch(Throwable $e) {$html.=growthOwnerNotice(growthError($e,'update_status')['code'],true);}
+    return $html.growthOwnerPostStart($route,$csrf,'check_updates').'<button>Check for updates</button></form>'.
+        '<p class="muted">Checking is read-only. Managed activation and recovery are not available in this development slice.</p></section>';
 }
 function growthOwnerWebAction(array $config,array $principal,array $route,array $post): array {
     $action=$post['web_action']??null;
@@ -398,6 +416,7 @@ function growthOwnerWebAction(array $config,array $principal,array $route,array 
         }
         return [null,growthOwnerDispatch($config,$principal,$route['instance']??'',$q)];
     }
+    if ($action==='check_updates'&&$route['view']==='settings') return [null,growthUpdateCheck(dirname(__DIR__),$config)];
     if ($action==='import_request') {
         if (!is_string($post['import']??null)) throw new RuntimeException('owner_import_empty');
         return [growthOwnerConsoleImport($post['import'],array_intersect_key($post,array_flip(['command','method','instance']))),null];

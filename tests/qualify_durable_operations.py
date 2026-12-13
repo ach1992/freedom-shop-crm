@@ -87,6 +87,9 @@ def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
         b=sql("SHOW CREATE TABLE "+table,"durable_fresh")
         assert a==b,(table,a,b)
     assert not command(payload["source"]["database"],"apply",False)["ok"]
+    if (ROOT/"scripts/update.php").exists():
+        from qualify_update_adoption import qualify_update_adoption
+        qualify_update_adoption(work,env,cfg,payload,sql)
     assert before==(source_digest(),peer_digest())
     print("DURABLE_MIGRATION_PASS exact predecessor rows, partial DDL, repeated apply, fresh parity, CRM-only source isolation",flush=True)
 

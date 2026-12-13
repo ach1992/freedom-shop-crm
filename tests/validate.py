@@ -20,12 +20,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"scripts"))
 from runtime_package import git, runtime_members, member_digest, archive_contents
-UNITS = {"api_contract", "allocation", "economics", "intelligence", "pilot_outcomes", "planning_policy", "journeys", "purchased_volume", "analytics", "release_package"}
+UNITS = {"api_contract", "allocation", "economics", "intelligence", "pilot_outcomes", "planning_policy", "journeys", "purchased_volume", "analytics", "release_package", "update_package"}
 GROWTH = {"growth", "unit:allocation", "unit:economics", "unit:planning_policy", "unit:purchased_volume", "unit:analytics"}
 INTEL = {"intelligence", "unit:intelligence"}
 PILOT = {"pilot", "unit:pilot_outcomes", "unit:intelligence", "unit:planning_policy", "unit:journeys"}
 COORD = {"coordination"}
-ALL = GROWTH | INTEL | PILOT | COORD | {"package", "selector", "unit:api_contract", "unit:release_package"}
+ALL = GROWTH | INTEL | PILOT | COORD | {"package", "selector", "unit:api_contract", "unit:release_package", "unit:update_package"}
 # Full growth shares the cohort assertions, but the focused entry point
 # has its own initialization/early return and its own fixture environment.
 FOCUSED_SETUP_INPUTS = {
@@ -98,6 +98,12 @@ DOMAINS = {
     "src/durable_plans_native.php": COORD,
     "src/schema_migrations.php": ALL,
     "src/runtime_gate.php": ALL,
+    "src/update_package.php": {"unit:update_package"},
+    "src/update_releases.php": {"unit:update_package"},
+    "src/update_state.php": COORD | {"unit:update_package"},
+    "scripts/update.php": COORD | {"unit:update_package"},
+    "tests/qualify_update_adoption.py": COORD,
+    "tests/test_update_package.py": {"unit:update_package"},
     "scripts/migrate.php": ALL,
     "src/decision.php": ALL,
     "src/decision_native.php": GROWTH,

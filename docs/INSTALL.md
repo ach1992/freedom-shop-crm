@@ -93,7 +93,7 @@ The runner verifies actual schema definitions and recorded migration digests. It
 
 The migration runner does not change any Native database or grant privileges. Existing grants may need a separately approved CRM-only adjustment for applicable DDL and journal tables. Do not apply schema.sql over a historical installation as a substitute for migration. Preserve config and historical journal records. First gate initialization requires draining old, nonparticipating runtime processes and stopping affected ingress/CRM jobs until adoption is verified.
 
-The installation-local config/.crm-runtime directory is private and must be excluded from managed file replacement and HTTP access. Once initialized, the current API/CLI entrypoints use shared admission leases, inherited by Native children; maintenance takes an exclusive lease after draining current participants. PHP-FPM and CLI must use a compatible authorized filesystem account and the Linux inherited-descriptor contract must qualify on the target host. A pending marker retains failed maintenance identity for exact resume, not automatic reopening. Reconcile actual migration status and repeat the same approved maintenance operation; never remove the gate or pending marker to force traffic through a failed migration. The gate does not fence arbitrary external writers or old unadopted code. The installed managed-file updater and its adoption/recovery workflows are still under development.
+The installation-local config/.crm-runtime directory is private and must be excluded from managed file replacement and HTTP access. Once initialized, the current API/CLI entrypoints use shared admission leases, inherited by Native children; maintenance takes an exclusive lease after draining current participants. PHP-FPM and CLI must use a compatible authorized filesystem account and the Linux inherited-descriptor contract must qualify on the target host. A pending marker retains failed maintenance identity for exact resume, not automatic reopening. Reconcile actual migration status and repeat the same approved maintenance operation; never remove the gate or pending marker to force traffic through a failed migration. The gate does not fence arbitrary external writers or old unadopted code. The installed updater has release verification and current-runtime adoption/identity discovery; managed activation and recovery remain under development.
 
 ### Build release assets (development/maintainer)
 
@@ -102,6 +102,41 @@ For an exact trusted reviewed Git revision, use the shared committed runtime all
     python3 scripts/build_release.py --version v0.1.0 --revision HEAD --output /tmp/crm-release-build
 
 The version above is illustrative. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Actual release identity and installed verification remain separate work.
+
+### Installed identity and Stable discovery
+
+The installed-update foundation is available through the trusted local CLI:
+
+    php scripts/update.php config/config.json status
+    php scripts/update.php config/config.json check
+
+The status reads actual managed file hashes and CRM schema state after adoption.
+Check additionally reads the official public repository's Stable catalog. It
+does not install anything, execute an arbitrary URL, or require an API token.
+The Owner Settings page uses the same read-only check.
+
+For a manually installed copy of the exact current gate-capable runtime ZIP,
+retain the reviewed offline build manifest and its independently verified
+SHA-256. Quiesce the existing CRM ingress and writers for one-time adoption
+of a previously unadopted runtime. Verify the actual CRM schema is initialized
+and any required separately authorized migration has completed, then run:
+
+    php scripts/update.php config/config.json adopt /private/path/to/manifest.json MANIFEST_SHA256
+
+Adoption checks actual managed bytes, current migration definitions, the
+independent CRM schema and configured database identity before and under the
+existing maintenance gate. It records the verified migration ledger and a
+private installation identity. A manual build is identified by its commit and
+digest, not described as a published version. Do not adopt an older unverified
+runtime by supplying a manifest that does not match it. Replaying the same
+identity is safe; a conflicting identity is diagnosed without replacing it.
+
+The official release/package verifier binds the public repository, release ID,
+tag commit/tree, asset IDs, sizes, checksums and exact manifest members. It
+streams validated archive members into private staging; arbitrary package URLs
+and blind extraction are not part of the contract. Managed activation, adoption
+of older non-gate installations, official released adoption, detached progress
+and recovery are still being implemented; Check is not an Update button.
 
 ## Register and configure instances
 
