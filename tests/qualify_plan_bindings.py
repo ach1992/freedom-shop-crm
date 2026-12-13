@@ -1,0 +1,189 @@
+"""Qualify typed plan bindings through actual API/CLI and Native receipts.
+
+All records, data and dispatch admissions live in the owned disposable
+coordination database. No provider or delivery execution takes place.
+"""
+import copy
+import json
+import time
+import uuid
+from native_fixture import optional_insert_fields
+
+CRM="growth_coord_fixture"
+
+def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
+    def ok(result):
+        assert result["ok"],result
+        return result
+    def oid():return uuid.uuid4().hex
+    def draft(mode,**changes):
+        d=ok(native(dict(operation="prepare",mode=mode)))["draft"]
+        d.update(changes)
+        return d
+    def preview(d,action="activate",**fields):
+        return dict(operation="preview",action=action,operation_id=oid(),draft=d,**fields)
+    def registry(kind,record_id,record):
+        return dict(operation="registry",action="preview",kind=kind,operation_id=oid(),
+                    record_id=record_id,change="upsert",record=record)
+    def step(q,*bindings,depends=()):
+        # Each binding references an earlier stable operation, not its
+        # actual ID (which is only learned from the retained receipt).
+        deps=list(dict.fromkeys([*(x["operation_id"] for x in depends),*(src["operation_id"] for src,_ in bindings)]))
+        return dict(operation_id=q["operation_id"],request=q,depends_on=deps,
+                    bindings=[{"from":src["operation_id"],"target":target} for src,target in bindings])
+    def execute(i,via_cli=False,ok_expected=True):
+        q=dict(action="execute",operation_id=i["operation_id"],revision=i["revision"],approval=i["approval"])
+        r=(cli if via_cli else operation)(q)
+        assert r["ok"]==ok_expected,r
+        return r["intent"] if ok_expected else r
+    def inspect_step(plan,q):
+        return next(x for x in plan["steps"] if x["operation_id"]==q["operation_id"])
+    def intent(plan,q):
+        i=inspect_step(plan,q)["intent"]
+        assert i is not None,(q,inspect_step(plan,q))
+        return i
+    def receipt(q):
+        return ok(operation(dict(action="inspect",operation_id=q["operation_id"])))["intent"]["receipt"]
+    def start_plan(title,steps):
+        q=dict(action="plan_prepare",plan_id=oid(),title=title,steps=steps)
+        before=(source_digest(),peer_digest())
+        count=sql("SELECT COUNT(*) FROM growth_operation",CRM)
+        p=ok(operation(q))["plan"]
+        assert p["completed_steps"]==0 and all(s["intent"] is None for s in p["steps"])
+        assert (source_digest(),peer_digest())==before
+        assert sql("SELECT COUNT(*) FROM growth_operation",CRM)==count
+        return p
+    def observe(p):
+        return ok(operation(dict(action="plan_inspect",plan_id=p["plan_id"])))["plan"]
+    def advance(p,via_cli=False):
+        before=(source_digest(),peer_digest())
+        q=dict(action="plan_continue",plan_id=p["plan_id"],revision=p["revision"])
+        result=ok((cli if via_cli else operation)(q))["plan"]
+        assert (source_digest(),peer_digest())==before
+        return result
+    def corrupt_receipt(producer,expression,check):
+        # Synthetic journal integrity fault; retain and restore exact
+        # original receipt, without changing any Native business data.
+        key=producer["operation_id"]
+        raw=sql(f"SELECT HEX(result) FROM growth_operation WHERE operation_id='{key}'",CRM).strip()
+        assert raw and all(c in "0123456789ABCDEFabcdef" for c in raw),raw
+        sql(f"UPDATE growth_operation SET result={expression} WHERE operation_id='{key}'",CRM)
+        try:check()
+        finally:sql(f"UPDATE growth_operation SET result=UNHEX('{raw}') WHERE operation_id='{key}'",CRM)
+    def denied_binding(p,q,code):
+        before=(source_digest(),peer_digest())
+        item=inspect_step(observe(p),q)
+        assert item["state"]=="review_required" and item["error"]["code"]==code,item
+        i=item["intent"];assert i is not None and "execute" not in i["available_actions"],item
+        direct=ok(operation(dict(action="inspect",operation_id=q["operation_id"])))["intent"]
+        assert direct["dependency_error"]["code"]==code and "execute" not in direct["available_actions"],direct
+        r=execute(direct,ok_expected=False)
+        assert r["error"]["code"]==code,r
+        assert (source_digest(),peer_digest())==before
+
+    now=int(time.time());peer_before=peer_digest()
+    uc,uv=optional_insert_fields(sql,"users",refcode="'0'")
+    # Independent fresh fixture cohort, with known exact manual arms and
+    # a separate eligible allocation pair.
+    for uid in (74001,74002,74003,74004):
+        sql(f"INSERT INTO users(userid,name,username,date,first_start,marketing_consent,marketing_revision,marketing_changed_at{uc}) "
+            f"VALUES ({uid},'Fixture plan binding','fixture','{now-1600*86400}','sent',1,1,UTC_TIMESTAMP(6){uv})")
+        if uid>=74003:
+            sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) "
+                f"VALUES ('plan-binding-{uid}',{uid},'BUY_SUB',7,2,100,{now-1555*86400},'approved')")
+    prop=registry("proposal","plan-binding-proposal",dict(behaviors=["single"],min_elapsed_days_exclusive=1554,max_elapsed_days_inclusive=1556))
+    alloc=dict(operation="allocation",action="preview",operation_id=oid(),proposal_id=None,
+               campaign_id="plan-binding-allocation",seed="synthetic-binding",treatment_basis_points=5000,
+               measurement_end=now+86400)
+    econ=registry("economics","plan-binding-economics",dict(route="standard",proposal_id=None))
+    unbound=registry("measurement",None,dict(start=now-60,admission_days=1,
+        primary_endpoint="unique_positive_completed_buy",scope_server_ids=None,binding="unbound"))
+    reserve=registry("reservation","plan-binding-manual",dict(treatment=[74001],control=[74002],measurement_end=now+86400))
+    seg=draft("segment",title="Fixture binding scope",definition={"kind":"users","ids":[74001]})
+    save=preview(copy.deepcopy(seg),"save")
+    apply=preview(dict(seg,title="Fixture binding applied scope"),"apply",saved_key=None,saved_revision=None)
+    campaign=draft("campaign",title="Fixture binding campaign",amount=15,type="percent",start=now-60,end=now+86400,schedule_changed=True)
+    campaign["config"]["segments"]=[None]
+    promotion=preview(campaign)
+    b=draft("broadcast",title="Fixture binding dispatch",group=None,tracking=3600,attribution=7200)
+    b["content"].update(type="text",text="Synthetic fixture offer",text_html="Synthetic fixture offer")
+    dispatch=preview(copy.deepcopy(b))
+    m=registry("measurement",None,dict(start=now-60,admission_days=1,
+        primary_endpoint="unique_positive_completed_buy",scope_server_ids=None,binding="manual",rule_id=None,broadcast_id=None))
+    j=registry("journey",None,dict(original_broadcast_id=None,rule_id=None,occurrences=[]))
+    p=start_plan("Fixture receipt binding end-to-end",[
+        step(prop),step(alloc,(prop,"proposal_id")),step(econ,(prop,"record.proposal_id")),
+        step(unbound,(alloc,"record_id")),step(reserve),step(save),
+        step(apply,(save,"saved_key"),(save,"saved_revision")),
+        step(promotion,(apply,"draft.config.segments.0")),
+        step(dispatch,(apply,"draft.group")),
+        step(m,(reserve,"record_id"),(promotion,"record.rule_id"),(dispatch,"record.broadcast_id")),
+        step(j,(reserve,"record_id"),(promotion,"record.rule_id"),(dispatch,"record.original_broadcast_id"),depends=(m,)),
+    ])
+    p=advance(p,True)
+    for q in (prop,reserve,save):
+        assert intent(p,q)["state"]=="ready",inspect_step(p,q)
+        execute(intent(p,q),via_cli=q is save)
+    p=advance(p)
+    assert intent(p,alloc)["request"]["proposal_id"]==prop["record_id"]
+    assert intent(p,econ)["request"]["record"]["proposal_id"]==prop["record_id"]
+    sr=receipt(save)
+    assert intent(p,apply)["request"]["saved_key"]==sr["working_key"]
+    assert intent(p,apply)["request"]["saved_revision"]==sr["revision"]
+    corrupt_receipt(prop,"JSON_SET(result,'$.record_id','fixture-wrong-record')",
+                    lambda:denied_binding(p,alloc,"plan_reference_type_mismatch"))
+    corrupt_receipt(save,"JSON_SET(result,'$.revision',REPEAT('f',32))",
+                    lambda:denied_binding(p,apply,"plan_reference_type_mismatch"))
+    p=advance(p)
+    for q in (alloc,econ,apply):
+        committed=execute(intent(p,q),via_cli=q is alloc)
+        assert committed["state"]==("native_committed" if q is apply else "crm_committed"),committed
+    assert receipt(alloc)["record"]["assigned"]=={"treatment":1,"control":1},receipt(alloc)
+    sid=receipt(apply)["id"]
+    p=advance(p,True)
+    assert intent(p,promotion)["request"]["draft"]["config"]["segments"]==[sid]
+    assert intent(p,dispatch)["request"]["draft"]["group"]=="seg_"+str(sid)
+    assert intent(p,unbound)["request"]["record_id"]==alloc["campaign_id"]
+    for q in (unbound,promotion,dispatch):
+        i=intent(p,q);assert i["state"]=="ready",i
+        execute(i,via_cli=q is dispatch)
+    pr,dr=receipt(promotion),receipt(dispatch)
+    p=advance(p)
+    mi=intent(p,m)
+    assert mi["state"]=="ready",mi
+    assert mi["request"]["record_id"]==reserve["record_id"] and mi["request"]["record"]["rule_id"]==pr["id"]
+    assert mi["request"]["record"]["broadcast_id"]==dr["id"]
+    # Independent committed results remain visible on the same plan.
+    corrupt_receipt(promotion,"JSON_SET(result,'$.revision',REPEAT('f',32))",
+                    lambda:denied_binding(p,m,"plan_reference_type_mismatch"))
+    execute(mi)
+    p=advance(p,True)
+    ji=intent(p,j);assert ji["state"]=="ready",ji
+    assert ji["request"]["record"]["original_broadcast_id"]==dr["id"] and ji["request"]["record"]["rule_id"]==pr["id"]
+    execute(ji,via_cli=True)
+    p=observe(p);assert p["state"]=="completed" and p["completed_steps"]==p["total_steps"],p
+    def retained_after_mismatch():
+        q=observe(p);item=inspect_step(q,m)
+        assert q["state"]=="completed" and item["state"]=="crm_committed" and item["intent"]["receipt"]==receipt(m),item
+        assert item["error"]["code"]=="plan_reference_type_mismatch",item
+    corrupt_receipt(promotion,"JSON_SET(result,'$.revision',REPEAT('f',32))",retained_after_mismatch)
+    assert advance(observe(p))==observe(p)
+    # Distinguish a scheduled Native rule from a campaign promotion, even
+    # if their numeric IDs happen to collide. Independent valid branch
+    # materializes and executes while a wrong binding remains review-required.
+    scheduled=copy.deepcopy(b);scheduled["title"]="Fixture binding scheduled rule";scheduled["group"]="seg_"+str(sid)
+    scheduled["schedule"]={"mode":"schedule","start_at":now+3600,"period_seconds":0,"grace_seconds":600,"cooldown_seconds":0}
+    rule=preview(scheduled)
+    pause=dict(operation="transition",action="preview",mode="broadcast",transition="pause",operation_id=oid(),id=None)
+    wrong=registry("measurement",reserve["record_id"],dict(m["record"],broadcast_id=dr["id"]))
+    p2=start_plan("Fixture incompatible receipt type",[
+        step(rule),step(pause,(rule,"id")),step(wrong,(rule,"record.rule_id"))])
+    p2=advance(p2);execute(intent(p2,rule));p2=advance(p2,True)
+    wrong_step=inspect_step(p2,wrong)
+    assert wrong_step["state"]=="review_required" and wrong_step["error"]["code"]=="plan_reference_type_mismatch" and wrong_step["intent"] is None,wrong_step
+    assert intent(p2,pause)["request"]["id"]==receipt(rule)["id"]
+    execute(intent(p2,pause))
+    p2=observe(p2)
+    assert p2["state"]=="in_progress" and p2["completed_steps"]==2 and inspect_step(p2,wrong)["state"]=="review_required",p2
+    assert peer_digest()==peer_before
+    print("PLAN_RECEIPT_BINDINGS_PASS actual proposal/allocation/economics/reservation, draft save/apply, segment/promotion/dispatch, manual measurement/journey, scheduled rule/pause, identity faults, retained commits and independent branch",flush=True)

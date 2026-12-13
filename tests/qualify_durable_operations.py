@@ -428,6 +428,8 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert not operation(dict(action="plan_list",state="invalid"))["ok"]
         assert not ok(operation(dict(action="plan_list"),instance="peer"))["items"]
         print("DURABLE_PLAN_PASS reserved identities, no-effect preparation, typed receipt resolution, missing input, independent branches, same-actor FPM/CLI handoff, lost receipt blocking/reconciliation and completed replay",flush=True)
+        from qualify_plan_bindings import qualify_plan_bindings
+        qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest)
         # An existing client still supplies the exact reviewed full payload
         # and receives the original receipt shape, but no new direct effect
         # bypasses the durable lifecycle. A newer client can inspect/reconcile.

@@ -176,6 +176,7 @@ function growthOwnerOperationPage(array $config,array $principal,array $route,st
         '<p><strong>'.growthOwnerEscape(growthOwnerLabel($i['state'])).'</strong> &middot; '.growthOwnerEscape($instance).'</p>';
     if ($outcome!==null) $html.=growthOwnerNotice(($outcome['ok']??false)?'Request processed. Review the current operation state.':growthOwnerError($outcome),!($outcome['ok']??false));
     if ($i['last_error']!==null) $html.=growthOwnerNotice(growthOwnerError(['intent'=>$i]),true);
+    if (isset($i['dependency_error'])) $html.=growthOwnerNotice('Plan dependency: '.growthOwnerError(['error'=>$i['dependency_error']]),true);
     if ($i['state']==='uncertain') $html.=growthOwnerNotice('The outcome is unconfirmed. Reconcile evidence before deciding whether to retry.');
     $html.='<p class="muted">'.growthOwnerEscape('Updated: '.$i['updated_at'].' UTC').'</p>';
     if ($i['receipt']!==null) $html.=growthOwnerNotice('A recorded commit is not proof of downstream delivery, payment or Telegram acknowledgment.');

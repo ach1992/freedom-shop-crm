@@ -28,6 +28,18 @@ function growthIntentRow(mysqli $crm,array $ctx,string $id,int $owner): array {
     growthOpRecordOwner($row,$ctx,$owner);
     return $row;
 }
+/** Available actions reflect the same receipt admission check used by
+ * execution. This observation is advisory; admission rechecks it. */
+function growthIntentScopedView(mysqli $crm,array $ctx,array $row,int $owner,bool $observeLease=true): array {
+    $intent=growthIntentView($crm,$row,$observeLease);
+    if ($intent['plan_id']!==null&&array_intersect($intent['available_actions'],['execute','retry'])) {
+        try {growthPlanCheckExecution($crm,$ctx,$row,$owner);}
+        catch(Throwable $e) {
+            return growthPlanDependencyView($intent,growthOpError($e,'plan_resolution'));
+        }
+    }
+    return $intent;
+}
 function growthIntentStoredRequest(array $row): array {
     if ($row['intent_payload']===null) throw new DomainException('intent_request_unavailable');
     // The original typed JSON shape is retained, including empty objects.
@@ -66,7 +78,7 @@ function growthIntentPreview(mysqli $crm,mysqli $db,array $ctx,array $row,int $o
 }
 function growthIntentStorePreview(mysqli $crm,array $ctx,array $row,int $owner,?array $preview,?string $approval,?array $error): array {
     growthJournalWritePreview($crm,$row,$preview,$approval,$error);
-    return growthIntentView($crm,growthIntentRow($crm,$ctx,$row['operation_id'],$owner),false);
+    return growthIntentScopedView($crm,$ctx,growthIntentRow($crm,$ctx,$row['operation_id'],$owner),$owner,false);
 }
 function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
     $limit=$q['limit']??20;$take=$limit===PHP_INT_MAX?$limit:$limit+1;
@@ -126,7 +138,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
     if (str_starts_with($q['action'],'plan_')) return growthPlanDispatch($crm,$db,$ctx,$q,$owner,$now);
     if ($q['action']==='list') return growthIntentList($crm,$ctx,$q,$owner);
     $id=$q['operation_id'];$ctx['_durable_intent']=$id;
-    if ($q['action']==='inspect') return ['ok'=>true,'intent'=>growthIntentView($crm,growthIntentRow($crm,$ctx,$id,$owner))];
+    if ($q['action']==='inspect') return ['ok'=>true,'intent'=>growthIntentScopedView($crm,$ctx,growthIntentRow($crm,$ctx,$id,$owner),$owner)];
     return growthOpLease($crm,$id,function()use($crm,$db,$ctx,$q,$id,$owner,$now) {
         if ($q['action']==='prepare') {
             $request=$q['request'];$digest=growthIntentDigest($request);
@@ -135,20 +147,20 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
                 growthOpRecordOwner($row,$ctx,$owner);
                 if (!growthIntentExplicit($row)||!hash_equals($row['request_sha256'],$digest))
                     throw new DomainException('operation_identity_conflict');
-                return ['ok'=>true,'intent'=>growthIntentView($crm,$row,false)];
+                return ['ok'=>true,'intent'=>growthIntentScopedView($crm,$ctx,$row,$owner,false)];
             }
             $row=growthIntentInsert($crm,$ctx,$q,$owner);
             return ['ok'=>true,'intent'=>growthIntentPreview($crm,$db,$ctx,$row,$owner,$now)];
         }
         $row=growthIntentRow($crm,$ctx,$id,$owner);
         if ($q['action']==='reconcile') {
-            if (growthIntentPending($row)) return ['ok'=>true,'intent'=>growthIntentView($crm,$row,false)];
+            if (growthIntentPending($row)) return ['ok'=>true,'intent'=>growthIntentScopedView($crm,$ctx,$row,$owner,false)];
             $attempt=growthIntentAttemptStart($crm,$ctx,$row,'reconcile');
             try {$result=growthOpRecoverOrRetry($crm,$db,$ctx,['operation'=>'recover','operation_id'=>$id],$owner,$now);}
             catch (Throwable $e) {$result=['ok'=>false,'error'=>growthOpError($e,'intent_reconcile')];}
             $latest=growthIntentRow($crm,$ctx,$id,$owner);
             growthIntentAttemptFinish($crm,$attempt,$latest,$result);
-            return ['ok'=>$result['ok'],'intent'=>growthIntentView($crm,$latest,false),'outcome'=>$result];
+            return ['ok'=>$result['ok'],'intent'=>growthIntentScopedView($crm,$ctx,$latest,$owner,false),'outcome'=>$result];
         }
         if (!growthIntentExplicit($row)||!hash_equals($row['intent_revision'],$q['revision']))
             throw new DomainException('intent_revision_conflict');
@@ -160,7 +172,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
             if (!growthIntentPending($row)) throw new DomainException('intent_already_admitted');
             if ($row['intent_state']!=='cancelled')
                 growthStatement($crm,'UPDATE growth_operation SET intent_state=\'cancelled\',intent_updated_at=UTC_TIMESTAMP(6) WHERE operation_id=?','s',[$id])->close();
-            return ['ok'=>true,'intent'=>growthIntentView($crm,growthIntentRow($crm,$ctx,$id,$owner),false)];
+            return ['ok'=>true,'intent'=>growthIntentScopedView($crm,$ctx,growthIntentRow($crm,$ctx,$id,$owner),$owner,false)];
         }
         if (!is_string($row['approval_sha256'])||!hash_equals($row['approval_sha256'],$q['approval']))
             throw new DomainException('intent_approval_conflict');
@@ -168,7 +180,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
         if ($row['result']!==null) {
             // A duplicate execute acknowledges the existing receipt, never
             // repeats a committed mutation or changes executor evidence.
-            return ['ok'=>true,'intent'=>growthIntentView($crm,$row,false)];
+            return ['ok'=>true,'intent'=>growthIntentScopedView($crm,$ctx,$row,$owner,false)];
         }
         if ($q['action']==='execute'&&$row['intent_state']!=='ready')
             throw new DomainException($row['intent_state']==='admitted'?'intent_reconcile_required':'intent_preview_required');
@@ -194,6 +206,6 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
             'sss',[$state,$error===null?null:growthJson($error),$id])->close();
         $latest=growthIntentRow($crm,$ctx,$id,$owner);
         growthIntentAttemptFinish($crm,$attempt,$latest,$result);
-        return ['ok'=>$result['ok'],'intent'=>growthIntentView($crm,$latest,false),'outcome'=>$result];
+        return ['ok'=>$result['ok'],'intent'=>growthIntentScopedView($crm,$ctx,$latest,$owner,false),'outcome'=>$result];
     });
 }

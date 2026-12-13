@@ -436,7 +436,7 @@ function growthApiIntentSchemas(): array {
     }
     $schema=static fn($action,$fields,$required)=>growthApiObject(['action'=>growthApiEnum([$action])]+$fields,['action',...$required]);
     $bindings=growthApiList(growthApiObject(['from'=>$id,'target'=>['type'=>'string',
-        'description'=>'Explicit null field in the typed request. Supported targets: transition.id or saved_key (target name id or saved_key), draft.group, draft.config.segments.N, saved_key/saved_revision, allocation.proposal_id (target proposal_id), and registry record_id or supported record reference fields.']],['from','target']));
+        'description'=>'Explicit null field in the typed request. Supported targets: transition.id or saved_key (target name id or saved_key), draft.group, draft.config.segments.N, saved_key/saved_revision, allocation.proposal_id (target proposal_id), and registry record_id (reservation), record.proposal_id (economics), record.rule_id (campaign promotion), record.automation_id (measurement broadcast rule), record.broadcast_id (measurement dispatch), or record.original_broadcast_id (journey dispatch).']],['from','target']));
     $template=['type'=>'object','description'=>'Existing typed mutation preview with matching operation_id. Explicit null slots may be filled only by supported receipt bindings; all other fields use the same preview contract.'];
     $step=growthApiObject(['operation_id'=>$id,'request'=>$template+['nullable'=>true],
         'depends_on'=>growthApiList($id),'bindings'=>$bindings,'missing_input'=>['type'=>'string',

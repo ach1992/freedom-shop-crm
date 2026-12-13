@@ -55,17 +55,25 @@ function growthPlanReserve(mysqli $crm,array $ctx,array $q,int $owner): array {
     }
     return growthPlanRow($crm,$ctx,$id,$owner);
 }
-function growthPlanReceiptValue(array $row,string $kind): mixed {
+/** Resolve a reference only from the recorded receipt of the actual
+ * producer. A syntactically valid value from the wrong ID space, revision
+ * or CRM record is not proof of the intended output. */
+function growthPlanReceiptValue(array $row,string $kind,?string $draftMode=null): mixed {
     if ($row['result']===null) throw new DomainException('plan_dependency_unconfirmed');
     $receipt=json_decode($row['result'],true,512,JSON_THROW_ON_ERROR);
     if (in_array($kind,['proposal_record_id','reservation_record_id'],true)) {
         $expected=$kind==='proposal_record_id'?'proposal':'reservation';
         $value=$receipt['record_id']??null;
-        if ($row['domain']==='crm'&&($receipt['kind']??null)===$expected&&($receipt['change']??null)==='upsert'&&
-            is_string($value)&&$value!=='') return $value;
+        if ($row['domain']==='crm'&&$row['mode']===$expected&&$row['result_kind']===$expected&&
+            $row['operation_action']==='upsert'&&($receipt['kind']??null)===$expected&&
+            ($receipt['change']??null)==='upsert'&&($receipt['source_id']??null)===$row['source_id']&&
+            is_string($value)&&$value!==''&&$row['record_key']===hash('sha256',$value)) return $value;
     } elseif ($kind==='draft_key'||$kind==='draft_revision') {
-        $field=$kind==='draft_key'?'working_key':'revision';$value=$receipt[$field]??null;
-        if ($row['domain']==='native'&&($receipt['kind']??null)==='draft'&&growthIntentId($value)) return $value;
+        if ($row['domain']==='native'&&$row['operation_action']==='save'&&$row['result_kind']==='draft'&&
+            ($draftMode===null||$row['mode']===$draftMode)&&($receipt['kind']??null)==='draft'&&
+            growthIntentId($receipt['working_key']??null)&&growthIntentId($receipt['revision']??null)&&
+            $receipt['working_key']===$row['working_key']&&$receipt['revision']===$row['working_revision'])
+            return $receipt[$kind==='draft_key'?'working_key':'revision'];
     } else {
         $expected=match($kind) {
             'segment_id','segment_group'=>['segment','segment'],
@@ -74,10 +82,28 @@ function growthPlanReceiptValue(array $row,string $kind): mixed {
             default=>throw new DomainException('plan_reference_type_invalid')
         };
         $value=$receipt['id']??null;
-        if ($row['domain']==='native'&&$row['mode']===$expected[0]&&($receipt['kind']??null)===$expected[1]&&
+        if ($row['domain']==='native'&&$row['mode']===$expected[0]&&$row['result_kind']===$expected[1]&&
+            in_array($row['operation_action'],['apply','activate'],true)&&($receipt['kind']??null)===$expected[1]&&
+            growthIntentId($receipt['revision']??null)&&$receipt['revision']===$row['working_revision']&&
             is_int($value)&&$value>0) return $kind==='segment_group'?'seg_'.$value:$value;
     }
     throw new DomainException('plan_reference_type_mismatch');
+}
+/** Both preview materialization and execution use the same resolver.
+ * Native draft keys/revisions must refer to the requested working mode.
+ * Actual draft freshness and authority still belong to Native. */
+function growthPlanResolveRequest(stdClass $step,array $records): array {
+    $mode=($step->request->operation??null)==='preview'?($step->request->draft->mode??null):null;
+    return growthPlanRequest($step,fn($from,$kind)=>growthPlanReceiptValue($records[$from],$kind,$mode));
+}
+/** Present the existing execution admission condition, without replacing
+ * a retained intent state/attempt error or concealing a committed receipt. */
+function growthPlanDependencyView(array $intent,?array $error): array {
+    if ($error!==null&&array_intersect($intent['available_actions'],['execute','retry'])) {
+        $intent['dependency_error']=$error;
+        $intent['available_actions']=array_values(array_diff($intent['available_actions'],['execute','retry']));
+    }
+    return $intent;
 }
 function growthPlanInspect(mysqli $crm,mysqli $db,array $ctx,array $row,int $owner,int $now,bool $materialize=false): array {
     $definition=growthPlanDefinitionFromRow($row);$ctx['_plan_id']=$row['plan_id'];
@@ -94,7 +120,7 @@ function growthPlanInspect(mysqli $crm,mysqli $db,array $ctx,array $row,int $own
         $error=null;$intent=null;
         if ($step->request!==null&&!$blocked) {
             try {
-                $q=growthPlanRequest($step,fn($from,$kind)=>growthPlanReceiptValue($records[$from],$kind));
+                $q=growthPlanResolveRequest($step,$records);
                 if ($record!==null&&(!growthIntentExplicit($record)||!hash_equals($record['request_sha256'],growthIntentDigest($q['request']))))
                     throw new DomainException('plan_step_identity_conflict');
                 if ($record===null&&$materialize) {
@@ -103,12 +129,16 @@ function growthPlanInspect(mysqli $crm,mysqli $db,array $ctx,array $row,int $own
                 }
             } catch(Throwable $e) {$state='review_required';$error=growthOpError($e,'plan_resolution');}
         }
-        if ($record!==null&&$error===null) {
-            // A stored intent can be inspected even after an upstream receipt
-            // becomes unavailable; do not claim it is newly eligible.
-            $intent=growthIntentView($crm,$record);
-            $state=$blocked&&$record['result']===null?'dependency_pending':$intent['state'];
-            if ($record['result']!==null) $completed++;
+        if ($record!==null) {
+            // Keep the actual retained intent and committed outcome visible
+            // even when an earlier binding can no longer be resolved.
+            $intent=growthPlanDependencyView(growthIntentView($crm,$record),
+                $error??($blocked?['stage'=>'plan_resolution','code'=>'plan_dependency_unconfirmed']:null));
+            if ($record['result']!==null) {
+                $completed++;
+                $state=$intent['state'];
+            } elseif ($error===null)
+                $state=$blocked?'dependency_pending':$intent['state'];
         }
         $records[$id]=$record;
         $steps[]=['operation_id'=>$id,'state'=>$state,'blocked_by'=>$blocked,'error'=>$error,'intent'=>$intent];
@@ -131,7 +161,7 @@ function growthPlanCheckExecution(mysqli $crm,array $ctx,array $row,int $owner):
             $records[$dep]=growthIntentRow($crm,$ctx,$dep,$owner);
             if ($records[$dep]['result']===null) throw new DomainException('plan_dependency_unconfirmed');
         }
-        $request=growthPlanRequest($step,fn($from,$kind)=>growthPlanReceiptValue($records[$from],$kind));
+        $request=growthPlanResolveRequest($step,$records);
         if (!hash_equals($row['request_sha256'],growthIntentDigest($request['request'])))
             throw new DomainException('plan_step_identity_conflict');
         return;
