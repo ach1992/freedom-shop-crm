@@ -479,7 +479,8 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
                      saved_key=key,saved_revision=saved["receipt"]["revision"])
         before_private=(source_digest(),peer_digest())
         attempt=operation(dict(action="prepare",request=private),token=DENIED)
-        assert not attempt["ok"] or attempt["intent"]["state"]=="review_required",attempt
+        assert not attempt["ok"] or (attempt["intent"]["state"] in ("prepared","review_required") and
+            attempt["intent"]["approval"] is None and attempt["intent"]["last_error"] is not None),attempt
         assert (source_digest(),peer_digest())==before_private
         assert not operation(dict(action="inspect",operation_id=saved["operation_id"]),token=DENIED)["ok"]
         print("DISTINCT_ACTOR_REVIEW_PASS explicit unapplied cancellation and fresh authorized input, actor-specific approval/receipt, shared-object Native edit, actor-private draft denial",flush=True)

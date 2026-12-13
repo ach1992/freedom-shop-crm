@@ -359,7 +359,8 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
     for changes in ({"broadcast_id":template},{"template_id":dispatch_id},{"start":start+1}):
         bad=registry("measurement",reserve2["record_id"],dict(record,**changes))
         r=operation(dict(action="prepare",request=bad))
-        assert not r["ok"] or r["intent"]["state"]=="review_required",r
+        assert not r["ok"] or (r["intent"]["state"] in ("prepared","review_required") and
+            r["intent"]["approval"] is None and r["intent"]["last_error"] is not None),r
         assert not sql("SELECT m.campaign_key FROM growth_campaign_measurement m JOIN growth_campaign_reservation r USING(campaign_key) "
                        "WHERE r.campaign_id='plan-binding-scheduled'",CRM).strip()
         assert (source_digest(),peer_digest())==after
