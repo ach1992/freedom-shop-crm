@@ -43,25 +43,7 @@ try {
     // Check the selected release's actual schema definitions and registered
     // independent CRM database. Never run DDL against Native.
     $schema=growthUpdateSchemaStatus($config,$manifest,$mode==='migrate');
-    if ($mode==='inspect') {
-        // Use existing Native compiler/schema contracts with a read-only
-        // source connection, rather than requiring a named Native version.
-        foreach ($config['instances'] as $key=>$instance) {
-            $source=growthConnect($instance['source']);
-            try {
-                $source->query('START TRANSACTION READ ONLY');
-                $now=(int)growthOne($source,'SELECT UNIX_TIMESTAMP() AS epoch')['epoch'];
-                $bundle=growthBundle('generate_lifecycle_review_sql.php',$instance['native_root'],$now);
-                growthSchemaIdentity($source,$bundle['queries']);
-                foreach ($bundle['queries'] as $sql) {
-                    if (!is_string($sql)) throw new RuntimeException('update_native_query_invalid');
-                    $plan=$source->query('EXPLAIN '.$sql);
-                    $plan->free();
-                }
-                growthNativeIdentity([$bundle],$instance['native_root']);
-            } finally {$source->close();}
-        }
-    }
+    if ($mode==='inspect') growthUpdateNativePreflight($config);
     $result=['ok'=>true,'schema'=>$schema,'runtime_sha256'=>$manifest['runtime_sha256']];
     if ($mode==='verify') {
         foreach ($schema as $item) if ($item['state']!=='applied')

@@ -1,6 +1,6 @@
 # Install and operate Freedom Shop CRM
 
-Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. A first public Stable release, legacy bootstrap and representative hosting acceptance remain subject to qualification and approval.
+Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. The one-time externally drained legacy bootstrap uses the same verified managed-file and CRM migration rules. First public Stable publication and representative deployed-host acceptance remain separate gates.
 
 ## Prerequisites
 
@@ -60,8 +60,7 @@ Playwright and Chromium test runtime in the documented Agent-style directory
 layout, set `CRM_BROWSER_RUNTIME` to that directory when running
 `python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
 This optional browser test adds no application dependency.
-Self-service Updates and continuation across different Native actor mappings
-remain separate work; the current panel does not impersonate another actor.
+The Settings Updates workflow is described below. Continuation across different Native actor mappings remains separate work; the current panel does not impersonate another actor.
 
 ### Initialize the independent database
 
@@ -193,10 +192,63 @@ control entrypoints; an incompatible boundary transition must be qualified
 separately, not bypassed or assumed to work. The workflow has been exercised
 against synthetic official release identities on disposable databases and
 PHP-FPM; this is not a published Stable release or production hosting
-acceptance. A pre-gate legacy installation still requires a separately
-qualified, externally drained bootstrap with retained private configuration,
-verified predecessor evidence and appropriate CRM-only migration before
-adoption.
+acceptance. A pre-gate legacy installation requires the one-time local bootstrap below.
+It is not a routine updater or an HTTP/remote installation action.
+
+### One-time bootstrap of a verified pre-gate installation
+
+An existing manual installation without the stable gate cannot be drained
+by code it does not yet run. Obtain the separately authorized CRM-only
+maintenance window. Stop admission to its HTTP endpoints, pause its CRM
+scheduled jobs and drain existing PHP/CLI work and inherited children. Keep
+these closed until the new runtime is verified. In particular, a legacy
+entrypoint can remain cached with OPcache timestamp validation disabled:
+use a cold isolated serving process (and no stale disk cache for the old
+paths) or an independently qualified targeted host procedure. Do not restart
+shared services or change neighboring installations as a default.
+
+From the trusted maintainer checkout, generate the private predecessor
+descriptor from the exact independently verified prior runtime revision:
+
+    python3 scripts/build_release.py --predecessor --revision PREVIOUS_COMMIT --output /private/predecessor.json
+
+Retain its independently verified manifest SHA-256. This identifies the
+expected managed files, not an observed installed version. Build/obtain
+the reviewed target runtime ZIP and its manifest/checksum using the release
+procedure above. Verify the trusted target asset digests before executing
+any target code and extract it to a separate private directory outside the
+installed root. Run the following from that target package as the actual
+authorized CRM filesystem account:
+
+    php /private/target/scripts/bootstrap.php INSTALL_ROOT CONFIG_PATH /private/predecessor.json PREDECESSOR_SHA256 /private/target.manifest.json TARGET_SHA256 /private/target.zip
+
+The command verifies actual predecessor and target managed bytes, Native
+source compatibility, and independent CRM schema. It retains the verified
+previous managed bytes and a private CRM-only recovery point when schema
+migration is needed, records a persistent bootstrap identity, applies the
+target migration, replaces only managed files, publishes the new serving
+generation and adopts the exact target as a **manual** identity. It does not
+invent a published version, create a public installer, stop host processes,
+modify private configuration, or change Native data/grants. If an official
+release supplied the target, promote the identical installed identity with
+adopt-release after verification.
+
+If interrupted, keep ingress and legacy writers stopped, retain the exact
+target package and both descriptors, inspect the private bootstrap.json
+journal and repeat the same command. It reuses the original recovery point
+and reconciles actual migration/managed file state; do not remove a pending
+marker or restore stale business data automatically. The recovery point
+and predecessor snapshot remain under config/.crm-runtime/bootstrap.
+Verified success discards temporary staging. For an incompatible schema
+failure, recover forward or use a separately assessed local recovery plan.
+Do not run bootstrap against an already adopted installation as a downgrade.
+
+After successful activation, check installed status and an actual authenticated
+CLI/API status/OpenAPI request with the intended runtime identity, and verify
+the intended Owner session/Settings and private-path denial where enabled.
+Only then resume the previously authorized CRM schedule and ingress.
+Local bootstrap activation is not itself proof of a cold serving process
+or a successful production cutover.
 
 ## Register and configure instances
 

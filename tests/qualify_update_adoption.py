@@ -19,6 +19,10 @@ def qualify_update_adoption(work,env,cfg,payload,sql):
         z.extractall(app)
     # An exact committed archive is essential to prove the adopted bytes.
     assert (app/"scripts/update.php").is_file(),"commit candidate before adoption qualification"
+    from qualify_legacy_bootstrap import qualify_legacy_bootstrap
+    from qualify_durable_operations import BASE
+    qualify_legacy_bootstrap(work,env,payload,sql,BASE,app,assets/m["archive"]["name"],
+                             assets/"freedom-shop-crm-v0.1.0.manifest.json")
     conf=app/"config/config.json"
     config=copy.deepcopy(payload["crm"]);config["analytics"]["database"]="durable_fresh"
     conf.write_text(json.dumps(config));conf.chmod(0o600)

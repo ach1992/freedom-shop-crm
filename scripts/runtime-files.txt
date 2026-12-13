@@ -9,6 +9,7 @@ database/schema.sql
 scripts/growth.php
 scripts/migrate.php
 scripts/update.php
+scripts/bootstrap.php
 scripts/maintenance.php
 scripts/generate_lifecycle_review_sql.php
 scripts/generate_native_segment_preview.php

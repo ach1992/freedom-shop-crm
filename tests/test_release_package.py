@@ -9,7 +9,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from build_release import build
+from build_release import build, predecessor
 from runtime_package import archive_contents, member_digest
 
 class ReleasePackageTests(unittest.TestCase):
@@ -47,6 +47,12 @@ class ReleasePackageTests(unittest.TestCase):
             for line in (first/"SHA256SUMS").read_text().splitlines():
                 digest,name=line.split("  ",1)
                 self.assertEqual(digest,hashlib.sha256((first/name).read_bytes()).hexdigest())
+            old,old_sha=predecessor(rev,Path(tmp)/"predecessor.json",root)
+            self.assertNotIn("version",old)
+            self.assertEqual(old["kind"],"manual_predecessor")
+            self.assertEqual(old["runtime_sha256"],m["runtime_sha256"])
+            self.assertEqual(old["migrations"],m["migrations"])
+            self.assertEqual(old_sha,hashlib.sha256((Path(tmp)/"predecessor.json").read_bytes()).hexdigest())
             with self.assertRaisesRegex(ValueError,"already exists"):
                 build("v0.1.0",rev,first,root)
             with self.assertRaisesRegex(ValueError,"Stable version"):

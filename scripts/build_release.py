@@ -36,6 +36,22 @@ def migration_manifest(members):
         result=subprocess.run(["php","-r",code],cwd=root,capture_output=True,check=True)
         return json.loads(result.stdout)
 
+def predecessor(revision, output, root=ROOT):
+    """Private evidence from the exact reviewed previous managed runtime.
+    Never claim a version, published release or observed installed identity.
+    """
+    commit=git("rev-parse","--verify",revision+"^{commit}",root=root).decode().strip()
+    tree=git("rev-parse",commit+"^{tree}",root=root).decode().strip()
+    _,members=archive_bundle(commit,root)
+    manifest={"format_version":1,"product":"freedom-shop-crm","kind":"manual_predecessor",
+              "commit":commit,"tree":tree,"runtime_sha256":member_digest(members),
+              "members":{f:{"size":len(data),"sha256":sha256(data)} for f,data in sorted(members.items())},
+              "migrations":migration_manifest(members) if "src/schema_migrations.php" in members else {}}
+    output=Path(output)
+    raw=(json.dumps(manifest,sort_keys=True,indent=2,ensure_ascii=False)+"\n").encode()
+    with output.open("xb") as f:f.write(raw)
+    return manifest,sha256(raw)
+
 def build(version, revision, output, root=ROOT, qualified_native=()):
     if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",version):
         raise ValueError("Stable version must be vMAJOR.MINOR.PATCH")
@@ -71,11 +87,19 @@ def build(version, revision, output, root=ROOT, qualified_native=()):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version",required=True)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--version")
+    mode.add_argument("--predecessor",action="store_true")
     parser.add_argument("--revision",required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--qualified-native",action="append",default=[])
     args=parser.parse_args()
+    if args.predecessor:
+        if args.qualified_native:parser.error("--qualified-native is only for Stable build")
+        manifest,digest=predecessor(args.revision,args.output)
+        print(json.dumps({"commit":manifest["commit"],"tree":manifest["tree"],
+            "runtime_sha256":manifest["runtime_sha256"],"manifest_sha256":digest,"members":len(manifest["members"])}))
+        return
     manifest=build(args.version,args.revision,args.output,qualified_native=args.qualified_native)
     print(json.dumps({"version":manifest["version"],"commit":manifest["commit"],
         "tree":manifest["tree"],"members":len(manifest["members"]),"runtime_sha256":manifest["runtime_sha256"]}))

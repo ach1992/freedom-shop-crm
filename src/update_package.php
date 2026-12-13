@@ -49,6 +49,14 @@ function growthUpdateManifest(string $raw,string $trustedDigest,?string $version
         throw new RuntimeException('release_archive_identity_invalid');
     foreach (['api.php','openapi.php','database/schema.sql','LICENSE','src/runtime.php','src/schema_migrations.php','scripts/growth.php'] as $name)
         if (!isset($m['members'][$name])) throw new RuntimeException('release_required_member_missing');
+    growthUpdateManifestMembers($m);
+    foreach ($m['qualified_native_commits'] as $ref)
+        if (!growthUpdateDigest($ref,40)) throw new RuntimeException('release_native_evidence_invalid');
+    return $m;
+}
+/** Shared byte/lineage rules for both release manifests and explicit
+ * unreleased predecessor evidence. A predecessor has no release version. */
+function growthUpdateManifestMembers(array $m): void {
     foreach ($m['members'] as $name=>$record) {
         if (!is_string($name)||!growthUpdateMember($name)||!is_array($record)||!is_int($record['size']??null)||
             $record['size']<0||!growthUpdateDigest($record['sha256']??null))
@@ -58,10 +66,21 @@ function growthUpdateManifest(string $raw,string $trustedDigest,?string $version
     }
     foreach ($m['migrations'] as $id=>$digest)
         if (!is_string($id)||$id===''||!growthUpdateDigest($digest)) throw new RuntimeException('release_migration_identity_invalid');
-    foreach ($m['qualified_native_commits'] as $ref)
-        if (!growthUpdateDigest($ref,40)) throw new RuntimeException('release_native_evidence_invalid');
     if (!hash_equals($m['runtime_sha256'],growthUpdateMemberDigest($m['members'])))
         throw new RuntimeException('release_runtime_digest_mismatch');
+}
+function growthUpdatePredecessorManifest(string $raw,string $trustedDigest): array {
+    if (!growthUpdateDigest($trustedDigest)||!hash_equals($trustedDigest,hash('sha256',$raw)))
+        throw new RuntimeException('release_manifest_digest_mismatch');
+    $m=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($m)||($m['format_version']??null)!==1||($m['product']??null)!=='freedom-shop-crm'||
+        ($m['kind']??null)!=='manual_predecessor'||!growthUpdateDigest($m['commit']??null,40)||
+        !growthUpdateDigest($m['tree']??null,40)||!growthUpdateDigest($m['runtime_sha256']??null)||
+        !is_array($m['members']??null)||!is_array($m['migrations']??null))
+        throw new RuntimeException('update_predecessor_manifest_invalid');
+    foreach (['api.php','openapi.php','database/schema.sql','LICENSE','src/runtime.php','scripts/growth.php'] as $name)
+        if (!isset($m['members'][$name])) throw new RuntimeException('release_required_member_missing');
+    growthUpdateManifestMembers($m);
     return $m;
 }
 function growthUpdatePath(string $root,string $name,bool $create=false): string {

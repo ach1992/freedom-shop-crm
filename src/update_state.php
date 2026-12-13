@@ -80,6 +80,26 @@ function growthUpdatePublishServing(string $root,array $before,array $after,stri
 function growthUpdateTarget(array $config): string {
     $c=$config['analytics'];return hash('sha256',growthJson([$c['host'],$c['port']??null,$c['socket']??null,$c['database']]));
 }
+/** Qualify actual read-only Native source contracts using the target
+ * compiler and source schema, not a version allowlist. */
+function growthUpdateNativePreflight(array $config): void {
+    require_once __DIR__.'/native_source.php';
+    foreach ($config['instances'] as $key=>$instance) {
+        $source=growthConnect($instance['source']);
+        try {
+            $source->query('START TRANSACTION READ ONLY');
+            $now=(int)growthOne($source,'SELECT UNIX_TIMESTAMP() AS epoch')['epoch'];
+            $bundle=growthBundle('generate_lifecycle_review_sql.php',$instance['native_root'],$now);
+            growthSchemaIdentity($source,$bundle['queries']);
+            foreach ($bundle['queries'] as $sql) {
+                if (!is_string($sql)) throw new RuntimeException('update_native_query_invalid');
+                $plan=$source->query('EXPLAIN '.$sql);
+                $plan->free();
+            }
+            growthNativeIdentity([$bundle],$instance['native_root']);
+        } finally {$source->close();}
+    }
+}
 function growthUpdateSchemaStatus(array $config,array $manifest,bool $apply=false): array {
     foreach ($config['instances'] as $key=>$instance) growthValidateInstance((string)$key,$instance,$config['analytics']);
     $expected=[];
@@ -137,6 +157,19 @@ function growthUpdateAssertAdoptionIdentity(string $root,array $config,string $s
     }
     return $previous;
 }
+function growthUpdateRecordInstalled(string $root,array $config,array $manifest,string $raw,string $sha,?array $release): array {
+    if (($GLOBALS['growth_runtime_maintenance_root']??null)!==$root)
+        throw new RuntimeException('update_managed_drain_required');
+    if (!growthUpdateVerifyTree($root,$manifest)['verified'])
+        throw new RuntimeException('update_installed_files_changed');
+    growthUpdateSchema($config,$manifest,true);
+    growthUpdateWriteState(growthGateDirectory($root),'installed.json',['format_version'=>1,
+        'provenance'=>$release===null?'manual':'official','manifest_raw'=>$raw,'manifest_sha256'=>$sha,
+        'release'=>$release,'analytics_target'=>growthUpdateTarget($config),'adopted_at'=>gmdate('c')]);
+    $installed=growthUpdateInstalled($root,$config);
+    if (!$installed['verified']) throw new RuntimeException('update_installed_identity_unconfirmed');
+    return $installed;
+}
 /** Explicit local bootstrap/adoption after the Owner has quiesced a
  * previously unadopted installation. Verify before creating the gate,
  * then repeat under exclusive drain. No published version is invented. */
@@ -163,14 +196,7 @@ function growthUpdateAdopt(string $root,array $config,string $raw,string $sha,?a
             // Explicit promotion only after official identity and the same
             // installed bytes/schema are verified; never invent a release.
         }
-        growthUpdateSchema($config,$m,true);
-        $dir=growthGateDirectory($root);
-        growthUpdateWriteState($dir,'installed.json',['format_version'=>1,'provenance'=>$release===null?'manual':'official',
-            'manifest_raw'=>$raw,'manifest_sha256'=>$sha,'release'=>$release,
-            'analytics_target'=>growthUpdateTarget($config),'adopted_at'=>gmdate('c')]);
-        $installed=growthUpdateInstalled($root,$config);
-        if (!$installed['verified']) throw new RuntimeException('update_installed_identity_unconfirmed');
-        return $installed;
+        return growthUpdateRecordInstalled($root,$config,$m,$raw,$sha,$release);
     });
 }
 /** Resolve an explicitly selected public Stable release before entering
