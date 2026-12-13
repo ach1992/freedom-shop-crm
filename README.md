@@ -17,6 +17,16 @@ Use PHP 8.2+ with mysqli/mysqlnd and MariaDB, plus a trusted compatible Native i
 
 See the [product specification](docs/PROJECT-SPEC.md) for architectural boundaries and planned development, and [contributor guidance](AGENTS.md) for qualification and release preparation.
 
+## Development and roadmap
+
+Start with [AGENTS.md](AGENTS.md), the [product specification](docs/PROJECT-SPEC.md) and the current [Issues](https://github.com/ach1992/freedom-shop-crm/issues). The current development packages are:
+
+- [Durable operations and Owner control panel](https://github.com/ach1992/freedom-shop-crm/issues/1)
+- [Stable releases, updater and CRM-only migrations](https://github.com/ach1992/freedom-shop-crm/issues/2)
+- [Selected Native commercial capability integration](https://github.com/ach1992/freedom-shop-crm/issues/3)
+
+Design the operation lifecycle and schema/release contracts together, then integrate the actual approved Native capabilities. The owning issues track readiness, acceptance and Owner decisions; their existence is not implementation or deployment approval. This repository does not track private campaigns, live credentials or installed-instance evidence. Consult [Releases](https://github.com/ach1992/freedom-shop-crm/releases) for published versioned artifacts; main source and an installed version are not interchangeable.
+
 ## License
 
 AGPL-3.0; see [LICENSE](LICENSE) and [dependency notices](THIRD-PARTY-NOTICES.md). Freedom Shop is a separate dependency, not bundled with this CRM.

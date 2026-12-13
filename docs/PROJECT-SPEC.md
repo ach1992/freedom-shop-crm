@@ -8,6 +8,10 @@ The initial product baseline provides the existing PHP CLI/API and MariaDB archi
 
 Runtime configuration, credentials, source databases, customer data, operational evidence, private campaign decisions and backups are installation-local and never part of product distribution or public tests. Tests use generated synthetic fixtures. See INSTALL.md for the actual current interfaces and installation contract.
 
+## Data and integration semantics
+
+Keep one independent CRM schema with configurable Native instances, stable source-scoped identities, unified configurable API principals and optional narrower permissions. Preserve existing immutable assignments, registered endpoints, operation/receipt state and supported upgrade paths. Native numeric customer identity and physical row ownership remain distinct; cross-instance matching is not a deduplicated human count. Interpret actual Native sales, payment, service and delivery facts using the shared source owners. Purchased allowance is a commercial proxy, not provider traffic or verified remaining quota. Distinguish original/effective/bonus allowance, external cash, wallet credit, retained net, refunds and explicit cost inputs; unknown evidence is neither zero nor proof of eligibility, causal lift or profit. Use current capability and source/schema evidence, not arbitrary version or installation-name allowlists. Keep operator business policy separate from the reusable product contract.
+
 ## Planned development (not implemented by the initial baseline)
 
 ### Durable operations
