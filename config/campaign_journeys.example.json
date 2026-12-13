@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "journeys": [
+    {
+      "campaign_id": "example-existing-experiment",
+      "instance": "alpha",
+      "source_id": null,
+      "measurement_sha256": null,
+      "original_broadcast_id": 103,
+      "rule_id": 101,
+      "occurrences": [
+        {
+          "broadcast_id": 106,
+          "role": "reminder",
+          "automation_id": 11,
+          "template_id": 105,
+          "occurrence_at": 1799425800,
+          "segment_id": 12,
+          "audience_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        }
+      ]
+    }
+  ]
+}

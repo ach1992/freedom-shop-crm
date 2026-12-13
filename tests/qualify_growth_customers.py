@@ -1,0 +1,329 @@
+"""P8 real native MariaDB/FPM customer drill-down and Explorer qualification.
+All identities, costs, invoices and service evidence below are synthetic.
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from native_fixture import optional_insert_fields
+
+ROOT=Path(__file__).resolve().parents[1]
+PRIVATE="P8_PRIVATE_FIXTURE_DO_NOT_RETURN"
+
+
+def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=False, scale=False):
+    custom=copy.deepcopy(cfg);custom["instances"]={}
+    db="customer_fixture";peer="customer_peer";empty="customer_empty"
+    schema=(native/"database/current-schema.sql").read_bytes()
+    for key,name in (("main",db),("peer",peer),("empty",empty)):
+        sql("CREATE DATABASE "+name+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        subprocess.run(cli+[name],input=schema,env=env,check=True,capture_output=True,timeout=45)
+        sql(f"CREATE USER '{name}_reader'@'localhost' IDENTIFIED BY 'fixture-only'")
+        for t in tables:sql(f"GRANT SELECT ON {name}.{t} TO '{name}_reader'@'localhost'")
+        i=copy.deepcopy(cfg["instances"]["alpha"]);i.pop("qualified_native_sha256",None)
+        i.update(name=key,source=dict(i["source"],database=name,user=name+"_reader"))
+        custom["instances"][key]=i
+    now=int(time.time())-3600
+    uc,uv=optional_insert_fields(lambda q:sql(q,db),"users",refcode="'0'")
+    oc,ov=optional_insert_fields(lambda q:sql(q,db),"orders_list",transid=f"'{PRIVATE}'")
+    def user(uid,age,database=db,extra=""):
+        date=str(now-age*86400) if age is not None else "unknown"
+        sql(f"INSERT INTO users(userid,name,username,date,phone{uc}) VALUES({uid},'{PRIVATE}','{PRIVATE}','{date}','00000000000'{uv})",database)
+        if extra:sql(f"UPDATE users SET {extra} WHERE userid={uid}",database)
+        return int(sql(f"SELECT id FROM users WHERE userid={uid}",database))
+    def pay(uid,age,amount,plan=7,server=2,kind="BUY_SUB",state="approved",volume=0,days=0,stamp=None):
+        ts=now-age*86400 if stamp is None else stamp
+        # Unique synthetic invoice key. No production identifiers.
+        n=int(sql("SELECT COALESCE(MAX(id),0)+1 FROM pays",db))
+        sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,request_date,state,volume,day,payid,description) VALUES({n},'p8-{n}',{uid},'{kind}',{plan},{server},{amount},{ts},'{state}',{volume},{days},'{PRIVATE}','{PRIVATE}')",db)
+        return n
+    def order(uid,plan,expiry,server=2):
+        sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({uid},'{PRIVATE}',{plan},{server},'{PRIVATE}',{expiry},'{PRIVATE}',100,1,'{now}'{ov})",db)
+    def operation(uid,owner,op,age,price,plan=8,volume=30,days=91,refund=0,valid=True,stage="completed",kind="BUY",source="checkout",quantity=1,cancelled=0,policy=None):
+        # Use the real pure native quote builder, not a shortened JSON shape.
+        # The target is synthetic but structurally follows the native adapter.
+        request=dict(kind=kind,variant="standard" if kind=="BUY" else "managed",plan_id=plan,price=price,quantity=quantity,server_id=2,order_id=0 if kind=="BUY" else 1,days=days,volume=volume,remark=PRIVATE)
+        if policy is not None:request["policy"]=policy
+        target=dict(provider="pasarguard",endpoint=hashlib.sha256(b"synthetic-endpoint").hexdigest(),physical="pg:"+PRIVATE,panel_id=2)
+        if kind=="BUY":target["groups"]=[1]
+        else:target["account"]=dict(remark=PRIVATE,uuid=PRIVATE,native=dict(id=1))
+        quote=subprocess.run(["php","-r", "require 'src/Services/Funding.php';$v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);echo achbotServiceJson(['request'=>achbotServiceQuoteRequest($v['request']),'target'=>$v['target']]);"],cwd=native,input=json.dumps(dict(request=request,target=target)),text=True,capture_output=True,check=True,timeout=10).stdout
+        # Independent fixture tables have independent ID domains. Allocate
+        # against their actual contents, including previously generated rows.
+        payid=int(sql("SELECT COALESCE(MAX(id),0)+1 FROM pays",db))
+        debit=int(sql("SELECT COALESCE(MAX(id),0)+1 FROM wallet_entries",db));credit=debit+1
+        funded=stage!="awaiting_funds" and (stage!="cancelled" or refund>0)
+        reserved=quantity if funded and kind=="BUY" else 0
+        if funded and price:
+            delta=-price if valid else -price+1
+            sql(f"INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at) VALUES({debit},'service_debit','{op}',0,{owner},{uid},{delta},1000000,{1000000+delta},0,NOW(6))",db)
+        if refund:
+            sql(f"INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at) VALUES({credit},'service_refund','{op}',0,{owner},{uid},{refund},900000,{900000+refund},9001,NOW(6))",db)
+        resolution="'refunded',9001,NOW(6)" if refund else "NULL,NULL,NULL"
+        ref=str(payid) if source=="checkout" else f"fixture-auto-{op}"
+        sql(f"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,debit_entry_id,refund_entry_id,reserved_count,cancelled_count,created_at,updated_at,resolution_kind,resolved_by,resolved_at) VALUES({op},'{source}','{ref}',{owner},{uid},'{kind}','{quote}',SHA2('{quote}',256),{price},'{stage}',{debit if funded and price else 'NULL'},{credit if refund else 'NULL'},{reserved},{cancelled},FROM_UNIXTIME({now-age*86400}),NOW(6),{resolution})",db)
+        if source=="checkout":
+            ptype={"BUY":"BUY_SUB","RENEW":"RENEW_ACCOUNT","ADD_VOLUME":"INCREASE_VOLUME_1","ADD_TIME":"INCREASE_DAY_1"}[kind]
+            sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,request_date,state,checkout_operation_id,payid,agent_count) VALUES({payid},'p8-op-{op}',{uid},'{ptype}',{plan},2,{price},{now-age*86400},'{ 'paid_with_wallet' if stage=='completed' else 'pending'}',{op},'{PRIVATE}',{quantity})",db)
+        return payid
+
+    sql("INSERT INTO server_info(id,title,ucount,remark,flag) VALUES(2,'Synthetic Plus','100','x','x'),(12,'Synthetic Lite','100','x','x')",db)
+    sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES"
+        "(7,1,2,'20 GiB current',2678400,21474836480,320000,'x',1,'x'),"
+        "(8,1,2,'30 GiB quarterly',7862400,32212254720,550000,'x',1,'x'),"
+        "(9,1,2,'10 GiB current',2678400,10737418240,185000,'x',1,'x'),"
+        "(10,1,12,'10 GiB Lite',2678400,10737418240,120000,'x',1,'x')",db)
+    # Two synthetic customers reproduce the previously observed return-case
+    # shape and economics, including a legacy catalogue gap. No real UID.
+    a,b=876500001,876500002
+    sql("ALTER TABLE users AUTO_INCREMENT=70",peer)
+    aid=user(a,350);bid=user(b,400);peer_a=user(a,100,peer)
+    assert peer_a!=aid
+    for i,(age,amount,plan,server) in enumerate(((320,75000,9,2),(316,150000,7,2),(260,350000,56,9),(254,680000,56,9),(232,380000,65,10),(199,185000,65,10),(96,120000,10,12))):pay(a,age,amount,plan,server)
+    for n,amount in enumerate((25000,25000,120000,120000,120000,45000,25000,45000,18000)):
+        pay(a,315-n,amount,kind="INCREASE_VOLUME_1",volume=1)
+    for age,amount,plan,kind in ((350,55000,7,"BUY_SUB"),(337,75000,8,"BUY_SUB"),(315,75000,9,"BUY_SUB"),(293,75000,9,"RENEW_ACCOUNT"),(196,190000,7,"BUY_SUB"),(166,320000,7,"RENEW_ACCOUNT")):
+        pay(b,age,amount,plan,kind=kind)
+    # Additional independent cohorts and evidence coverage.
+    cid=user(876500003,30);did=user(876500004,180,extra="step='Bot_Blocked'");eid=user(876500005,None);fid=user(876500006,100)
+    gid=user(876500007,200);hid=user(876500008,50,extra="marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)");iid=user(876500009,300)
+    pay(876500004,130,150,plan=9);pay(876500005,1,100,stamp=0);pay(876500006,5,80,state="paid")
+    op_partial=operation(876500007,gid,701,10,100,volume="b:12345",days="s:3600",quantity=4,cancelled=1,refund=25)
+    operation(876500007,gid,702,9,100,refund=100,cancelled=1,stage="cancelled")
+    operation(876500007,gid,703,8,100,valid=False)
+    op_wait=operation(876500006,fid,704,1,100,stage="awaiting_funds")
+    # Same pay state in a modern bound operation must not bypass Native
+    # service completion. The actual nonterminal operation remains review.
+    sql(f"UPDATE pays SET state='paid' WHERE id={op_wait}",db)
+    # Actual auto-renew route, no invoice. Future and undated legacy events
+    # have explicit coverage limitations; future rows are not in the totals.
+    operation(876500009,iid,705,12,200,kind="RENEW",source="automatic_renewal",plan=7,volume=0,days=31)
+    pay(876500009,-1,999);pay(876500009,60,50,kind="RENEW_ACCOUNT")
+    pc,pv=optional_insert_fields(lambda q:sql(q,db),"payment_attempts",order_hash=f"(SELECT hash_id FROM pays WHERE id={op_wait})")
+    sql(f"INSERT INTO payment_attempts(pay_row_id,provider,quote_amount,quote_currency,stage,provider_reference,checkout_url,service_operation_id{pc}) VALUES({op_wait},'bank_transfer',100,'IRT','review','{PRIVATE}','{PRIVATE}',704{pv})",db)
+    def invoke(command,key=None,query=None,ok=True,config=custom,raw=False):
+        opts=[] if query is None else ["--query="+json.dumps(query,separators=(",",":"))]
+        obj=call(command,key,ok=ok,custom=config,raw=True,options=opts)
+        assert PRIVATE not in json.dumps(obj) and '00000000000' not in json.dumps(obj),obj
+        assert '"uid"' not in json.dumps(obj) and '"userid"' not in json.dumps(obj),obj
+        return obj if raw or key is None else obj["instances"][key]
+    def detail(customer_id,section="history",**opts):return invoke("customer","main",dict(customer_id=customer_id,section=section,**opts))
+    # Lapsed selection before return and shared aggregate reconciliation.
+    p=invoke("customers","main",dict(filters=dict(cohorts=["paid_lapsed_92_180"],behaviors=["long_loyal"],min_last_paid_days=92,max_last_paid_days=180),sort="spend",direction="desc",limit=1))
+    assert p["matched"]==2 and [x["customer_id"] for x in p["page"]["rows"]]==[a] and p["page"]["next_offset"]==1,p
+    p2=invoke("customers","main",dict(filters=dict(cohorts=["paid_lapsed_92_180"],behaviors=["long_loyal"],min_last_paid_days=92,max_last_paid_days=180),sort="spend",direction="desc",limit=1,offset=1))
+    assert [x["customer_id"] for x in p2["page"]["rows"]]==[b] and p2["page"]["next_offset"] is None,p2
+    # Same numeric customer identity across source scopes, irrespective of
+    # their physical row identities; obsolete field must never be reinterpreted.
+    assert aid!=a and bid!=b
+    assert invoke("customer","main",dict(customer_id=aid))["found"] is False
+    assert not invoke("customer","main",dict(id=aid),ok=False,raw=True)["ok"]
+    assert detail(a,"profile")["customer"]["customer_id"]==a
+    for id,paid,count,renew,volume,gap in ((a,2483000,7,0,9,96),(b,790000,4,2,0,166)):
+        d=detail(id,limit=100);c=d["customer"];h=d["page"]["rows"]
+        assert (c["retained_positive_service_net_toman"],c["buy_count"],c["renew_count"],c["volume_count"],c["last_paid_days"])==(paid,count,renew,volume,gap),c
+        assert sum(x["net_toman"] for x in h)==paid and len(h)==count+renew+volume,h
+        assert c["valid_local_orders"]==0 and c["subscription_behavior"]=="long_loyal"
+    old=detail(a,limit=100)["page"]["rows"]
+    legacy=[x for x in old if x["server_id"] in (9,10)]
+    assert len(legacy)==4 and all(x["current_plan_title"] is None and x["recorded_volume_bytes"] is None and x["recorded_duration_seconds"] is None for x in legacy),legacy
+    assert all(x["recorded_volume_bytes"]==1073741824 for x in old if x["route"]=="volume")
+    assert all(x["legacy_invoice_quantity"]==1 and x["quoted_quantity"] is None and x["cancelled_count"] is None and x["retained_quantity"] is None and x["quantity_evidence"]=="legacy_invoice_only" for x in old)
+    # A current catalogue match is useful context, not proof of old paid units.
+    assert any(x["current_catalogue_volume_bytes"]==10737418240 and x["recorded_volume_bytes"] is None for x in old if x["route"]=="buy")
+    # Return transactions and actual campaign journal evidence.
+    operation(a,aid,801,0,192000,plan=7,volume=20,days=31)
+    operation(b,bid,802,0,330000,plan=8,volume=30,days=91)
+    order(a,7,now+31*86400);order(b,8,now+91*86400)
+    # A second retained advertising entry can remain even when its recipient
+    # detail is absent. Do not synthesize a recipient state or count it twice.
+    sql("INSERT INTO send_list(id,type,state,delivery_purpose,tracking_seconds,attribution_seconds,text) VALUES(81,'text',3,'marketing',259200,1209600,'"+PRIVATE+"'),(82,'text',3,'marketing',259200,1209600,'"+PRIVATE+"')",db)
+    sql(f"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) VALUES(81,{aid},{a},'acknowledged',NOW(6),NOW(6)),(81,{bid},{b},'acknowledged',NOW(6),NOW(6))",db)
+    for broadcast,owner,uid,op in ((81,aid,a,801),(82,bid,b,802)):
+        token=hashlib.sha256(f"synthetic-{broadcast}-{owner}".encode()).hexdigest()
+        sql(f"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) VALUES({broadcast},{owner},{uid},'{token}',{now-200},{now+259000},{now-100},1,{now+1209500})",db)
+        sql(f"INSERT INTO broadcast_ad_attributions(service_operation_id,broadcast_id,user_row_id,touch_at,touch_message_id,admitted_at) VALUES({op},{broadcast},{owner},{now-100},1,{now})",db)
+    for id,expected,vol,days in ((a,2675000,20,31),(b,1120000,30,91)):
+        d=detail(id);c=d["customer"];h=d["page"]["rows"][0]
+        assert c["retained_positive_service_net_toman"]==expected and c["valid_local_orders"]==1,c
+        assert h["source_kind"]=="checkout" and h["recorded_volume_bytes"]==vol*1073741824 and h["recorded_duration_seconds"]==days*86400,h
+        assert h["current_owner_matches"]==1 and h["refund_toman"]==0
+        assert h["quote_evidence"]=="digest_and_binding_match" and (h["quoted_quantity"],h["cancelled_count"],h["retained_quantity"])==(1,0,1)
+        assert detail(id,"orders")["page"]["rows"][0]["locally_valid"]==1
+    ca=detail(a,"campaigns")["page"]["rows"]
+    cb=detail(b,"campaigns")["page"]["rows"]
+    assert ca[0]["broadcast_id"]==81 and ca[0]["last_touch_at"]==now-100 and ca[0]["retained_attributed_operation_count"]==1
+    assert [x["broadcast_id"] for x in cb]==[82,81] and cb[0]["delivery_state"] is None and cb[0]["ack_at"]==now-200,cb
+    assert detail(b,"attributions")["page"]["rows"][0]["operation_id"]==802
+    p=detail(876500007,limit=100);assert p["customer"]["retained_positive_service_net_toman"]==75 and p["customer"]["unknown_native_sales"]==1,p
+    h=p["page"]["rows"];assert len(h)==1 and h[0]["gross_toman"]==100 and h[0]["refund_toman"]==25 and h[0]["net_toman"]==75,h
+    assert h[0]["recorded_volume_bytes"]==12345 and h[0]["recorded_duration_seconds"]==3600,h
+    assert (h[0]["quoted_quantity"],h[0]["cancelled_count"],h[0]["retained_quantity"])==(4,1,3) and h[0]["quantity_evidence"]=="native_quote_and_cancellation" and h[0]["legacy_invoice_quantity"] is None,h
+    # Independent native purchase-count oracle for the bulk partial refund.
+    stamp=now-10*86400
+    native_count=subprocess.run(["php","-r","require 'src/Finance/ServiceHistory.php';$db=new mysqli('localhost','customer_fixture_reader','fixture-only','customer_fixture',0,$argv[1]);echo achbotServicePurchaseCount($db,(int)$argv[2],(int)$argv[2]);",str(work/"mysql.sock"),str(stamp)],cwd=native,env=env,text=True,capture_output=True,check=True,timeout=10).stdout
+    assert int(native_count)==h[0]["retained_quantity"]==3,native_count
+
+    ops=detail(876500007,"operations")["page"]["rows"]
+    assert len(ops)==3 and ops[0]["debit_evidence"]=="unverified_debit" and ops[1]["refund_delta_toman"]==100,ops
+    assert detail(876500007,"wallet")["page"]["returned"]==5
+    assert detail(876500007,"promotions")["page"]["rows"]==[]
+    f=detail(876500006,"payments")["page"]["rows"];assert any(x["attempt_stage"]=="review" and x["service_operation_reference_present"]==1 for x in f),f
+    paid=detail(876500006)
+    assert paid["customer"]["retained_positive_service_net_toman"]==80 and paid["customer"]["unresolved_markers"]>0,paid
+    assert paid["page"]["returned"]==1 and paid["page"]["next_offset"] is None and paid["page"]["rows"][0]["source_kind"]=="legacy"
+    # Historical top-ups are not service sales or unresolved solely due to
+    # missing modern bindings. A real pending operation is still visible.
+    topup=pay(876500003,2,50,kind="INCREASE_WALLET",state="paid")
+    sql(f"UPDATE pays SET draft_expires_at={now+86400} WHERE id={topup}",db)
+    topup_profile=detail(876500003)["customer"]
+    assert topup_profile["positive_events"]==0 and topup_profile["unresolved_markers"]==0,topup_profile
+    sql(f"DELETE FROM pays WHERE id={topup}",db)
+    assert detail(876500005)["customer"]["unknown_event_dates"]==1 and detail(876500005)["page"]["rows"][0]["request_at"] is None
+    assert detail(876500003)["customer"]["positive_events"]==0 and detail(876500003)["page"]["rows"]==[]
+    assert detail(876500004)["customer"]["cohort"]=="not_marketing_reachable"
+    assert detail(876500008)["customer"]["marketing_preference"]=="off"
+    auto_history=detail(876500009)["page"]["rows"]
+    assert [x["route"] for x in auto_history]==["auto","renew"]
+    # A verified native zero and a missing legacy field are distinct facts.
+    assert auto_history[0]["recorded_volume_bytes"]==0 and auto_history[1]["recorded_volume_bytes"] is None
+    # Bad quote integrity must not make the purchased units or quantity known,
+    # nor change the retained ledger-backed net sale definition.
+    sql("UPDATE service_operations SET quote_sha256=REPEAT('0',64) WHERE id=701",db)
+    corrupt=detail(876500007)["page"]["rows"][0]
+    def assert_unknown_binding(row):
+        assert row["quote_evidence"]=="unverified_quote" and row["recorded_volume_bytes"] is None and row["recorded_duration_seconds"] is None and row["quoted_quantity"] is None and row["retained_quantity"] is None and row["cancelled_count"]==1,row
+        assert (row["gross_toman"],row["refund_toman"],row["net_toman"])==(100,25,75),row
+        assert not any(k.startswith("_quote") or k.startswith("_volume") or k.startswith("_day") for k in row),row
+    assert_unknown_binding(corrupt)
+    original=sql("SELECT quote_payload FROM service_operations WHERE id=701",db).strip()
+    good=json.loads(original)
+    def replace_quote(payload):
+        literal="CONVERT(X'"+payload.encode().hex()+"' USING utf8mb4)"
+        sql(f"UPDATE service_operations SET quote_payload={literal},quote_sha256=SHA2({literal},256) WHERE id=701",db)
+    # Correctly hashed structural/type mismatches remain valid storage and
+    # positive ledger-backed sales, but fail the native strict read contract.
+    missing=copy.deepcopy(good);del missing["target"]
+    invalid=[missing,dict(good,target="not-an-array")]
+    for key,value in (("order_id","0"),("server_id","2"),("price","100"),("kind","RENEW")):
+        bad=copy.deepcopy(good);bad["request"][key]=value;invalid.append(bad)
+    for bad in invalid:
+        replace_quote(json.dumps(bad,separators=(",",":")))
+        assert sql("SELECT quote_sha256=SHA2(quote_payload,256) FROM service_operations WHERE id=701",db).strip()=="1"
+        assert_unknown_binding(detail(876500007)["page"]["rows"][0])
+    # PHP uses the last duplicate JSON key; generated SQL identity may coerce
+    # it. This preserves the native PHP read-side result rather than SQL type.
+    replace_quote(original.replace('"server_id":2','"server_id":2,"server_id":"2"',1))
+    assert_unknown_binding(detail(876500007)["page"]["rows"][0])
+    replace_quote(original)
+    sql("UPDATE service_operations SET cancelled_count=5 WHERE id=701",db)
+    inconsistent=detail(876500007)["page"]["rows"][0]
+    assert inconsistent["quoted_quantity"]==4 and inconsistent["cancelled_count"]==5 and inconsistent["retained_quantity"] is None and inconsistent["quantity_evidence"]=="inconsistent_cancellation" and inconsistent["net_toman"]==75,inconsistent
+    sql("UPDATE service_operations SET cancelled_count=1 WHERE id=701",db)
+    assert detail(876500007)["page"]["rows"][0]["retained_quantity"]==3
+    print("PASS P8 native quote binding, correctly hashed malformed bindings, private evidence, bulk cancellation and native purchase-count oracle",flush=True)
+    # Profile history matches the existing lifecycle rollup and exact
+    # shared behavior (not a second financial interpretation).
+    before=invoke("customers","main",dict(limit=100));rows=before["page"]["rows"]
+    assert before["matched"]==9 and len(rows)==9,before
+    refreshed=call("refresh","main",custom=custom)["main"]
+    assert refreshed["refresh"]=="success"
+    life=call("lifecycle","main",custom=custom)["main"]["lifecycle"]
+    assert sum(x["retained_positive_service_net_toman"] for x in rows)==life["totals"]["history_spend_toman"],(rows,life)
+    for cohort,counts in life["cohorts"].items():
+        assert sum(x["cohort"]==cohort for x in rows)==counts["users"]
+    # Ties, offsets and combined filters are deterministic within a snapshot.
+    z=invoke("customers","main",dict(filters=dict(min_subscription_count=1,locally_valid=True),sort="subscription_count",direction="desc",limit=1))
+    assert z["matched"]==2 and z["page"]["next_offset"]==1,z
+    z=detail(a,limit=2,offset=2);assert z["page"]["returned"]==2 and z["page"]["next_offset"]==4,z
+    assert detail(a,limit=2,offset=1000)["page"]["next_offset"] is None
+    assert invoke("customers","main",dict(filters=dict(cohorts=[])))["matched"]==0
+    assert invoke("customers","empty")["page"]["rows"]==[]
+    assert invoke("customer","empty",dict(customer_id=1))["found"] is False
+    cross=invoke("customer","main",dict(customer_id=a,section="profile"),raw=True)["peer_identity"]
+    assert cross["coverage_complete"] and cross["instances"]["peer"]["customer_id"]==a and cross["instances"]["empty"]["status"]=="not_found",cross
+    bad=copy.deepcopy(custom);bad["instances"]["peer"]["source"]["database"]="p8_missing_fixture"
+    cross=invoke("customer","main",dict(customer_id=a,section="profile"),config=bad,raw=True)["peer_identity"]
+    assert not cross["coverage_complete"] and cross["instances"]["peer"]["status"]=="unavailable",cross
+    partial=invoke("customers",config=bad,ok=False,raw=True)
+    assert partial["instances"]["main"]["matched"]==9 and "error" in partial["instances"]["peer"]
+    # Lack of optional detail-table permission fails explicitly; profile and
+    # other sections continue through their own qualified query set.
+    sql(f"REVOKE SELECT ON {db}.server_info FROM '{db}_reader'@'localhost'")
+    failed=invoke("customer","main",dict(customer_id=a,section="history"),ok=False)
+    assert failed["error"]["stage"]=="customer_history",failed
+    assert detail(a,"profile")["found"]
+    sql(f"GRANT SELECT ON {db}.server_info TO '{db}_reader'@'localhost'")
+    for q in (dict(limit=0),dict(filters=dict(min_spend_toman=10,max_spend_toman=5)),dict(sort="unknown"),dict(filters=dict(locally_valid=1)),dict(filters=dict(unrecognized=1))):
+        assert not invoke("customers","main",q,ok=False,raw=True)["ok"]
+    assert not invoke("customer",query=dict(customer_id=a),ok=False,raw=True)["ok"]
+    assert not invoke("customer","main",dict(customer_id="1"),ok=False,raw=True)["ok"]
+    print("PASS P8 retained customer cases, legacy gaps, refund/unknown/auto, sections, exact peer match, filters, pagination, lifecycle reconciliation and error isolation",flush=True)
+
+    def source_dump():
+        return subprocess.check_output(["mariadb-dump","--no-defaults","--protocol=SOCKET","--socket="+str(work/"mysql.sock"),"-uroot","--single-transaction","--skip-dump-date","--skip-comments","--order-by-primary","--databases",db,peer,empty],env=env,timeout=45)
+    before_dump=source_dump()
+    # Existing write-capable source accounts must still perform only read
+    # transactions. Use an explicitly synthetic account, never production.
+    sql("CREATE USER 'p8_writer'@'localhost' IDENTIFIED BY 'fixture-only'")
+    for name in (db,peer,empty):sql(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {name}.* TO 'p8_writer'@'localhost'")
+    writer=copy.deepcopy(custom)
+    for i in writer["instances"].values():i["source"]["user"]="p8_writer"
+    invoke("customers",config=writer)
+    for section in ("history","orders","payments","operations","campaigns","attributions","wallet","promotions"):
+        assert invoke("customer","main",dict(customer_id=a,section=section),config=writer)["found"]
+    assert source_dump()==before_dump
+    if api:
+        from qualify_growth_api import configure_principal, fpm,TOKEN
+        app=work/"customer-api-app";app.mkdir()
+        shutil.copy2(ROOT/"api.php",app/"api.php");shutil.copytree(ROOT/"src",app/"src")
+        (app/"scripts").mkdir();(app/"config").mkdir(mode=0o700)
+        for f in ("generate_lifecycle_review_sql.php","native_query_bundle.php","customer_queries.php"):
+            shutil.copy2(ROOT/"scripts"/f,app/"scripts"/f)
+        active=copy.deepcopy(writer);configure_principal(active)
+        (app/"config"/"config.json").write_text(json.dumps(active));(app/"config"/"config.json").chmod(0o600)
+        with fpm(work,env,app,[str(native)]) as request:
+            q=dict(filters=dict(min_subscription_count=1,locally_valid=True),limit=20)
+            http=request("customers","main",extra_query={"query":json.dumps(q)})
+            expected=invoke("customers","main",q,config=writer)
+            assert http["ok"] and http["instances"]["main"]["page"]==expected["page"]
+            for section in ("history","orders","payments","operations","campaigns","attributions","wallet","promotions"):
+                q=dict(customer_id=a,section=section)
+                got=request("customer","main",extra_query={"query":json.dumps(q)})
+                expected=invoke("customer","main",q,config=writer)
+                assert got["ok"] and got["instances"]["main"]["page"]==expected["page"],(section,got)
+                assert PRIVATE not in json.dumps(got)
+            q=dict(customer_id=876500007,section="history")
+            got=request("customer","main",extra_query={"query":json.dumps(q)})
+            assert got["instances"]["main"]["page"]==invoke("customer","main",q,config=writer)["page"]
+            assert got["instances"]["main"]["page"]["rows"][0]["retained_quantity"]==3 and PRIVATE not in json.dumps(got)
+            assert request("customer",extra_query={"query":json.dumps(dict(customer_id=a))},status=400)["error"]["code"]=="customer_instance_required"
+            assert request("customers","main",extra_query={"query[]":"{}"},status=400)["ok"] is False
+            assert request("customers","main",extra_query={"query":"{invalid"},status=400)["ok"] is False
+            assert request("customers","main",auth=None,status=401)["ok"] is False
+            assert request("customer","main",method="POST",extra_query={"query":json.dumps(dict(customer_id=a))},status=405)["ok"] is False
+        with fpm(work,env,app,[str(native)],disabled="proc_open") as request:
+            assert request("customers","main",status=503)["error"]["code"]=="native_generator_process_unavailable"
+        assert source_dump()==before_dump
+        print("PASS P8 authenticated actual FPM/CLI parity, denied auth/method, disabled native compiler and unchanged source data",flush=True)
+    unknown_row=user(0,30,empty)
+    unknown=invoke("customers","empty",dict(limit=1))["page"]["rows"][0]
+    assert unknown["customer_id"] is None and not unknown["identity_known"]
+    assert not invoke("customer","empty",dict(customer_id=unknown_row))["found"]
+    assert not invoke("customer","empty",dict(customer_id=0),ok=False,raw=True)["ok"]
+    sql("DELETE FROM users WHERE userid=0",empty)
+    print("PASS canonical customer numeric identity, distinct peer physical rows, unknown and obsolete key rejection",flush=True)
+    if scale:
+        size=40000
+        sql(f"INSERT INTO users(userid,name,username,date{uc}) SELECT 900000000+seq,'synthetic','synthetic',{now}-300*86400{uv} FROM seq_1_to_{size}",empty)
+        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) SELECT CONCAT('p8-scale-',seq),900000000+seq,'BUY_SUB',7,2,100,{now}-100*86400,'approved' FROM seq_1_to_20000",empty)
+        start=time.monotonic()
+        got=invoke("customers","empty",dict(filters=dict(min_subscription_count=1),limit=100,offset=19899,sort="spend",direction="desc"))
+        assert got["inventory"]["users"]==size and got["matched"]==20000 and got["page"]["returned"]==100 and got["page"]["next_offset"]==19999,got
+        print(f"PASS P8 representative scale: {size} accounts, 20000 sales, page and exact count in {time.monotonic()-start:.2f}s (not production load proof)",flush=True)
+
+    from qualify_growth_purchased import qualify_purchased
+    qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,native,work,db,peer,empty,now,source_dump,api=api,scale=scale)

@@ -1,0 +1,11 @@
+# Runtime data and local configuration must not be committed.
+/data/
+/reports/
+/backups/
+__pycache__/
+*.pyc
+/config/*.json
+!/config/*.example.json
+.env
+*.sql.gz
+*.zip

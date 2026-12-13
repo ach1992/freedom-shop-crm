@@ -1,0 +1,22 @@
+{
+  "format_version": 1,
+  "campaign_id": "example-existing-experiment",
+  "instance": "alpha",
+  "db": "sample_alpha_db",
+  "start": 1799253000,
+  "days": 30,
+  "admission_days": 14,
+  "primary_endpoint": "unique_positive_completed_buy_or_renew",
+  "scope_server_ids": [
+    5101,
+    5107
+  ],
+  "binding": "scheduled",
+  "rule_id": 101,
+  "broadcast_id": 103,
+  "automation_id": 10,
+  "template_id": 102,
+  "arms_source": {
+    "reservation_id": "example-existing-experiment"
+  }
+}

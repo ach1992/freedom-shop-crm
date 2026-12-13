@@ -1,0 +1,48 @@
+{
+  "format_version": 1,
+  "scenarios": [
+    {
+      "id": "synthetic-winback",
+      "instance": "alpha",
+      "proposal_id": "example-winback",
+      "route": "standard",
+      "plan_id": 7,
+      "catalogue_price_toman": 320000,
+      "quote_observed_at": 1796754000,
+      "observation_days": 14,
+      "offer_discount_cap_toman": 2000000,
+      "hypothetical_population": null,
+      "treatment_basis_points": 7000,
+      "fixed_incremental_toman": 50000,
+      "capacity_conversions": 120,
+      "target_half_width_bps": 200,
+      "evidence_ref": "SYNTHETIC EXAMPLE ONLY: replace with verified quote/cost/rate assumptions",
+      "ordinary": {
+        "conversion_bps": 400,
+        "payable_toman": 300000,
+        "refund_toman": 5000,
+        "provisioning_toman": 10000,
+        "traffic_toman": 60000,
+        "payment_fees_toman": 3000,
+        "support_toman": 5000,
+        "other_toman": 0,
+        "per_assigned_toman": 0,
+        "new_cash_toman": null,
+        "wallet_debit_toman": null
+      },
+      "offer": {
+        "conversion_bps": 800,
+        "payable_toman": 180000,
+        "refund_toman": 3000,
+        "provisioning_toman": 10000,
+        "traffic_toman": 60000,
+        "payment_fees_toman": 1800,
+        "support_toman": 7000,
+        "other_toman": 0,
+        "per_assigned_toman": 100,
+        "new_cash_toman": null,
+        "wallet_debit_toman": null
+      }
+    }
+  ]
+}

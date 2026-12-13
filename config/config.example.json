@@ -1,0 +1,66 @@
+{
+  "api_principals": {
+    "crm": {
+      "token_sha256": "REPLACE_WITH_SHA256_OF_API_TOKEN",
+      "capabilities": [
+        "read",
+        "maintain"
+      ],
+      "instances": {
+        "alpha": {},
+        "beta": {}
+      }
+    }
+  },
+  "analytics": {
+    "host": "localhost",
+    "database": "crm",
+    "user": "crm",
+    "password": "REPLACE_WITH_CRM_DB_PASSWORD",
+    "socket": "/tmp/mysql.sock",
+    "port": 3306
+  },
+  "instances": {
+    "alpha": {
+      "name": "Alpha",
+      "native_root": "/path/to/freedom-shop/alpha",
+      "source": {
+        "host": "localhost",
+        "database": "sample_alpha_db",
+        "user": "REPLACE_WITH_ALPHA_DB_USER",
+        "password": "REPLACE_WITH_ALPHA_DB_PASSWORD",
+        "socket": "/tmp/mysql.sock",
+        "port": 3306
+      },
+      "fresh_for_seconds": 3600,
+      "review_days": 90,
+      "cadence": {
+        "refresh": {
+          "anchor_epoch": 1797000000,
+          "interval_seconds": 3600
+        },
+        "review": {
+          "anchor_epoch": 1797000000,
+          "interval_seconds": 86400
+        }
+      },
+      "lifecycle_timeout_seconds": 20,
+      "segment_timeout_seconds": 8
+    },
+    "beta": {
+      "name": "Beta",
+      "native_root": "/path/to/freedom-shop/beta",
+      "source": {
+        "host": "localhost",
+        "database": "sample_beta_db",
+        "user": "REPLACE_WITH_BETA_DB_USER",
+        "password": "REPLACE_WITH_BETA_DB_PASSWORD",
+        "socket": "/tmp/mysql.sock",
+        "port": 3306
+      },
+      "fresh_for_seconds": 3600,
+      "lifecycle_timeout_seconds": 20,
+      "segment_timeout_seconds": 8
+    }
+  }
+}

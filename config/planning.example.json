@@ -1,0 +1,32 @@
+{
+  "format_version": 1,
+  "reservations": [
+    {
+      "campaign_id": "example-existing-experiment",
+      "instance": "alpha",
+      "measurement_end": 1801845000,
+      "treatment": [
+        10001,
+        10002
+      ],
+      "control": [
+        10003,
+        10004
+      ]
+    }
+  ],
+  "test_accounts": [
+    10005
+  ],
+  "proposals": [
+    {
+      "id": "example-winback",
+      "instance": "alpha",
+      "behaviors": [
+        "other_repeat"
+      ],
+      "min_elapsed_days_exclusive": 91,
+      "max_elapsed_days_inclusive": 180
+    }
+  ]
+}

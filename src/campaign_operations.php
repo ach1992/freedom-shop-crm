@@ -1,0 +1,182 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/native_source.php';
+require_once __DIR__.'/crm_records.php';
+require_once __DIR__.'/native_transitions.php';
+
+// The same capability decision is used by HTTP, CLI and the Native
+// process. Ordinary reads never acquire a mutation actor or a journal lease.
+function growthOperationAuthorization(): array {
+    $rules=[];
+    foreach (['capabilities','detail','report','select'] as $name) $rules[$name]=['default'=>'read'];
+    foreach (['prepare','preview','execute','recover','retry','history','transition','allocation'] as $name)
+        $rules[$name]=['default'=>'coordinate'];
+    $rules['list']=['default'=>'read','field'=>'mode','overrides'=>['drafts'=>'coordinate']];
+    $rules['registry']=['default'=>'coordinate','field'=>'action','overrides'=>['list'=>'read']];
+    return $rules;
+}
+function growthOperationCapability(array $q): string {
+    $rule=growthOperationAuthorization()[$q['operation']]??throw new RuntimeException('operation_unknown');
+    return $rule['overrides'][$q[$rule['field']??'']??'']??$rule['default'];
+}
+
+function growthOperationInput(mixed $raw): array {
+    if (!is_string($raw)) throw new RuntimeException('operation_input_required');
+    $object=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
+    if (!$object instanceof stdClass) throw new RuntimeException('operation_input_invalid');
+    $q=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    $fields=match($q['operation']??null) {
+        'prepare'=>['mode','id','saved_key'],
+        'list'=>['mode','page','after','search','archived','draft_mode','cursor'],
+        'preview'=>['operation_id','draft','action','saved_key','saved_revision','sample'],
+        'execute'=>['operation_id','draft','action','saved_key','saved_revision','sample','approval'],
+        'recover','retry'=>['operation_id'],
+        'capabilities'=>[],
+        'select'=>['selection'],
+        'transition'=>['action','mode','transition','id','saved_key','operation_id','approval'],
+        'registry'=>['action','kind','record_id','change','record','operation_id','approval','after_record_id','limit'],
+        'allocation'=>['action','operation_id','approval','proposal_id','campaign_id','seed','treatment_basis_points','measurement_end'],
+        'history'=>['after_operation_id','limit','state'],
+        'detail'=>['mode','id'],
+        'report'=>['kind','id','since','until','route','server','plan','audience','after'],
+        default=>throw new RuntimeException('operation_unknown')
+    };
+    if (array_diff(array_keys($q),['operation',...$fields]))
+        throw new RuntimeException('operation_unknown_field');
+    if (in_array($q['operation'],['preview','execute','recover','retry'],true) &&
+        (!is_string($q['operation_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$q['operation_id'])))
+        throw new RuntimeException('operation_id_invalid');
+    if (in_array($q['operation'],['preview','execute'],true) &&
+        (!(($object->draft??null) instanceof stdClass) || !in_array($q['action']??null,['save','apply','activate'],true)))
+        throw new RuntimeException('operation_definition_invalid');
+    if ($q['operation']==='select' && !(($object->selection??null) instanceof stdClass)) throw new RuntimeException('selection_invalid');
+    if ($q['operation']==='transition') {
+        $mode=$q['mode']??null;$action=$q['action']??null;
+        if (!is_string($mode)||!isset(GROWTH_TRANSITION_ACTIONS[$mode])||
+            !in_array($q['transition']??null,GROWTH_TRANSITION_ACTIONS[$mode],true)||
+            !in_array($action,['preview','execute'],true)||
+            ($mode==='draft'?(!isset($q['saved_key'])||isset($q['id'])):(!isset($q['id'])||isset($q['saved_key'])))||
+            !is_string($q['operation_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$q['operation_id']))
+            throw new RuntimeException('transition_invalid_request');
+        if ($action==='execute'&&(!is_string($q['approval']??null)||!preg_match('/^[a-f0-9]{64}$/D',$q['approval'])))
+            throw new RuntimeException('operation_approval_required');
+        if ($action==='preview'&&array_key_exists('approval',$q)) throw new RuntimeException('transition_invalid_request');
+    }
+    if (in_array($q['operation'],['registry','allocation'],true)) {
+        $action=$q['action']??null;$registry=$q['operation']==='registry';
+        if (!in_array($action,$registry?['list','preview','execute']:['preview','execute'],true))
+            throw new RuntimeException('registry_invalid_action');
+        if ($registry&&!in_array($q['kind']??null,GROWTH_REGISTRY_KINDS,true))
+            throw new RuntimeException('registry_invalid_kind');
+        $nonempty=static fn($v)=>is_string($v)&&trim($v)!=='';
+        if ($action==='list') {
+            if (array_diff(array_keys($q),['operation','action','kind','record_id','after_record_id','limit'])||
+                (isset($q['record_id'])&&!$nonempty($q['record_id']))||
+                (isset($q['after_record_id'])&&!$nonempty($q['after_record_id']))||
+                (isset($q['limit'])&&(!is_int($q['limit'])||$q['limit']<1)))
+                throw new RuntimeException('registry_invalid_list');
+        } else {
+            if (!is_string($q['operation_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$q['operation_id']))
+                throw new RuntimeException('operation_id_invalid');
+            if ($action==='execute'&&(!is_string($q['approval']??null)||!preg_match('/^[a-f0-9]{64}$/D',$q['approval'])))
+                throw new RuntimeException('operation_approval_required');
+            if ($action==='preview'&&array_key_exists('approval',$q)) throw new RuntimeException('registry_invalid_action');
+            if ($registry) {
+                if (isset($q['after_record_id'])||isset($q['limit'])||!$nonempty($q['record_id']??null)||
+                    !in_array($q['change']??null,$q['kind']==='reservation'?['upsert','release']:['upsert','remove'],true)||
+                    ($q['change']==='upsert'?!(($object->record??null) instanceof stdClass):array_key_exists('record',$q)))
+                    throw new RuntimeException('registry_invalid_record');
+            } elseif (!$nonempty($q['proposal_id']??null)||!$nonempty($q['campaign_id']??null)||
+                !$nonempty($q['seed']??null)||!is_int($q['treatment_basis_points']??null)||
+                $q['treatment_basis_points']<0||$q['treatment_basis_points']>10000||
+                (isset($q['measurement_end'])&&(!is_int($q['measurement_end'])||$q['measurement_end']<1)))
+                throw new RuntimeException('allocation_invalid_spec');
+        }
+    }
+    if (isset($q['sample']) && !(($object->sample??null) instanceof stdClass))
+        throw new RuntimeException('operation_sample_invalid');
+    if (isset($q['cursor'])) {
+        $cursor=$q['cursor'];
+        if (!is_array($cursor)||count($cursor)!==2||
+            !is_string($cursor['draft_key']??null)||!preg_match('/^[a-f0-9]{32}$/D',$cursor['draft_key'])||
+            !is_string($cursor['updated_at']??null)||!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/D',$cursor['updated_at']))
+            throw new RuntimeException('operation_cursor_invalid');
+    }
+    if ($q['operation']==='execute' && (!is_string($q['approval']??null)||!preg_match('/^[a-f0-9]{64}$/D',$q['approval'])))
+        throw new RuntimeException('operation_approval_required');
+    foreach (['saved_key','saved_revision'] as $key)
+        if (isset($q[$key]) && (!is_string($q[$key])||!preg_match('/^[a-f0-9]{32}$/D',$q[$key])))
+            throw new RuntimeException('operation_saved_identity_invalid');
+    if (in_array($q['operation'],['preview','execute'],true) &&
+        (isset($q['saved_key'])!==isset($q['saved_revision'])))
+        throw new RuntimeException('operation_saved_identity_invalid');
+    foreach (['id','page','since','until','server','plan','after'] as $key)
+        if (isset($q[$key])&&(!is_int($q[$key])||$q[$key]<($key==='after'?0:1)))
+            throw new RuntimeException('operation_numeric_field_invalid');
+    if ($q['operation']==='history') {
+        if (isset($q['after_operation_id'])&&(!is_string($q['after_operation_id'])||!preg_match('/^[a-f0-9]{32}$/D',$q['after_operation_id'])))
+            throw new RuntimeException('operation_cursor_invalid');
+        if (isset($q['limit'])&&(!is_int($q['limit'])||$q['limit']<1)) throw new RuntimeException('operation_page_invalid');
+        if (isset($q['state'])&&!in_array($q['state'],['all','unconfirmed','completed'],true))
+            throw new RuntimeException('operation_state_invalid');
+    }
+    if ($q['operation']==='list') {
+        $mode=$q['mode']??null;
+        $fields=match($mode) {
+            'drafts'=>['draft_mode','cursor','search'],
+            'campaign','coupon','gift','topup'=>['page','search','archived'],
+            'segment','broadcast','dispatch'=>['after','search','archived'],
+            default=>throw new RuntimeException('operation_mode_invalid')
+        };
+        if (array_diff(array_keys($q),['operation','mode',...$fields]))
+            throw new RuntimeException('operation_list_filter_invalid');
+        if (isset($q['draft_mode'])&&!in_array($q['draft_mode'],['segment','campaign','coupon','gift','topup','broadcast'],true))
+            throw new RuntimeException('operation_mode_invalid');
+    }
+    if ($q['operation']==='report') {
+        if (!isset($q['id'])) throw new RuntimeException('operation_report_id_required');
+        $fields=match($q['kind']??null) {
+            'promotion'=>['since','until','route','server','plan','audience'],
+            'rule'=>['after'],'dispatch'=>[],
+            default=>throw new RuntimeException('operation_report_kind_invalid')
+        };
+        if (array_diff(array_keys($q),['operation','kind','id',...$fields]))
+            throw new RuntimeException('operation_report_filter_invalid');
+        if ((isset($q['route'])&&!is_string($q['route']))||
+            (isset($q['audience'])&&!is_string($q['audience'])&&(!is_int($q['audience'])||$q['audience']<1)))
+            throw new RuntimeException('operation_report_filter_invalid');
+    }
+    if ($q['operation']==='detail'&&(!isset($q['id'])||
+        !in_array($q['mode']??null,['segment','campaign','coupon','gift','topup','broadcast','dispatch'],true)))
+        throw new RuntimeException('operation_detail_invalid');
+    if (isset($q['archived'])&&!is_bool($q['archived']))
+        throw new RuntimeException('operation_archived_invalid');
+    if (isset($q['search'])&&!is_string($q['search']))
+        throw new RuntimeException('operation_search_invalid');
+    return $q;
+}
+
+function growthOperationRun(array $config,?string $selected,array $q,?array $actor): array {
+    $stage='operation_input';
+    try {
+        if ($q['operation']==='capabilities')
+            return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,'ok'=>true,
+                'contract'=>growthApiOperations(),'access'=>growthApiAccess($config)];
+        $instance=$config['instances'][$selected];
+        growthValidateInstance($selected,$instance,$config['analytics']);
+        $stage='operation_native';
+        // Never send the API credential or other principals' mappings to the native child.
+        $nativeOnly=in_array($q['operation'],['list','detail','report'],true)&&growthOperationCapability($q)==='read';
+        $result=growthNativeInvoke('native_campaign_operations.php',$instance['native_root'],time(),
+            privateInput:['instance'=>$selected,'registration'=>$instance,'analytics'=>$nativeOnly?null:$config['analytics'],
+                'instances'=>in_array($q['operation'],['select','registry','allocation','retry'],true)||($q['draft']['definition']['kind']??null)==='crm_selection'?
+                    $config['instances']:array_map(static fn($i)=>['name'=>$i['name']??''],$config['instances']),
+                '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q],preserveResultObjects:true);
+        if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
+        return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;
+    } catch (Throwable $e) {
+        return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,
+            'ok'=>false,'error'=>growthError($e,$stage)];
+    }
+}

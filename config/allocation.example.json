@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "splits": [
+    {
+      "proposal_id": "example-winback",
+      "seed": "REPLACE_WITH_FIXED_EXPERIMENT_SEED",
+      "treatment_basis_points": 7000
+    }
+  ]
+}
