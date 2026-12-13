@@ -2,19 +2,4 @@
 declare(strict_types=1);
 require_once __DIR__.'/../src/runtime_gate.php';
 growthGateCliAdmission(dirname(__DIR__));
-
-if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
-ini_set('display_errors','0');
-require_once __DIR__.'/../src/purchased_volume_native.php';
-mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
-$stage='purchase_input';$identity=['format_version'=>GROWTH_FORMAT];
-try {
-    if ($argc!==2||$argv[1]!=='--crm-stdin') throw new RuntimeException('purchase_invalid_transport');
-    $in=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
-    $instance=$in['instance'];$options=$in['query'];unset($in);
-    $identity+=['source_id'=>growthSourceId($instance),'query_sha256'=>hash('sha256',growthJson($options))];
-    $result=growthPurchaseRead($instance,$options,$stage);
-    echo growthJson($identity+['ok'=>true,'result'=>$result]).PHP_EOL;
-} catch(Throwable $e) {
-    echo growthJson($identity+['ok'=>false,'error'=>growthError($e,$stage)]).PHP_EOL;exit(1);
-}
+require dirname(__DIR__).'/src/entry/read_purchased_volume.php';

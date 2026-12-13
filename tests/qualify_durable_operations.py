@@ -135,6 +135,18 @@ def qualify_gate(app,env,request,config):
         assert worker.poll() is None
         denied=request("status","fixture",auth=TOKEN,status=503)
         assert denied["error"]["code"]=="runtime_maintenance_in_progress",denied
+        # Replaceable implementation files must not even be parsed while
+        # the stable admission wrapper is rejecting a new request.
+        bodies=[app/"src/entry/api.php",app/"src/entry/planning_policy.php"]
+        originals=[path.read_bytes() for path in bodies]
+        try:
+            for path in bodies:path.write_text("<?php syntax error !!")
+            assert request("status","fixture",auth=TOKEN,status=503)["error"]["code"]=="runtime_maintenance_in_progress"
+            blocked=subprocess.run(["php",str(app/"scripts/planning_policy.php"),str(config),"status"],
+                                   env=env,capture_output=True,text=True,timeout=15)
+            assert blocked.returncode==1 and json.loads(blocked.stdout)["error"]["code"]=="runtime_maintenance_in_progress",blocked.stderr
+        finally:
+            for path,original in zip(bodies,originals):path.write_bytes(original)
         p=subprocess.run(["php",str(app/"scripts/planning_policy.php"),str(config),"status"],env=env,
                          capture_output=True,text=True,timeout=15)
         assert p.returncode!=0 and json.loads(p.stdout)["error"]["code"]=="runtime_maintenance_in_progress"
@@ -170,6 +182,11 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
     configure_principal(cfg,DENIED,"different",("read","coordinate"),{"fixture":{"actor":9001,"primary":9001}})
     configure_principal(cfg,READ,"observer",("read",),{"fixture":{}})
     config=app/"config/config.json";config.write_text(json.dumps(cfg));config.chmod(0o600)
+    # Private bodies cannot be directly invoked instead of the stable
+    # entrypoint; the same check precedes dispatch and database loading.
+    for body in (app/"src/entry").glob("*.php"):
+        direct=subprocess.run(["php",str(body)],env=env,capture_output=True,timeout=15)
+        assert direct.returncode==1 and not direct.stdout and not direct.stderr,body
     init=r"require $argv[1].'/src/runtime_gate.php'; growthGateMaintenance($argv[1],['kind'=>'fixture_init'],fn()=>true);"
     subprocess.run(["php","-r",init,str(app)],env=env,check=True,capture_output=True)
     def ok(r):assert r["ok"],r;return r
