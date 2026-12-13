@@ -1,6 +1,6 @@
 # Install and operate Freedom Shop CRM
 
-Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the implemented updater foundation; managed activation/recovery and representative hosting acceptance remain open.
+Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. A first public Stable release, legacy bootstrap and representative hosting acceptance remain subject to qualification and approval.
 
 ## Prerequisites
 
@@ -93,7 +93,7 @@ The runner verifies actual schema definitions and recorded migration digests. It
 
 The migration runner does not change any Native database or grant privileges. Existing grants may need a separately approved CRM-only adjustment for applicable DDL and journal tables. Do not apply schema.sql over a historical installation as a substitute for migration. Preserve config and historical journal records. First gate initialization requires draining old, nonparticipating runtime processes and stopping affected ingress/CRM jobs until adoption is verified.
 
-The installation-local config/.crm-runtime directory is private and must be excluded from managed file replacement and HTTP access. Once initialized, the current API/CLI entrypoints use shared admission leases, inherited by Native children; maintenance takes an exclusive lease after draining current participants. PHP-FPM and CLI must use a compatible authorized filesystem account and the Linux inherited-descriptor contract must qualify on the target host. A pending marker retains failed maintenance identity for exact resume, not automatic reopening. Reconcile actual migration status and repeat the same approved maintenance operation; never remove the gate or pending marker to force traffic through a failed migration. The gate does not fence arbitrary external writers or old unadopted code. Normal HTTP and CLI entrypoints are small admission wrappers; their replaceable implementation files are private under src/entry and are loaded only after admission. Keep these wrappers and the gate compatible across managed activation. This separation alone does not establish PHP-FPM/OPcache serving identity after replacing files; the managed activation and serving verification are not yet available. The installed updater has release verification and current-runtime adoption/identity discovery; managed activation and recovery remain under development.
+The installation-local config/.crm-runtime directory is private and must be excluded from managed file replacement and HTTP access. Once initialized, the current API/CLI entrypoints use shared admission leases, inherited by Native children; maintenance takes an exclusive lease after draining current participants. PHP-FPM and CLI must use a compatible authorized filesystem account and the Linux inherited-descriptor contract must qualify on the target host. A pending marker retains failed maintenance identity for exact resume, not automatic reopening. Reconcile actual migration status and repeat the same approved maintenance operation; never remove the gate or pending marker to force traffic through a failed migration. The gate does not fence arbitrary external writers or old unadopted code. Normal HTTP and CLI entrypoints are small admission wrappers; their replaceable implementation files are private under src/entry and are loaded only after admission. Keep these wrappers and the gate compatible across managed activation. The managed updater publishes an exact serving generation; admitting PHP processes invalidate changed managed cache entries and verify that generation before loading replaceable code. Actual authenticated HTTP readback is recorded separately from CLI verification. Gate/loader changes require a qualified boundary transition.
 
 ### Build release assets (development/maintainer)
 
@@ -145,12 +145,58 @@ Do not use adoption as an install or upgrade command.
 The official release/package verifier binds the public repository, release ID,
 tag commit/tree, asset IDs, sizes, checksums and exact manifest members. It
 streams validated archive members into private staging; arbitrary package URLs
-and blind extraction are not part of the contract. Internal managed-byte
-transition and serving-generation primitives support qualified recovery under
-the activation gate, but are not yet exposed as an update workflow. Actual
-end-to-end managed activation, adoption of older non-gate installations,
-detached progress, migration recovery and Owner Update/Continue are still
-being implemented; Check is not an Update button.
+and blind extraction are not part of the contract.
+
+### Managed update and recovery
+
+For an adopted gate-capable installation, select an actual newer official
+Stable release. In Settings, an Owner with the existing maintain capability
+can check, review the pinned release, select Update, observe its progress,
+and continue the same operation after interruption. Trusted CLI uses the
+same engine:
+
+    php scripts/update.php config/config.json start RELEASE_ID
+    php scripts/update.php config/config.json status
+    php scripts/update.php config/config.json continue OPERATION_ID
+    php scripts/update.php config/config.json run OPERATION_ID
+    php scripts/update.php config/config.json rollback OPERATION_ID
+
+Start and continue launch a detached worker (Linux setsid); run executes
+the same worker in the foreground. The operation ID, not a new release
+selection, identifies interrupted work. A verified prior runtime snapshot
+keeps authenticated recovery available during writer drain. Download,
+validation and preparation precede activation. The target runtime checks
+its own migration definitions and Native compatibility; actual new CRM
+schema migrations require a private logical CRM recovery point
+(mariadb-dump). Code-only updates do not create a database dump.
+CLI and PHP-FPM need compatible filesystem ownership, PHP CLI, the existing
+PHP extensions (including curl and zip for release retrieval), and the
+protected installation-local config/.crm-runtime directory.
+
+Complete means the installed identity and actual schema have been verified.
+When an HTTP interface is configured, awaiting_web also requires a successful
+authenticated Owner Settings or API status request under the new serving
+generation. Do not infer completion from worker launch or file replacement.
+No automatic shared-service restart is performed.
+
+Rollback discards an unapplied operation when the previous installed tree and
+schema still verify, or recovers previous managed code while the same pending
+maintenance marker fences writers and the prior schema remains compatible.
+It never automatically restores a database over business records or reverses
+an incompatible migration. For an incompatible migration, continue the
+pinned operation; any separate database recovery requires an explicitly
+assessed and authorized recovery plan. Keep private schema recovery points
+and their associated receipts protected.
+
+Routine activation currently requires byte-compatible stable admission and
+control entrypoints; an incompatible boundary transition must be qualified
+separately, not bypassed or assumed to work. The workflow has been exercised
+against synthetic official release identities on disposable databases and
+PHP-FPM; this is not a published Stable release or production hosting
+acceptance. A pre-gate legacy installation still requires a separately
+qualified, externally drained bootstrap with retained private configuration,
+verified predecessor evidence and appropriate CRM-only migration before
+adoption.
 
 ## Register and configure instances
 

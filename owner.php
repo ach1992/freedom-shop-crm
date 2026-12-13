@@ -4,14 +4,17 @@ ini_set('display_errors','0');
 require_once __DIR__.'/src/runtime_gate.php';
 try {growthGateAdmit(__DIR__);}
 catch (Throwable $e) {
-    if ($e instanceof RuntimeException&&$e->getMessage()==='runtime_maintenance_in_progress') {
+    if ($e instanceof RuntimeException&&($e->getMessage()==='runtime_maintenance_in_progress'||
+        str_starts_with($e->getMessage(),'runtime_serving_'))) {
         try {
             $root=__DIR__;$dir=growthGateDirectory($root);
             $marker=$dir===null?null:growthGateReadState($dir,'activation.pending');
-            if (($marker['kind']??null)==='update_release') {
+            $op=$dir===null?null:growthGateReadState($dir,'update.json');
+            if (($marker['kind']??null)==='update_release'||($op['phase']??null)==='awaiting_web') {
                 $control=growthGateUpdateControlRoot($root,true);
                 if ($control!==$root) {
                     $GLOBALS['growth_update_recovery_view']=true;
+                    $GLOBALS['growth_update_recovery_error']=$e->getMessage();
                     require $control.'/src/update_owner_recovery.php';
                 }
             }

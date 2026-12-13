@@ -413,7 +413,9 @@ function growthOwnerUpdateSection(string $root,array $config,array $principal,ar
             }
         } else {
             $installed=null;
-            $html.=growthOwnerNotice('CRM writers are drained during activation or recovery.');
+            if ($view['maintenance_pending']??false)
+                $html.=growthOwnerNotice('CRM writers are drained during activation or recovery.');
+            else $html.=growthOwnerNotice('Serving verification is not yet available.',true);
         }
         $active=$op!==null&&!growthUpdateTerminal($op);
         if ($view!==null) {
@@ -429,18 +431,19 @@ function growthOwnerUpdateSection(string $root,array $config,array $principal,ar
                 '<p role="status"><strong>'.growthOwnerEscape($label).'</strong>'.
                 ($view['running']?' — Worker running':'').'</p>'.
                 growthOwnerFacts(array_intersect_key($view,array_flip(['id','updated_at','maintenance_pending'])));
-            if ($view['error']!==null) $html.=growthOwnerNotice($view['error']['code'],true);
+            if ($view['error']!==null) $html.=growthOwnerNotice($view['error']['code'],true).growthOwnerDetails('Diagnostic',$view['error']);
             if ($view['cli_verified']!==null) $html.='<p>CLI runtime verified.</p>';
             if ($view['web_verified']!==null) $html.='<p>HTTP serving runtime verified.</p>';
             if ($active) {
                 $html.='<p>'.growthOwnerLink('Refresh progress',['view'=>'settings']).'</p>';
-                if ($allowed&&!$view['running']&&$phase!=='awaiting_web') {
+                if ($allowed&&!$view['running']) {
                     if (!in_array($phase,['rolling_back','rollback_activated'],true))
                         $html.=growthOwnerPostStart($route,$csrf,'continue_update').
                             growthOwnerHidden(['update_id'=>$view['id']]).'<button>Continue update</button></form>';
                     if (growthUpdateCanRollback($root,$config,$op))
                         $html.=growthOwnerPostStart($route,$csrf,'rollback_update').
-                            growthOwnerHidden(['update_id'=>$view['id']]).'<button class="secondary">Recover previous runtime</button></form>';
+                            growthOwnerHidden(['update_id'=>$view['id']]).'<button class="secondary">'.
+                            (growthUpdateUnapplied($root,$config,$op)?'Discard unapplied update':'Recover previous runtime').'</button></form>';
                 }
                 if ($phase==='awaiting_web') $html.='<p class="muted">Activation completed. Refresh to verify this serving runtime.</p>';
             }

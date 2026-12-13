@@ -42,7 +42,7 @@ try {
             growthOwnerUpdateAction($root,$config,$principal,$_POST,true);
         } catch(Throwable $e) {
             $code=growthError($e,'owner_update')['code'];
-            if ($code==='owner_csrf_invalid') http_response_code(403);
+            if (in_array($code,['owner_csrf_invalid','capability_not_authorized'],true)) http_response_code(403);
             elseif ($code==='authentication_required') http_response_code(401);
             $message=growthOwnerNotice($code,true);
         }
@@ -53,6 +53,8 @@ try {
             growthOwnerPostStart($route,$csrf,'login').'<label>Username<input name="username" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button>Sign in</button></form>';
         growthOwnerRender($content,null,$csrf,$route,$nonce);
     }
+    $diagnostic=$GLOBALS['growth_update_recovery_error']??null;
+    if (is_string($diagnostic)&&$diagnostic!=='runtime_maintenance_in_progress') $message.=growthOwnerNotice($diagnostic,true);
     growthOwnerRender('<h1>Settings</h1>'.$message.
         growthOwnerUpdateSection($root,$config,$principal,$route,$csrf,null,true),$principal,$csrf,$route,$nonce);
 } catch(Throwable $e) {

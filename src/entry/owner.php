@@ -41,7 +41,7 @@ try {
             [$request,$outcome]=growthOwnerWebAction($config,$principal,$route,$_POST);
         } catch (Throwable $e) {
             $error=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_request')['code'];
-            if ($error==='owner_csrf_invalid') http_response_code(403);
+            if (in_array($error,['owner_csrf_invalid','capability_not_authorized'],true)) http_response_code(403);
             elseif ($error==='authentication_required') http_response_code(401);
             $message=growthOwnerNotice($error,true);
             if (($_POST['web_action']??null)==='run_request') $request=growthOwnerConsoleFormState($_POST);

@@ -10,19 +10,28 @@ require_once __DIR__.'/application.php';
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 $lease=null;$mode='input';
 try {
-    if ($argc!==6||!in_array($argv[5],['inspect','schema','migrate','verify'],true))
+    if ($argc!==9||!in_array($argv[5],['inspect','schema','migrate','verify'],true))
         throw new RuntimeException('update_target_arguments_invalid');
-    [$program,$root,$configPath,$manifestPath,$sha,$mode]=$argv;
+    [$program,$root,$configPath,$manifestPath,$sha,$mode,$operationId,$expectedTarget,$configDigest]=$argv;
     $raw=file_get_contents($manifestPath);
     if (!is_string($raw)) throw new RuntimeException('release_manifest_unavailable');
     $manifest=growthUpdateManifest($raw,$sha);
     $target=dirname(__DIR__);
     if (!growthUpdateVerifyTree($target,$manifest)['verified'])
         throw new RuntimeException('update_target_tree_unverified');
+    if (!growthUpdateDigest($configDigest)||!hash_equals($configDigest,(string)hash_file('sha256',$configPath)))
+        throw new RuntimeException('update_config_changed_during_activation');
     $config=growthConfig($configPath);
+    if (!growthUpdateDigest($expectedTarget)||growthUpdateTarget($config)!==$expectedTarget||
+        !hash_equals($configDigest,(string)hash_file('sha256',$configPath)))
+        throw new RuntimeException('update_installed_database_changed');
     if ($mode==='migrate') {
         $gate=growthGateDirectory($root);
         if ($gate===null||!growthGatePending($gate))
+            throw new RuntimeException('update_target_drain_required');
+        $marker=growthGateReadState($gate,'activation.pending');
+        if (($marker['kind']??null)!=='update_release'||($marker['id']??null)!==$operationId||
+            ($marker['target']??null)!==$expectedTarget)
             throw new RuntimeException('update_target_drain_required');
         $expected=growthGateFile($gate,'activation.lock');
         try {$lease=growthGateInheritedLease($expected,'WRITE');}

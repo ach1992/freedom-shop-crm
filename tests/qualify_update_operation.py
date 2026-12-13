@@ -109,7 +109,46 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     corrupt=work/"corrupt-update.zip";corrupt.write_bytes(first[4].read_bytes()+b"corrupt")
     assert invoke(stage,dict(q,archive=str(corrupt)),ok=False)["error"]["code"]=="release_archive_digest_mismatch"
     assert not (gate/"activation.pending").exists()
-    assert staged(q)==oid
+    assert command("rollback",oid)["operation"]["phase"]=="rolled_back"
+    assert state()["recovery"]=="discarded_unapplied"
+    assert command("status")["installed"]["version"]=="v0.1.0"
+    discarded=oid
+    oid,q=select(first);assert oid!=discarded and staged(q)==oid
+    # Simulate interruption after a compatible code-only partial replacement.
+    # Use the actual private snapshot, journal, and drain; only the partial
+    # replacement is fixture-controlled.
+    partial=r"""
+    $lock=growthUpdateLock($root);
+    try {
+        $op=growthUpdateOperation($root);$dir=growthUpdateOperationDir($root,$op['id']);
+        $before=growthUpdateBefore($op);$after=growthUpdateStageOperation($root,$op,$dir);
+        $backup=growthUpdateDir($dir,'previous');$stage=$dir.'/stage';
+        growthUpdatePreflight($root,$configPath,$op,$dir,$after);
+        growthUpdateSnapshotManaged($root,$before,$stage,$backup);
+        $op['snapshot_ready']=true;growthUpdateSaveOperation($root,$op,'staged');
+        $identity=['kind'=>'update_release','id'=>$op['id'],'target'=>$op['before']['analytics_target']];
+        growthGateMaintenance($root,$identity,function()use($root,&$op,$before,$after,$stage,$backup) {
+            $op['prepared']=growthUpdatePrepareManaged($root,$before,$after,$stage,$backup);
+            growthUpdateSaveOperation($root,$op,'activating');
+            foreach (['src/api_contract.php','src/fixture_update_marker.php'] as $name)
+                if (!copy($stage.'/'.$name,$root.'/'.$name)) throw new RuntimeException('fixture_copy_failed');
+            throw new RuntimeException('fixture_interrupted');
+        });
+    } finally {fclose($lock);}
+    """
+    assert invoke(partial,ok=False)["error"]["code"]=="fixture_interrupted"
+    assert (gate/"activation.pending").exists()
+    assert (app/"src/api_contract.php").read_bytes()==changed
+    assert command("rollback",oid)["operation"]["phase"]=="rolled_back"
+    assert not (gate/"activation.pending").exists()
+    assert (app/"src/api_contract.php").read_bytes()==base["src/api_contract.php"]
+    assert not (app/"src/fixture_update_marker.php").exists()
+    assert command("status")["installed"]["verified"]
+    assert command("status")["installed"]["version"]=="v0.1.0"
+    assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    reversed_id=oid
+    oid,q=select(first);assert oid!=reversed_id and staged(q)==oid
+    print("UPDATE_ENGINE_COMPATIBLE_RECOVERY_PASS discard unapplied, interrupted code-only reverse, retained rows, new selection",flush=True)
     # Real detached launcher/worker using the already verified staged assets.
     # This avoids a network fixture override in the actual production CLI.
     command("continue",oid)
@@ -208,13 +247,23 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         _,b=owner(fwork,cookie=cookie);assert "Continue update" in b and "Recover previous runtime" not in b,b[-2000:]
         _,b=owner(fwork,dict(web_action="continue_update",csrf="bad",update_id=oid),cookie,403)
         assert "owner_csrf_invalid" in b
+        readonly=copy.deepcopy(config);readonly["owner_web"]["capabilities"]=["read"]
+        conf.write_text(json.dumps(readonly))
+        _,b=owner(fwork,dict(web_action="continue_update",csrf=token,update_id=oid),cookie,403)
+        assert "capability_not_authorized" in b
+        assert state()["phase"]=="migrating"
+        conf.write_bytes(config_bytes)
         _,b=owner(fwork,dict(web_action="continue_update",csrf=token,update_id=oid),cookie)
         op=wait_phase("awaiting_web","complete")
         assert not (gate/"activation.pending").exists()
         # A real authenticated Owner reload verifies the serving SAPI,
         # then the existing OpenAPI endpoint demonstrates new code bytes.
-        _,b=owner(fwork,cookie=cookie)
-        assert "Update verified" in b,b[-3000:]
+        deadline=time.monotonic()+10
+        while True:
+            _,b=owner(fwork,cookie=cookie)
+            if "Update verified" in b:break
+            assert time.monotonic()<deadline,b[-3000:]
+            time.sleep(.05)
         assert request("openapi")["info"]["version"]=="9.2.0"
         op=state();assert op["phase"]=="complete" and op["web_verified"]["transport"]=="owner",op["phase"]
     assert command("status")["installed"]["version"]=="v0.5.0"

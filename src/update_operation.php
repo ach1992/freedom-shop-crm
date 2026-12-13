@@ -80,6 +80,7 @@ function growthUpdateOperationView(string $root): ?array {
     return ['id'=>$op['id'],'phase'=>$op['phase'],'running'=>$running,
         'version'=>$op['selected']['version'],'release_id'=>$op['selected']['release_id'],
         'created_at'=>$op['created_at'],'updated_at'=>$op['updated_at'],'error'=>$op['error']??null,
+        'launched_at'=>$op['launched_at']??null,'worker_started_at'=>$op['worker_started_at']??null,
         'cli_verified'=>$op['cli_verified']??null,'web_verified'=>$op['web_verified']??null,
         'maintenance_pending'=>growthGatePending(growthGateDirectory($root)),
         'can_continue'=>!$running&&!growthUpdateTerminal($op)];
@@ -98,9 +99,14 @@ function growthUpdateBegin(string $root,array $config,array $pin): array {
         if (($installed['version']??null)!==null&&version_compare(substr($pin['version'],1),substr($installed['version'],1),'<='))
             throw new RuntimeException('update_release_not_newer');
         $before=growthUpdateReadState($root,'installed.json');
+        if ($current!==null) {
+            $oldDir=growthUpdateOperationDir($root,$current['id']);
+            growthUpdateWriteState($oldDir,'receipt.json',$current);
+        }
         $id=bin2hex(random_bytes(16));
         $op=['format_version'=>1,'id'=>$id,'phase'=>'queued','selected'=>$pin,'before'=>$before,
             'generation'=>bin2hex(random_bytes(16)),'created_at'=>gmdate('c'),'error'=>null];
+        if ($current!==null&&!isset($current['database_backup'])) $op['superseded_code_operation']=$current['id'];
         growthUpdateOperationDir($root,$id,true);
         growthUpdateSaveOperation($root,$op);
         return $op;
@@ -128,6 +134,16 @@ function growthUpdateTargetCall(string $root,string $target,string $configPath,s
     array $manifest,string $mode): array {
     if (!growthUpdateVerifyTree($target,$manifest)['verified'])
         throw new RuntimeException('update_target_tree_unverified');
+    $operation=growthUpdateOperation($root);
+    $expectedTarget=$operation['before']['analytics_target']??null;
+    if (!growthUpdateDigest($expectedTarget)||!is_string($operation['id']??null))
+        throw new RuntimeException('update_operation_state_invalid');
+    $configDigest=growthUpdateConfigDigest($configPath);
+    if (in_array($mode,['schema','migrate'],true)&&isset($operation['preflight_config_sha256'])&&
+        $configDigest!==$operation['preflight_config_sha256'])
+        throw new RuntimeException('update_config_changed_during_activation');
+    if (growthUpdateTarget(growthConfig($configPath))!==$expectedTarget)
+        throw new RuntimeException('update_installed_database_changed');
     $php=growthGeneratorPhp();$stderr=tmpfile();
     if (!$stderr) throw new RuntimeException('update_target_diagnostics_unavailable');
     $descriptors=[0=>['pipe','r'],1=>['pipe','w'],2=>$stderr];
@@ -142,7 +158,7 @@ function growthUpdateTargetCall(string $root,string $target,string $configPath,s
         $sha=hash_file('sha256',$manifestPath);
         if (!is_string($sha)) throw new RuntimeException('release_manifest_unavailable');
         $p=@proc_open([$php,'-d','opcache.enable_cli=0',$target.'/src/update_target.php',
-            $root,$configPath,$manifestPath,$sha,$mode],$descriptors,$pipes,$target,$env);
+            $root,$configPath,$manifestPath,$sha,$mode,$operation['id'],$expectedTarget,$configDigest],$descriptors,$pipes,$target,$env);
         if (!is_resource($p)) throw new RuntimeException('update_target_process_unavailable');
         fclose($pipes[0]);$raw=stream_get_contents($pipes[1]);fclose($pipes[1]);$exit=proc_close($p);
         $r=is_string($raw)?json_decode($raw,true):null;
@@ -190,6 +206,20 @@ function growthUpdateStageOperation(string $root,array &$op,string $dir,?callabl
 function growthUpdateBefore(array $op): array {
     return growthUpdateManifest($op['before']['manifest_raw'],$op['before']['manifest_sha256']);
 }
+function growthUpdateConfigDigest(string $path): string {
+    clearstatcache(true,$path);$sha=@hash_file('sha256',$path);
+    if (!is_string($sha)) throw new RuntimeException('config_unreadable');
+    return $sha;
+}
+function growthUpdatePreflight(string $root,string $configPath,array &$op,string $dir,array $after): void {
+    $digest=growthUpdateConfigDigest($configPath);
+    if (($op['preflight_config_sha256']??null)===$digest) return;
+    growthUpdateTargetCall($root,$dir.'/stage',$configPath,$dir.'/target.manifest.json',$after,'inspect');
+    if (growthUpdateConfigDigest($configPath)!==$digest)
+        throw new RuntimeException('update_config_changed_during_preflight');
+    $op['preflight_config_sha256']=$digest;
+    growthUpdateSaveOperation($root,$op);
+}
 function growthUpdateAssertTargetConfig(array $config,array $op): void {
     if (growthUpdateTarget($config)!==($op['before']['analytics_target']??null))
         throw new RuntimeException('update_installed_database_changed');
@@ -208,6 +238,10 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
         if ($installed!==$op['before']&&$installed!==growthUpdateInstalledRecord($op))
             throw new RuntimeException('update_installed_identity_changed');
         try {
+            growthUpdatePreflight($root,$configPath,$op,$dir,$after);
+            $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
+            if (growthUpdateConfigDigest($configPath)!==$op['preflight_config_sha256'])
+                throw new RuntimeException('update_config_changed_during_activation');
             if (!isset($op['prepared'])) {
                 if ($installed!==$op['before']||!growthUpdateInstalled($root,$config)['verified'])
                     throw new RuntimeException('update_installed_identity_unconfirmed');
@@ -225,13 +259,22 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
                     }
                     growthUpdateVerifyDatabaseBackup($config,$recovery,$op['database_backup']);
                 }
+                if (growthUpdateConfigDigest($configPath)!==$op['preflight_config_sha256'])
+                    throw new RuntimeException('update_config_changed_during_activation');
                 if ($newMigrations) growthUpdateSaveOperation($root,$op,'migrating');
                 $r=growthUpdateTargetCall($root,$stage,$configPath,$manifestPath,$after,$newMigrations?'migrate':'schema');
                 growthUpdateApplied($r['schema']);
                 growthUpdateSaveOperation($root,$op,'migrated');
             }
+            // Re-observe target schema after an interrupted migration or
+            // replacement; a journal phase is not schema evidence.
+            growthUpdateApplied(growthUpdateTargetCall($root,$stage,$configPath,$manifestPath,$after,'schema')['schema']);
+            if (growthUpdateConfigDigest($configPath)!==($op['preflight_config_sha256']??null))
+                throw new RuntimeException('update_config_changed_during_activation');
             growthUpdateSaveOperation($root,$op,'activating');
             growthUpdateTransitionManaged($root,$before,$after,$stage,$backup,$op['prepared']);
+            if (growthUpdateConfigDigest($configPath)!==($op['preflight_config_sha256']??null))
+                throw new RuntimeException('update_config_changed_during_activation');
             growthUpdatePublishServing($root,$before,$after,$op['generation']);
             growthUpdateWriteState(growthGateDirectory($root),'installed.json',growthUpdateInstalledRecord($op));
             growthUpdateSaveOperation($root,$op,'activated');
@@ -239,8 +282,7 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
             // Pre-mutation failures need not strand a healthy previous
             // runtime behind a pending marker. Once migration/activation
             // began, retain the exact marker and forward-recovery identity.
-            if (in_array($op['phase'],['preparing','prepared'],true)&&$installed===$op['before']&&
-                growthUpdateInstalled($root,$config)['verified']) {
+            if ($installed===$op['before']&&growthUpdateUnapplied($root,$config,$op)) {
                 growthUpdateSaveOperation($root,$op,null,growthError($e,$op['phase']));
                 return;
             }
@@ -251,6 +293,8 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
 }
 function growthUpdateFinish(string $root,string $configPath,array &$op,string $dir,array $after): void {
     $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
+    if (growthUpdateReadState($root,'installed.json')!==growthUpdateInstalledRecord($op))
+        throw new RuntimeException('update_installed_identity_changed');
     $r=growthUpdateTargetCall($root,$root,$configPath,$dir.'/target.manifest.json',$after,'verify');
     if (($r['serving']['generation']??null)!==$op['generation'])
         throw new RuntimeException('update_target_serving_unverified');
@@ -259,10 +303,23 @@ function growthUpdateFinish(string $root,string $configPath,array &$op,string $d
     // CLI-only installations do not need a fabricated HTTP probe.
     $web=isset($config['owner_web'])||!empty($config['api_principals']);
     growthUpdateSaveOperation($root,$op,$web?'awaiting_web':'complete');
-    if (!$web) growthUpdateCleanStage($dir);
+    if (!$web) growthUpdateCleanCompleted($root,$op,$dir);
 }
 function growthUpdateCleanStage(string $dir): void {
     foreach (['download','stage'] as $name) growthUpdateDispose($dir.'/'.$name);
+}
+function growthUpdateCleanCompleted(string $root,array $op,string $dir): void {
+    growthUpdateCleanStage($dir);
+    if (!isset($op['superseded_code_operation'])) return;
+    $id=$op['superseded_code_operation'];
+    if (!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id)||$id===$op['id'])
+        throw new RuntimeException('update_cleanup_path_invalid');
+    $gate=growthGateDirectory($root);$old=$gate.'/update-'.$id;
+    if (growthUpdateFileAbsent($old)) return;
+    $receipt=growthGateReadState($old,'receipt.json');
+    if (($receipt['id']??null)!==$id||!growthUpdateTerminal($receipt)||isset($receipt['database_backup']))
+        throw new RuntimeException('update_cleanup_identity_unverified');
+    growthUpdateDispose($old);
 }
 function growthUpdateRun(string $root,string $configPath,string $id,?callable $fetch=null): array {
     if (PHP_SAPI!=='cli') throw new RuntimeException('update_worker_cli_required');
@@ -270,12 +327,13 @@ function growthUpdateRun(string $root,string $configPath,string $id,?callable $f
     try {
         $op=growthUpdateOperation($root);
         if ($op===null||$op['id']!==$id) throw new RuntimeException('update_operation_not_found');
-        if (growthUpdateTerminal($op)||$op['phase']==='awaiting_web') return $op;
+        if (growthUpdateTerminal($op)) return $op;
         if (in_array($op['phase'],['rolling_back','rollback_activated'],true)) throw new RuntimeException('update_recovery_in_progress');
-        $dir=growthUpdateOperationDir($root,$id);
-        $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
-        $before=growthUpdateBefore($op);
+        $op['worker_started_at']=gmdate('c');growthUpdateSaveOperation($root,$op);
         try {
+            $dir=growthUpdateOperationDir($root,$id);
+            $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
+            $before=growthUpdateBefore($op);
             $after=growthUpdateStageOperation($root,$op,$dir,$fetch);
             growthUpdateBoundary($before,$after);
             growthUpdateMigrationLineage($before,$after);
@@ -288,12 +346,12 @@ function growthUpdateRun(string $root,string $configPath,string $id,?callable $f
                 if (growthUpdateReadState($root,'installed.json')!==$op['before']||
                     !growthUpdateInstalled($root,$config)['verified'])
                     throw new RuntimeException('update_installed_identity_unconfirmed');
-                growthUpdateTargetCall($root,$dir.'/stage',$configPath,$dir.'/target.manifest.json',$after,'inspect');
+                growthUpdatePreflight($root,$configPath,$op,$dir,$after);
                 growthUpdateSnapshotManaged($root,$before,$dir.'/stage',growthUpdateDir($dir,'previous'));
                 $op['snapshot_ready']=true;
                 growthUpdateSaveOperation($root,$op,'staged');
             }
-            if ($op['phase']!=='activated'||growthGatePending(growthGateDirectory($root)))
+            if (!in_array($op['phase'],['activated','awaiting_web'],true)||growthGatePending(growthGateDirectory($root)))
                 growthUpdateActivate($root,$configPath,$op,$dir,$before,$after);
             growthUpdateFinish($root,$configPath,$op,$dir,$after);
             return $op;
@@ -313,7 +371,7 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
     try {
         $op=growthUpdateOperation($root);
         if ($op===null||$op['id']!==$id) throw new RuntimeException('update_operation_not_found');
-        if (growthUpdateTerminal($op)||$op['phase']==='awaiting_web') return;
+        if (growthUpdateTerminal($op)) return;
         if ($action==='worker'&&in_array($op['phase'],['rolling_back','rollback_activated'],true))
             throw new RuntimeException('update_recovery_in_progress');
         if ($action==='rollback'&&!growthUpdateCanRollback($root,growthConfig($configPath),$op))
@@ -345,14 +403,27 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
 /** Roll back only while the original update's admission marker still
  * fences target writers, and only if actual prior schema remains usable.
  * Never restore the database or overwrite newer business state here. */
+function growthUpdateUnapplied(string $root,array $config,array $op): bool {
+    if (!in_array($op['phase'],['queued','download','staged','preparing','prepared'],true)&&
+        !($op['phase']==='rollback_activated'&&($op['recovery']??null)==='discarded_unapplied')) return false;
+    try {
+        growthUpdateAssertTargetConfig($config,$op);
+        return growthUpdateReadState($root,'installed.json')===$op['before']&&
+            growthUpdateInstalled($root,$config)['verified'];
+    } catch(Throwable) {return false;}
+}
 function growthUpdateCanRollback(string $root,array $config,array $op): bool {
-    if (!isset($op['prepared'],$op['target'])||growthUpdateTerminal($op)) return false;
+    if (growthUpdateTerminal($op)) return false;
     $dir=growthGateDirectory($root);
-    if ($dir===null||!growthGatePending($dir)) return $op['phase']==='rollback_activated';
+    if ($dir===null) return false;
+    if (!growthGatePending($dir)) return ($op['phase']==='rollback_activated'&&
+        growthUpdateTarget($config)===($op['before']['analytics_target']??null))||growthUpdateUnapplied($root,$config,$op);
     try {
         $marker=growthGateReadState($dir,'activation.pending');
         if (($marker['kind']??null)!=='update_release'||($marker['id']??null)!==$op['id']||
             ($marker['target']??null)!==growthUpdateTarget($config)) return false;
+        if (growthUpdateUnapplied($root,$config,$op)) return true;
+        if (!isset($op['prepared'],$op['target'])) return false;
         growthUpdateAssertTargetConfig($config,$op);
         growthUpdateApplied(growthUpdateSchemaStatus($config,growthUpdateBefore($op)));
         return true;
@@ -369,6 +440,27 @@ function growthUpdateRollback(string $root,string $configPath,string $id): array
         if (!growthUpdateCanRollback($root,$config,$op))
             throw new RuntimeException('update_rollback_compatibility_unconfirmed');
         $dir=growthUpdateOperationDir($root,$id);
+        if (growthUpdateUnapplied($root,$config,$op)) {
+            $discard=function()use($root,$configPath,&$op) {
+                if (!growthUpdateUnapplied($root,growthConfig($configPath),$op))
+                    throw new RuntimeException('update_rollback_compatibility_unconfirmed');
+                $op['recovery']='discarded_unapplied';
+                growthUpdateSaveOperation($root,$op,'rollback_activated');
+            };
+            if (growthGatePending(growthGateDirectory($root)))
+                growthGateMaintenance($root,['kind'=>'update_release','id'=>$id,'target'=>$op['before']['analytics_target']],$discard);
+            else {
+                growthGateAdmit($root);
+                try {$discard();}
+                finally {
+                    if (is_resource($GLOBALS['growth_runtime_lease']??null)) fclose($GLOBALS['growth_runtime_lease']);
+                    unset($GLOBALS['growth_runtime_lease'],$GLOBALS['growth_runtime_serving']);
+                }
+            }
+            growthUpdateSaveOperation($root,$op,'rolled_back');
+            growthUpdateCleanStage($dir);
+            return $op;
+        }
         $before=growthUpdateBefore($op);
         $after=growthReleaseVerifyManifest($op['target']['manifest_raw'],$op['target']['release']);
         $beforePath=$dir.'/before.manifest.json';
@@ -427,7 +519,7 @@ function growthUpdateRecordWeb(string $root,array $config,string $transport): vo
                 throw new RuntimeException('update_target_serving_unverified');
             $op['web_verified']=['at'=>gmdate('c'),'transport'=>$transport,'sapi'=>PHP_SAPI,'serving'=>$serving];
             growthUpdateSaveOperation($root,$op,'complete');
-            growthUpdateCleanStage(growthUpdateOperationDir($root,$op['id']));
+            growthUpdateCleanCompleted($root,$op,growthUpdateOperationDir($root,$op['id']));
         } catch(Throwable $e) {growthUpdateSaveOperation($root,$op,null,growthError($e,$op['phase']));}
     } finally {fclose($lock);}
 }
