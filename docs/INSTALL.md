@@ -1,6 +1,6 @@
 # Install and operate Freedom Shop CRM
 
-Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. The one-time externally drained legacy bootstrap uses the same verified managed-file and CRM migration rules. First public Stable publication and representative deployed-host acceptance remain separate gates.
+Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. The one-time externally drained legacy bootstrap uses the same verified managed-file and CRM migration rules. Published Stable assets are listed in the [official Releases catalog](https://github.com/ach1992/freedom-shop-crm/releases). Verify each deployed installation independently of publication.
 
 ## Prerequisites
 
@@ -12,7 +12,13 @@ Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freed
 
 ### Prepare application files
 
-Select a reviewed revision. From the product Git checkout create the runtime archive using the committed allowlist (paths are relative to the repository root):
+For ordinary installation, select an [official Stable release](https://github.com/ach1992/freedom-shop-crm/releases/latest). Download its managed runtime ZIP, manifest and SHA256SUMS together into a private directory (not GitHub's automatic source archive). From that directory verify both checksums:
+
+    sha256sum --check SHA256SUMS
+
+Record the actual GitHub release ID and extract only the verified managed archive. Keep the fresh installation out of service until the independent database, private configuration and official adoption below are complete.
+
+For an explicitly reviewed manual source installation instead, create the runtime archive from the committed allowlist (paths are relative to the repository root):
 
     REV=HEAD
     git archive --format=zip --output=/tmp/freedom-shop-crm-runtime.zip "$REV" $(git show "$REV:scripts/runtime-files.txt")
@@ -70,7 +76,14 @@ Copy `config/config.example.json` to `config/config.json`, keep it private (e.g.
 
 ### Check installation
 
-From the application root, run under the actual authorized service account:
+For a fresh official Stable install, after initializing the independent CRM database and private configuration, adopt the installed managed identity before enabling ingress or scheduled writers. From the application root, as the actual authorized service account, run:
+
+    php scripts/update.php config/config.json adopt-release RELEASE_ID
+    php scripts/update.php config/config.json status
+
+Replace RELEASE_ID with the selected release's actual GitHub numeric ID, not a version string. Confirm the installed version, verified identity and applied migration ledger. See [Installed identity and Stable discovery](#installed-identity-and-stable-discovery) for manual adoption, and the documented legacy bootstrap for an existing predecessor installation. Do not import the fresh schema over historical data.
+
+Then run under the actual authorized service account:
 
     php scripts/growth.php config/config.json status
     php scripts/growth.php config/config.json refresh alpha
@@ -100,7 +113,7 @@ For an exact trusted reviewed Git revision, use the shared committed runtime all
 
     python3 scripts/build_release.py --version v0.1.0 --revision HEAD --output /tmp/crm-release-build
 
-The version above is illustrative. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Actual release identity and installed verification remain separate work.
+The version above is illustrative. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Building assets does not establish public release identity or installed-host verification.
 
 ### Installed identity and Stable discovery
 
