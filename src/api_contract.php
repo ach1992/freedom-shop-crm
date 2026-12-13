@@ -460,7 +460,7 @@ function growthApiIntents(): array {
             'prepare'=>'Use a fresh 32-hex operation_id inside request. Submit the existing campaign_operations preview, transition preview, registry preview or allocation preview shape. Re-submit same Prepare after lost acknowledgement to recover the same intent.',
             'inspect'=>'GET query={"action":"inspect","operation_id":"..."} is read-only. A prepared or ready state is not authorization or a Native mutation.',
             'execute'=>'POST action=execute, operation_id, revision and approval from the exact ready intent after explicit authorization. No re-entry of the payload. Revalidate current Native facts and actor before effects. A committed receipt is not downstream delivery.',
-            'recover'=>'Reconcile a possibly admitted intent before an explicitly authorized retry. Prepared/ready/review_required can re-preview or cancel; admitted cannot cancel. Uncertain transitions and saved drafts are not blindly retried.',
+            'recover'=>'Reconcile a possibly admitted intent before an explicitly authorized retry. Prepared/ready/review_required/failed can re-preview or cancel; admitted cannot cancel. Uncertain transitions and saved drafts are not blindly retried.',
             'history'=>'GET list is instance/actor scoped, keyset paged with next_after_operation_id. Older records remain visible with only actually retained evidence.']
     ];
 }
