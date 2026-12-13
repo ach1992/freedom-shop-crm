@@ -96,19 +96,24 @@ def qualify_catalog_submissions(web,cookie,csrf,api_request,scheduled,prepare,op
     quote=dict(requests=[dict(route="standard",customer_id=1001,plan_id=7)],view="summary")
     audience=dict(definition=dict(kind="users",ids=[1001]),purpose="marketing")
     for command,query,field in (("analytics",analytics,"instances"),("commercial_quote",quote,"quote"),("audience_preview",audience,"scope")):
+        # Separate observations have independent timestamps; compare
+        # the source-defined substantive evidence and exact JSON shape.
+        api=api_request(command,"fixture",method="POST",body=query)
+        assert api["ok"],api
         for method in ("GET","POST"):
             r=submit(command,query,method=method)
             assert field in r,r
-        # The actual HTTP API uses the same typed query; compare selected
-        # stable source facts, not independent observation timestamps.
-        api=api_request(command,"fixture",method="POST",body=query)
-        assert api["ok"],api
-        if command=="analytics":
-            assert r["instances"]["fixture"]["analytics"]["page"]==api["instances"]["fixture"]["analytics"]["page"]
-        elif command=="commercial_quote":
-            assert r["quote"]["native_summary"]==api["quote"]["native_summary"]
-        else:
-            assert r["scope"]["observed_members"]==api["scope"]["observed_members"]
+            if command=="analytics":
+                actual=r["instances"]["fixture"]["analytics"]
+                expected=api["instances"]["fixture"]["analytics"]
+                assert actual["page"]==expected["page"],(method,actual["page"],expected["page"])
+                assert actual["result_sha256"]==expected["result_sha256"]
+            elif command=="commercial_quote":
+                actual=r["quote"];expected=api["quote"]
+                for key in ("result_sha256","ordinary_prices","ordinary_units"):
+                    assert actual[key]==expected[key],(method,key,actual[key],expected[key])
+            else:
+                assert r["scope"]["observed_members"]==api["scope"]["observed_members"]
     assert submit("campaign_operations",dict(operation="list",mode="segment"),subaction="list")["list"]["items"]
     report=submit("campaign_operations",dict(operation="report",kind="rule",id=measurement["automation_id"]),subaction="report")
     assert any(int(o["id"])==measurement["broadcast_id"] for o in report["report"]["occurrences"])

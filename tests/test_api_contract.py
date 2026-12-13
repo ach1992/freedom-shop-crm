@@ -152,6 +152,40 @@ class OperationContractTests(unittest.TestCase):
         self.assertEqual(r["routes"],r["guided"]+r["advanced"])
         print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
 
+    def test_owner_response_preserves_typed_json(self):
+        # The Owner presentation layer must preserve actual JSON objects
+        # and lists, including empty dimension maps and technical evidence.
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['fixture'=>['name'=>'Fixture']]];
+        $principal=['name'=>'fixture','capabilities'=>['read'],'instances'=>['fixture'=>[]]];
+        $route=['view'=>'catalog','command'=>'openapi'];
+        $post=['web_action'=>'run_request','command'=>'openapi','method'=>'GET'];
+        [,$owner]=growthOwnerWebAction($config,$principal,$route,$post);
+        $api=growthDispatchRequest($config,$principal,'openapi',null,'GET')['body'];
+        $row=['dimensions'=>(object)[],'metrics'=>['count'=>0],'flags'=>[]];
+        $result=['ok'=>true,'instance'=>'fixture','intent'=>(object)[
+            'operation_id'=>str_repeat('a',32),'request'=>(object)['record'=>(object)[]]],
+            'page'=>['rows'=>[$row],'rows_sha256'=>hash('sha256',growthJson([$row]))]];
+        $error=['ok'=>false,'intent'=>(object)['last_error'=>(object)['code'=>'test_error','stage'=>'test']]];
+        echo growthJson(['owner'=>$owner,'api'=>$api,'result'=>$result,
+            'html'=>growthOwnerResult($result),'error'=>growthOwnerError($error)]);
+        """
+        from html import unescape
+        import re,hashlib
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["owner"],r["api"])
+        text=re.search(r'<summary>Response JSON</summary><pre>(.*?)</pre>',r["html"],re.S)
+        self.assertIsNotNone(text)
+        displayed=json.loads(unescape(text.group(1)))
+        self.assertEqual(displayed,r["result"])
+        self.assertEqual(displayed["page"]["rows"][0]["dimensions"],{})
+        self.assertEqual(displayed["page"]["rows"][0]["flags"],[])
+        self.assertEqual(displayed["page"]["rows_sha256"],hashlib.sha256(json.dumps(displayed["page"]["rows"],separators=(",",":")).encode()).hexdigest())
+        self.assertIn("Open operation",r["html"])
+        self.assertEqual(r["error"],"test_error (test)")
+
     def test_typed_plan_contract(self):
         php=r"""
         require 'src/application.php';
