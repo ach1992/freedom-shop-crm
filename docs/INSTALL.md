@@ -173,10 +173,23 @@ PHP extensions (including curl and zip for release retrieval), and the
 protected installation-local config/.crm-runtime directory.
 
 Complete means the installed identity and actual schema have been verified.
-When an HTTP interface is configured, awaiting_web also requires a successful
+When an HTTP interface is deployed, awaiting_web also requires a successful
 authenticated Owner Settings or API status request under the new serving
-generation. Do not infer completion from worker launch or file replacement.
-No automatic shared-service restart is performed.
+generation. Declare the actual API deployment in the private root-level
+`http_api_served` setting: `true` for an enabled HTTP API, `false` for a
+CLI-only API-principal configuration. An absent or null value preserves the
+conservative legacy inference from configured Bearer principals. This setting
+describes the serving-verification requirement, not API access control; configure
+actual HTTP ingress independently. A configured Owner web session always requires
+HTTP readback. CLI-only installations can keep their Bearer principals and
+complete with verified CLI identity. Do not claim HTTP readback when none occurred.
+
+Native source compatibility is checked before writer drain and refreshed at
+activation, migration/replacement and interrupted continuation boundaries; an
+unchanged configuration file alone is not proof that Native is still available.
+Correct an actual missing prerequisite and continue the same operation, retaining
+its recovery identity. Do not infer completion from worker launch or file
+replacement. No automatic shared-service restart is performed.
 
 Rollback discards an unapplied operation when the previous installed tree and
 schema still verify, or recovers previous managed code while the same pending
@@ -275,7 +288,7 @@ The same application dispatcher serves CLI and HTTPS; no extra service, database
 
 Store the original token in your authorized HTTP client or Gateway credential configuration. The single private root-level `api_principals` map contains named principals, each with `token_sha256` (the lowercase SHA-256 digest), `capabilities` and explicit `instances` bindings. See config/config.example.json. The principal name is an installation label, not a caller-supplied identity. The Gateway Bearer credential is the original token, not its digest or a value prefixed with Bearer. Configure the existing Gateway Generic REST target and HTTPS base URL; no additional target or mandatory second token is needed.
 
-Capabilities are explicit: `read` reads analytical and ordinary Native campaign data; `maintain` permits refresh/review of CRM-owned state; `coordinate` permits the supported preparation and explicitly authorized coordination workflow, subject to current Native authority for the selected instance. An instance binding can be an empty object for reads/maintenance or contain the trusted Native `actor` and `primary` numeric identities for coordination. A single authorized principal with all three capabilities and applicable actor mappings supports the complete workflow. Other principals can have narrower capability and instance scope; an unmapped instance cannot coordinate. Discovery describes the available contract and configured access, not actual permission to launch. With no configured principal, HTTP authentication is unavailable. Trusted local CLI administration remains available for analytical/maintenance commands using protected filesystem access; supplying `GROWTH_API_TOKEN` applies the same principal scope as HTTP, and campaign_operations and operations require that token.
+Capabilities are explicit: `read` reads analytical and ordinary Native campaign data; `maintain` permits refresh/review of CRM-owned state; `coordinate` permits the supported preparation and explicitly authorized coordination workflow, subject to current Native authority for the selected instance. An instance binding can be an empty object for reads/maintenance or contain the trusted Native `actor` and `primary` numeric identities for coordination. A single authorized principal with all three capabilities and applicable actor mappings supports the complete workflow. Other principals can have narrower capability and instance scope; an unmapped instance cannot coordinate. Discovery describes the available contract and configured access, not actual permission to launch. With no configured principal, HTTP authentication is unavailable. Bearer principals also support authenticated CLI; set `http_api_served` to describe the actual HTTP deployment for managed update verification, not to disable or enable authentication. Trusted local CLI administration remains available for analytical/maintenance commands using protected filesystem access; supplying `GROWTH_API_TOKEN` applies the same principal scope as HTTP, and campaign_operations and operations require that token.
 
 Rotate by replacing the digest and corresponding client credential. Do not place tokens in URLs or Git. Verify that HTTPS reaches PHP-FPM with the Authorization header, missing or invalid tokens are denied, and internal files are inaccessible.
 

@@ -2,6 +2,7 @@
 official release identities. No public release is made and no live data used.
 """
 import copy
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -99,6 +100,18 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         assert invoke(begin,q)["id"]==ident
         return ident,q
     def staged(q):return invoke(stage,q)["id"]
+    @contextmanager
+    def native_unavailable():
+        # Change only a file in the owned synthetic Native installation,
+        # never the trusted dependency checkout or CRM configuration.
+        root=Path(original_config["instances"]["fixture"]["native_root"])
+        assert root.parent==work and root.name=="native-installation"
+        source=root/"src/Customers/Audience.php"
+        moved=source.with_suffix(".fixture-unavailable")
+        assert source.is_file() and not moved.exists()
+        source.rename(moved)
+        try:yield
+        finally:moved.rename(source)
 
     changed=base["src/api_contract.php"].replace(b"'version'=>'3.5.0'",b"'version'=>'9.1.0'")
     assert changed!=base["src/api_contract.php"]
@@ -172,6 +185,35 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         assert (app/"src/api_contract.php").read_bytes()==base["src/api_contract.php"]
     finally:source_dir.chmod(prior_mode)
     assert state()["id"]==oid
+    # The preceding failure may leave a successful preflight/snapshot.
+    # Establish that exact durable state explicitly and interrupt before
+    # mutation. A changed actual source with identical config bytes must
+    # not be mistaken for the previous compatible Native.
+    preflight=r'''
+    $lock=growthUpdateLock($root);
+    try {
+        $op=growthUpdateOperation($root);$dir=growthUpdateOperationDir($root,$op['id']);
+        $before=growthUpdateBefore($op);$after=growthUpdateStageOperation($root,$op,$dir);
+        growthUpdatePreflight($root,$configPath,$op,$dir,$after);
+        if (!isset($op['snapshot_ready'])) {
+            growthUpdateSnapshotManaged($root,$before,$dir.'/stage',growthUpdateDir($dir,'previous'));
+            $op['snapshot_ready']=true;growthUpdateSaveOperation($root,$op,'staged');
+        }
+        echo growthJson(['ok'=>true,'id'=>$op['id']]);
+    } finally {fclose($lock);}
+    '''
+    assert invoke(preflight)["id"]==oid
+    checked=state();unchanged=conf.read_bytes()
+    assert checked["snapshot_ready"] and checked["preflight_config_sha256"]==sha(unchanged)
+    with native_unavailable():
+        failure=command("run",oid,ok=False)
+        assert failure["error"]["code"]=="native_source_unavailable",failure
+        assert state()["id"]==oid and state()["phase"]==checked["phase"]
+        assert not (gate/"activation.pending").exists()
+        assert command("status")["installed"]["version"]=="v0.1.0"
+        assert conf.read_bytes()==unchanged
+        assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    print("UPDATE_NATIVE_PREFLIGHT_DRIFT_BEFORE_PASS cached inspection cannot authorize activation after actual Native source loss; same config, same operation, previous runtime retained",flush=True)
     print("UPDATE_ENGINE_HOST_FAILURE_PASS disabled proc_open, durable launch diagnostic, missing Native source, unwritable destination, no activation or data loss, same operation retry",flush=True)
     # Real detached launcher/worker using the already verified staged assets.
     # This avoids a network fixture override in the actual production CLI.
@@ -199,6 +241,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     # Enable the actual Owner and API for the remaining qualification.
     config=copy.deepcopy(original_config)
     configure_principal(config)
+    config["http_api_served"]=True
     password="synthetic-update-owner"
     password_hash=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);",password],text=True)
     config["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,capabilities=["read","maintain"],
@@ -214,7 +257,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     $lock=growthUpdateLock($root);$op=growthUpdateOperation($root);$dir=growthUpdateOperationDir($root,$op['id']);
     $before=growthUpdateBefore($op);$after=growthUpdateStageOperation($root,$op,$dir);
     $backup=growthUpdateDir($dir,'previous');$stage=$dir.'/stage';$mp=$dir.'/target.manifest.json';
-    growthUpdateTargetCall($root,$stage,$configPath,$mp,$after,'inspect');
+    growthUpdatePreflight($root,$configPath,$op,$dir,$after);
     growthUpdateSnapshotManaged($root,$before,$stage,$backup);
     $op['snapshot_ready']=true;growthUpdateSaveOperation($root,$op,'staged');
     $identity=['kind'=>'update_release','id'=>$op['id'],'target'=>$op['before']['analytics_target']];
@@ -263,6 +306,19 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         finally:
             if p.poll() is None:p.kill();p.wait()
         op=state();assert op["phase"]=="migrating" and (gate/"activation.pending").exists()
+        assert op["preflight_config_sha256"]==sha(config_bytes)
+        migration_backup=op["database_backup"]
+        migration_marker=(gate/"activation.pending").read_bytes()
+        with native_unavailable():
+            failure=command("run",oid,ok=False)
+            assert failure["error"]["code"]=="native_source_unavailable",failure
+            drift=state()
+            assert drift["id"]==oid and drift["phase"]=="migrating" and drift["database_backup"]==migration_backup
+            assert (gate/"activation.pending").read_bytes()==migration_marker
+            assert (app/"src/api_contract.php").read_bytes()==changed
+            assert conf.read_bytes()==config_bytes
+            assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+        print("UPDATE_NATIVE_PREFLIGHT_DRIFT_MIGRATION_PASS actual DDL interrupted, cached inspection rejected on Native drift, same private recovery and drain retained",flush=True)
         assert sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='durable_fresh' AND TABLE_NAME='growth_operation' AND COLUMN_NAME='fixture_marker'","durable_fresh").strip()=="1"
         assert request("status","fixture",status=503)["error"]["code"]=="runtime_maintenance_in_progress"
         assert command("rollback",oid,ok=False)["error"]["code"]=="update_rollback_compatibility_unconfirmed"
@@ -291,7 +347,9 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
             assert time.monotonic()<deadline,b[-3000:]
             time.sleep(.05)
         assert request("openapi")["info"]["version"]=="9.2.0"
+        assert request("status","fixture")["ok"]
         op=state();assert op["phase"]=="complete" and op["web_verified"]["transport"]=="owner",op["phase"]
+        assert op["database_backup"]==migration_backup
         if browser_used: print("UPDATE_OWNER_BROWSER_PASS actual Chromium HTTPS, responsive pending recovery, new browser session, confirmed serving readback and no duplicate update",flush=True)
     assert command("status")["installed"]["version"]=="v0.5.0"
     assert command("status")["installed"]["verified"]
@@ -309,3 +367,57 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     assert sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='updater_restored' AND TABLE_NAME='growth_operation' AND COLUMN_NAME='fixture_marker'","updater_restored").strip()=="0"
     assert conf.read_bytes()==config_bytes and unmanaged.read_bytes()==unmanaged_before
     print("UPDATE_ENGINE_SCHEMA_RECOVERY_PASS actual target DDL, killed parent, retained gate, rejected incompatible rollback, Owner CSRF/session Continue, FPM stale-cache transition, private CRM dump restore, retained business records",flush=True)
+
+    # Exercise actual installation modes in sequence, so completion really
+    # unlocks selection of the subsequent release. Reuse the same engine,
+    # adopted runtime and historical CRM rows, not a parallel update harness.
+    current=second[0]
+    owner_config=copy.deepcopy(config["owner_web"])
+    principal_config=copy.deepcopy(original_config)
+    configure_principal(principal_config,capabilities=("read","maintain","coordinate"),
+        bindings={key:{"actor":9002,"primary":9001} for key in principal_config["instances"]})
+    principal_config["http_api_served"]=False
+    for version,rid,mode in (("v0.6.0",403,"cli"),("v0.7.0",404,"api"),("v0.8.0",405,"owner")):
+        if mode=="cli":cfg=copy.deepcopy(principal_config)
+        elif mode=="api":
+            cfg=copy.deepcopy(principal_config);cfg["http_api_served"]=True
+        else:
+            cfg=copy.deepcopy(original_config);cfg["owner_web"]=owner_config;cfg["http_api_served"]=False
+        conf.write_text(json.dumps(cfg))
+        declared=conf.read_bytes()
+        release=synthetic_release(work,current,version,rid,{"src/fixture_update_marker.php":("<?php return '"+version+"';\n").encode()})
+        oid,q=select(release);assert staged(q)==oid
+        op=command("run",oid)["operation"]
+        assert op["id"]==oid and op["cli_verified"]["serving"]["runtime_sha256"]==release[1]["runtime_sha256"]
+        if mode=="cli":
+            assert op["phase"]=="complete" and op["web_verified"] is None,op
+            # Real authenticated Native coordination read, not a principal
+            # removed or replaced for update completion.
+            result=subprocess.run(["php",str(app/"scripts/growth.php"),str(conf),"campaign_operations","fixture"],
+                input=json.dumps(dict(operation="list",mode="segment")),env=dict(env,GROWTH_API_TOKEN=TOKEN),
+                text=True,capture_output=True,timeout=60)
+            data=json.loads(result.stdout)
+            assert result.returncode==0 and data["ok"] and "list" in data,(data,result.stderr)
+        else:
+            assert op["phase"]=="awaiting_web" and op["web_verified"] is None,op
+            assert command("status")["operation"]["phase"]=="awaiting_web"
+            # A CLI continuation must not fabricate a serving-SAPI receipt.
+            assert command("run",oid)["operation"]["phase"]=="awaiting_web"
+            fw=work/("update-"+mode+"-fpm");fw.mkdir()
+            with fpm(fw,env,app,[i["native_root"] for i in cfg["instances"].values()]) as request:
+                if mode=="api":
+                    assert request("status","fixture")["ok"]
+                else:
+                    h,b=owner(fw);cookie=h["Set-Cookie"].split(";",1)[0]
+                    h,_=owner(fw,dict(web_action="login",csrf=csrf(b),username="fixture-owner",password=password),cookie,303)
+                    cookie=h["Set-Cookie"].split(";",1)[0]
+                    _,b=owner(fw,cookie=cookie);assert "Update verified" in b,b[-2000:]
+            assert state()["phase"]=="complete" and state()["web_verified"]["transport"]==mode,state()
+        assert command("status")["installed"]["version"]==version
+        assert command("status")["installed"]["verified"]
+        assert command("run",oid)["operation"]["phase"]=="complete"
+        assert conf.read_bytes()==declared and unmanaged.read_bytes()==unmanaged_before
+        assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+        assert not (gate/"activation.pending").exists()
+        current=release[0]
+    print("UPDATE_SERVING_MODES_PASS CLI without/with principals, authenticated Native coordination, explicit API-only, Owner-only, combined, actual HTTP readback, same principal/config/records, subsequent release selection",flush=True)

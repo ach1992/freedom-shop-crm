@@ -85,7 +85,16 @@ function growthUpdateOperationView(string $root): ?array {
         'maintenance_pending'=>growthGatePending(growthGateDirectory($root)),
         'can_continue'=>!$running&&!growthUpdateTerminal($op)];
 }
+/** HTTP deployment is independent of Bearer authentication, which is
+ * also used by CLI. An absent/null declaration preserves the conservative
+ * historical inference until the operator describes the actual deployment. */
+function growthUpdateRequiresWeb(array $config): bool {
+    $api=$config['http_api_served']??null;
+    if ($api!==null&&!is_bool($api)) throw new RuntimeException('update_http_api_served_invalid');
+    return isset($config['owner_web'])||($api??!empty($config['api_principals']));
+}
 function growthUpdateBegin(string $root,array $config,array $pin): array {
+    growthUpdateRequiresWeb($config);
     $lock=growthUpdateLock($root);$own=!array_key_exists('growth_runtime_lease',$GLOBALS);
     try {
         $current=growthUpdateOperation($root);
@@ -213,7 +222,9 @@ function growthUpdateConfigDigest(string $path): string {
 }
 function growthUpdatePreflight(string $root,string $configPath,array &$op,string $dir,array $after): void {
     $digest=growthUpdateConfigDigest($configPath);
-    if (($op['preflight_config_sha256']??null)===$digest) return;
+    // The digest binds configuration within an activation attempt. It
+    // cannot establish that independent Native source/schema/access still
+    // matches an earlier inspection, including after process interruption.
     growthUpdateTargetCall($root,$dir.'/stage',$configPath,$dir.'/target.manifest.json',$after,'inspect');
     if (growthUpdateConfigDigest($configPath)!==$digest)
         throw new RuntimeException('update_config_changed_during_preflight');
@@ -240,6 +251,7 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
         try {
             growthUpdatePreflight($root,$configPath,$op,$dir,$after);
             $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
+            growthUpdateRequiresWeb($config);
             if (growthUpdateConfigDigest($configPath)!==$op['preflight_config_sha256'])
                 throw new RuntimeException('update_config_changed_during_activation');
             if (!isset($op['prepared'])) {
@@ -266,9 +278,11 @@ function growthUpdateActivate(string $root,string $configPath,array &$op,string 
                 growthUpdateApplied($r['schema']);
                 growthUpdateSaveOperation($root,$op,'migrated');
             }
-            // Re-observe target schema after an interrupted migration or
-            // replacement; a journal phase is not schema evidence.
-            growthUpdateApplied(growthUpdateTargetCall($root,$stage,$configPath,$manifestPath,$after,'schema')['schema']);
+            // Re-observe schema and actual Native prerequisites at the
+            // replacement boundary, including after a potentially lengthy
+            // migration or interrupted preparation. A journal phase is not
+            // current dependency evidence.
+            growthUpdateApplied(growthUpdateTargetCall($root,$stage,$configPath,$manifestPath,$after,'inspect')['schema']);
             if (growthUpdateConfigDigest($configPath)!==($op['preflight_config_sha256']??null))
                 throw new RuntimeException('update_config_changed_during_activation');
             growthUpdateSaveOperation($root,$op,'activating');
@@ -301,7 +315,7 @@ function growthUpdateFinish(string $root,string $configPath,array &$op,string $d
     $op['cli_verified']=['at'=>gmdate('c'),'serving'=>$r['serving']];
     // A real serving-SAPI readback is a separate acceptance fact.
     // CLI-only installations do not need a fabricated HTTP probe.
-    $web=isset($config['owner_web'])||!empty($config['api_principals']);
+    $web=growthUpdateRequiresWeb($config);
     growthUpdateSaveOperation($root,$op,$web?'awaiting_web':'complete');
     if (!$web) growthUpdateCleanCompleted($root,$op,$dir);
 }
@@ -333,16 +347,17 @@ function growthUpdateRun(string $root,string $configPath,string $id,?callable $f
         try {
             $dir=growthUpdateOperationDir($root,$id);
             $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
+            growthUpdateRequiresWeb($config);
             $before=growthUpdateBefore($op);
             $after=growthUpdateStageOperation($root,$op,$dir,$fetch);
             growthUpdateBoundary($before,$after);
             growthUpdateMigrationLineage($before,$after);
+            $pending=growthGatePending(growthGateDirectory($root));
             if (!isset($op['snapshot_ready'])&&!isset($op['prepared'])) {
                 // Verify the current runtime and selected target before
                 // closing admission. The private snapshot also keeps the
                 // authenticated maintenance control available throughout drain.
-                if (growthGatePending(growthGateDirectory($root)))
-                    throw new RuntimeException('update_preparation_identity_conflict');
+                if ($pending) throw new RuntimeException('update_preparation_identity_conflict');
                 if (growthUpdateReadState($root,'installed.json')!==$op['before']||
                     !growthUpdateInstalled($root,$config)['verified'])
                     throw new RuntimeException('update_installed_identity_unconfirmed');
@@ -350,8 +365,18 @@ function growthUpdateRun(string $root,string $configPath,string $id,?callable $f
                 growthUpdateSnapshotManaged($root,$before,$dir.'/stage',growthUpdateDir($dir,'previous'));
                 $op['snapshot_ready']=true;
                 growthUpdateSaveOperation($root,$op,'staged');
+            } elseif (!$pending) {
+                // On retry, staged bytes and a previous inspection do not
+                // prove Native compatibility. Recheck before any new drain.
+                // If resuming after activation, retire the earlier CLI
+                // readback until this attempt has re-established it.
+                if ($op['phase']==='awaiting_web') {
+                    unset($op['cli_verified']);
+                    growthUpdateSaveOperation($root,$op,'activated');
+                }
+                growthUpdatePreflight($root,$configPath,$op,$dir,$after);
             }
-            if (!in_array($op['phase'],['activated','awaiting_web'],true)||growthGatePending(growthGateDirectory($root)))
+            if (!in_array($op['phase'],['activated','awaiting_web'],true)||$pending)
                 growthUpdateActivate($root,$configPath,$op,$dir,$before,$after);
             growthUpdateFinish($root,$configPath,$op,$dir,$after);
             return $op;

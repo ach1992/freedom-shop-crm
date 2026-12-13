@@ -52,6 +52,16 @@ class UpdatePackageTests(unittest.TestCase):
         r=php("$m=growthUpdateManifest($q['raw'],$q['sha']);echo growthJson(growthUpdateStage($q['archive'],$m,$q['stage']));",
               dict(raw=raw,sha=digest(raw.encode()),archive=str(archive or self.archive),stage=str(stage)))
         return stage,r
+    def test_serving_declaration_independent_of_principals(self):
+        principal={"api_principals":{"fixture":{}}}
+        owner={"owner_web":{"username":"fixture"}}
+        configs=[{},principal,dict(principal,http_api_served=None),
+                 dict(principal,http_api_served=False),dict(principal,http_api_served=True),
+                 dict(owner,http_api_served=False),dict(principal,**owner,http_api_served=False)]
+        self.assertEqual(php("require 'src/update_operation.php';echo growthJson(array_map('growthUpdateRequiresWeb',$q));",configs),
+                         [False,True,True,False,True,True,True])
+        self.assertEqual(php("require 'src/update_operation.php';echo growthJson(growthUpdateRequiresWeb($q));",
+                             {"http_api_served":"false"})["error"],"update_http_api_served_invalid")
     def test_catalog_selection_and_pinned_assets(self):
         rows=[dict(self.release,tag_name=v,id=i+1) for i,v in enumerate(["v0.1.0","v0.10.0","v0.2.0","v1.0.0"])]
         rows[-1]["prerelease"]=True
