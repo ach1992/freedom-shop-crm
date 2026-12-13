@@ -162,21 +162,38 @@ function growthPlanSupply(mysqli $crm,array $row,array $q): array {
 }
 function growthPlanList(mysqli $crm,array $ctx,array $q,int $owner): array {
     $limit=$q['limit']??20;$take=$limit===PHP_INT_MAX?$limit:$limit+1;
-    $where='instance_key=? AND source_id=? AND actor_id=? AND actor_row_id=?';
+    $where='p.instance_key=? AND p.source_id=? AND p.actor_id=? AND p.actor_row_id=?';
     $types='ssii';$params=[$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner];
     if (isset($q['after_plan_id'])) {
         $cursor=growthPlanRow($crm,$ctx,$q['after_plan_id'],$owner);
-        $where.=' AND (created_at<? OR (created_at=? AND plan_id<?))';
+        $where.=' AND (p.created_at<? OR (p.created_at=? AND p.plan_id<?))';
         $types.='sss';array_push($params,$cursor['created_at'],$cursor['created_at'],$cursor['plan_id']);
     }
     if (isset($q['search'])) {
-        $where.=" AND (LOCATE(?,plan_id)>0 OR LOCATE(?,LOWER(JSON_UNQUOTE(JSON_EXTRACT(definition,'$.title'))))>0)";
+        $where.=" AND (LOCATE(?,p.plan_id)>0 OR LOCATE(?,LOWER(JSON_UNQUOTE(JSON_EXTRACT(p.definition,'$.title'))))>0)";
         $types.='ss';array_push($params,$q['search'],strtolower($q['search']));
     }
-    $s=growthStatement($crm,"SELECT plan_id,instance_key AS instance,revision,created_at,updated_at,
-        JSON_UNQUOTE(JSON_EXTRACT(definition,'$.title')) AS title FROM growth_operation_plan WHERE ".$where.
-        ' ORDER BY created_at DESC,plan_id DESC LIMIT ?',$types.'i',[...$params,$take]);
+    // Summary is based on retained receipts, not the presence of prepared
+    // rows. Inspect remains authoritative for each resolved step and input.
+    $total="JSON_LENGTH(p.definition,'$.steps')";
+    $done="(SELECT COUNT(*) FROM growth_operation_plan_step ps JOIN growth_operation op ON op.operation_id=ps.operation_id
+        WHERE ps.plan_id=p.plan_id AND op.result IS NOT NULL AND op.instance_key=p.instance_key
+          AND op.source_id=p.source_id AND op.actor_id=p.actor_id AND op.actor_row_id=p.actor_row_id)";
+    if (isset($q['state'])) $where.=' AND '.$done.($q['state']==='completed'?'=':'<>').$total;
+    $s=growthStatement($crm,"SELECT p.plan_id,p.instance_key AS instance,p.revision,p.created_at,
+        GREATEST(p.updated_at,COALESCE((SELECT MAX(COALESCE(o.intent_updated_at,o.completed_at,o.created_at))
+          FROM growth_operation_plan_step ps JOIN growth_operation o ON o.operation_id=ps.operation_id
+          WHERE ps.plan_id=p.plan_id AND o.instance_key=p.instance_key AND o.source_id=p.source_id
+            AND o.actor_id=p.actor_id AND o.actor_row_id=p.actor_row_id),p.updated_at)) AS updated_at,
+        JSON_UNQUOTE(JSON_EXTRACT(p.definition,'$.title')) AS title,
+        ".$done." AS completed_steps,".$total." AS total_steps FROM growth_operation_plan p WHERE ".$where.
+        ' ORDER BY p.created_at DESC,p.plan_id DESC LIMIT ?',$types.'i',[...$params,$take]);
     try {$rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$s->close();}
+    foreach ($rows as &$r) {
+        $r['completed_steps']=(int)$r['completed_steps'];$r['total_steps']=(int)$r['total_steps'];
+        $r['state']=$r['completed_steps']===$r['total_steps']?'completed':'in_progress';
+    }
+    unset($r);
     $more=count($rows)>$limit;if ($more) array_pop($rows);
     return ['ok'=>true,'items'=>$rows,'next_after_plan_id'=>$more?end($rows)['plan_id']:null];
 }

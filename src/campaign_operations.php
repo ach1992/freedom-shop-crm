@@ -182,13 +182,12 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
         // trusting a request Host or making web setup an API prerequisite.
         if ($result['ok']&&$durable) {
             try {
-                $url=growthOwnerDefinition($config)['public_url']??null;
-                $id=($result['intent']->operation_id??null);
+                $id=$result['intent']->operation_id??null;
                 $plan=$result['plan']->plan_id??null;
-                if ($url!==null&&($id!==null||$plan!==null))
-                    $result['web_url']=$url.'?'.http_build_query(
-                        ['view'=>$plan!==null?'plan':'operation','instance'=>$selected,
-                         $plan!==null?'plan_id':'operation_id'=>$plan??$id],'','&',PHP_QUERY_RFC3986);
+                if ($id!==null||$plan!==null) {
+                    $url=growthOwnerPublicReference($config,$selected,$plan??$id,$plan!==null);
+                    if ($url!==null) $result['web_url']=$url;
+                }
             } catch (Throwable $e) { /* Optional Owner configuration cannot disable CLI/API. */ }
         }
         return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;

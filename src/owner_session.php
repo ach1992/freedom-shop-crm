@@ -24,6 +24,12 @@ function growthOwnerDefinition(array $config): ?array {
     return ['principal'=>growthPrincipalDefinition($config,$owner['username'],$owner,$error),
         'password_hash'=>$owner['password_hash'],'public_url'=>$url];
 }
+function growthOwnerPublicReference(array $config,string $instance,string $id,bool $plan=false): ?string {
+    $url=growthOwnerDefinition($config)['public_url']??null;
+    if ($url===null) return null;
+    return $url.'?'.http_build_query(['view'=>$plan?'plan':'operation','instance'=>$instance,
+        $plan?'plan_id':'operation_id'=>$id],'','&',PHP_QUERY_RFC3986);
+}
 function growthOwnerLoginProof(array $owner): string {
     return hash('sha256',json_encode([$owner['principal']['name'],$owner['password_hash']],JSON_THROW_ON_ERROR));
 }

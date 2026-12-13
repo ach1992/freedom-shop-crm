@@ -402,6 +402,10 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert no_effect==(source_digest(),peer_digest(),sql("SELECT * FROM growth_operation ORDER BY operation_id",CRM))
         plans=ok(operation(dict(action="plan_list",limit=1)))["items"]
         assert any(row["plan_id"]==plan_id for row in plans)
+        completed=ok(operation(dict(action="plan_list",state="completed",search="Fixture dependent plan")))["items"]
+        assert any(row["plan_id"]==plan_id and row["state"]=="completed" and row["completed_steps"]==row["total_steps"] for row in completed),completed
+        assert not ok(operation(dict(action="plan_list",state="in_progress",search=plan_id)))["items"]
+        assert not operation(dict(action="plan_list",state="invalid"))["ok"]
         assert not ok(operation(dict(action="plan_list"),instance="peer"))["items"]
         print("DURABLE_PLAN_PASS reserved identities, no-effect preparation, typed receipt resolution, missing input, independent branches, same-actor FPM/CLI handoff, lost receipt blocking/reconciliation and completed replay",flush=True)
         # An existing client still supplies the exact reviewed full payload

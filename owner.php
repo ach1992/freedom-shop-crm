@@ -18,7 +18,7 @@ header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 $route=growthOwnerRoute($_GET);
-$principal=null;$csrf='';$message='';$outcome=null;$request=null;
+$principal=null;$csrf='';$message='';$outcome=null;$request=null;$submitted=[];
 try {
     growthOwnerRequireHttps($_SERVER);
     $config=growthConfig(__DIR__.'/config/config.json');
@@ -45,6 +45,7 @@ try {
                 header('Location: owner.php',true,303);exit;
             }
             session_write_close();
+            if ($action==='run_guided') $submitted=$_POST;
             [$request,$outcome]=growthOwnerWebAction($config,$principal,$route,$_POST);
         } catch (Throwable $e) {
             $error=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_request')['code'];
@@ -65,7 +66,7 @@ try {
             'inbox','history'=>growthOwnerInbox($config,$principal,$route),
             'operation'=>growthOwnerOperationPage($config,$principal,$route,$csrf,$outcome),
             'plan'=>growthOwnerPlanPage($config,$principal,$route,$csrf,$outcome),
-            'catalog'=>growthOwnerCatalog($config,$principal,$route,$csrf,$request),
+            'catalog'=>growthOwnerCatalog($config,$principal,$route,$csrf,$request,$submitted),
             'console'=>growthOwnerConsolePage($config,$principal,$route,$csrf,$request,$outcome),
             'settings'=>growthOwnerSettings($config,$principal)
         };

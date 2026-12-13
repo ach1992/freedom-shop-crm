@@ -98,11 +98,68 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         assert "Open operation" in body,body[-1800:]
         r=operation(dict(action="inspect",operation_id=q2["operation_id"]))
         assert r["ok"] and r["intent"]["state"]=="ready",r
+        # Canonical references use the configured HTTPS base, not the
+        # request host. Opening them is read-only.
+        assert r["web_url"]=="https://fixture.local/owner.php?view=operation&instance=fixture&operation_id="+q2["operation_id"],r
+        assert r["web_url"] in web(dict(view="operation",instance="fixture",operation_id=q2["operation_id"]),cookie=cookie)[1].replace("&amp;","&")
+        pending=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Owner fixture pending plan",
+                     steps=[dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Choose a proposal")])
+        plan=operation(pending)
+        assert plan["ok"] and plan["plan"]["state"]=="in_progress",plan
+        assert plan["web_url"].endswith("plan_id="+pending["plan_id"]),plan
+        query=dict(view="inbox",kind="plans",instance="fixture",search="Owner fixture",state="in_progress")
+        _,body=web(query,cookie=cookie)
+        assert pending["title"] in body and '0 / 1' in body and 'name="mode"' not in body,body[-2500:]
+        assert "No matching records" in web(dict(query,state="completed"),cookie=cookie)[1]
+        assert "No matching records" in web(dict(view="history",kind="plans",instance="fixture",search="Owner fixture"),cookie=cookie)[1]
+        plan_route=dict(view="plan",instance="fixture",plan_id=pending["plan_id"],return_view="inbox",return_kind="plans",return_search="Owner fixture",return_state="in_progress")
+        _,body=web(plan_route,cookie=cookie)
+        assert "Choose a proposal" in body and "Back to plans" in body and "search=Owner%20fixture" in body
+        supplied=proposal();supplied["operation_id"]=pending["steps"][0]["operation_id"]
+        _,body=web(plan_route,dict(web_action="plan_action",csrf=token,action="plan_supply",plan_id=pending["plan_id"],revision=plan["plan"]["revision"],operation_id=supplied["operation_id"],request=json.dumps(supplied),bindings="[]"),cookie)
+        p=operation(dict(action="plan_inspect",plan_id=pending["plan_id"]))["plan"]
+        assert p["steps"][0]["state"]=="available",p
+        _,body=web(plan_route,dict(web_action="plan_action",csrf=token,action="plan_continue",plan_id=pending["plan_id"],revision=p["revision"]),cookie)
+        p=operation(dict(action="plan_inspect",plan_id=pending["plan_id"]))["plan"]
+        assert p["steps"][0]["state"]=="ready" and "Open operation" in body,p
+        step=p["steps"][0]["intent"]
+        web(dict(view="operation",instance="fixture",operation_id=step["operation_id"]),
+            dict(web_action="operation_action",csrf=token,action="execute",operation_id=step["operation_id"],revision=step["revision"],approval=step["approval"]),cookie)
+        _,body=web(dict(view="history",kind="plans",instance="fixture",search="Owner fixture"),cookie=cookie)
+        assert pending["title"] in body and "1 / 1" in body,body[-2000:]
+        # Guided preparation keeps the exact invalid form on error, then
+        # corrects it without changing the stable plan reference.
+        guided=dict(view="catalog",command="operations",subaction="plan_prepare")
+        gid=uuid.uuid4().hex
+        guided_form={"web_action":"run_guided","csrf":token,"instance":"fixture","method":"POST",
+                     "typed[action]":'"plan_prepare"',"typed[plan_id]":gid,"typed[title]":"Guided retained title","typed[steps]":"[invalid"}
+        _,body=web(guided,guided_form,cookie)
+        assert "invalid_json" in body and gid in body and "Guided retained title" in body and "[invalid" in body,body[-3000:]
+        guided_form["typed[steps]"]=json.dumps([dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Decide")])
+        _,body=web(guided,guided_form,cookie)
+        assert "Open plan" in body and operation(dict(action="plan_inspect",plan_id=gid))["ok"],body[-3000:]
+        # Import standalone typed preview and query JSON with explicit
+        # context; no persisted operation until the actual Run action.
+        new=proposal()
+        _,body=web(console,dict(web_action="import_request",csrf=token,instance="fixture",**{"import":json.dumps(new)}),cookie)
+        assert new["operation_id"] in body and "Result</h2>" not in body
+        assert not operation(dict(action="inspect",operation_id=new["operation_id"]))["ok"]
+        _,body=web(console,dict(web_action="import_request",csrf=token,command="capabilities",method="GET",**{"import":'{"index":true}'}),cookie)
+        assert 'index' in body and 'Result</h2>' not in body
+        _,body=web(console,dict(web_action="import_request",csrf=token,**{"import":"curl -XPOST --header='Authorization: Bearer synthetic-import-secret' --json='"+json.dumps(new)+"' --url=https://fixture.local/api.php?command=campaign_operations&instance=fixture"}),cookie)
+        # URL must be quoted in shell-form syntax; unquoted ampersands
+        # are not supported in a single CRM request.
+        assert "owner_import_unsupported_curl" in body
+        _,body=web(console,dict(web_action="import_request",csrf=token,**{"import":"curl -XPOST --header='Authorization: Bearer synthetic-import-secret' --json='"+json.dumps(new)+"' --url='https://fixture.local/api.php?command=campaign_operations&instance=fixture'"}),cookie)
+        assert new["operation_id"] in body and "synthetic-import-secret" not in body,body[-2000:]
         assert "Capability Catalog" in web(dict(view="catalog"),cookie=cookie)[1]
         assert "Settings" in web(dict(view="settings"),cookie=cookie)[1]
         assert before==(source_digest(),peer_digest())
         web(dict(view="settings"),dict(web_action="logout",csrf=token),cookie,status=303)
         assert "Sign in" in web(route,cookie=cookie)[1]
-        print("OWNER_WEB_PASS actual FPM session, HTTPS, CSRF, deep link, current authority, scoped search, exact execution/replay, import and durable console",flush=True)
+        from qualify_owner_browser import qualify_owner_browser
+        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        assert before==(source_digest(),peer_digest())
+        print("OWNER_WEB_PASS actual FPM session, HTTPS, CSRF, deep link, current authority, scoped search, exact execution/replay, import, durable console, plan filtering/supply/continue, retained guided input",flush=True)
     finally:
         cfg.clear();cfg.update(original);save(cfg)

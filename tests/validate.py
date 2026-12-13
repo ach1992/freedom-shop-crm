@@ -90,6 +90,8 @@ DOMAINS = {
     "src/owner_web.php": ALL,
     "src/owner_web.css": COORD,
     "tests/qualify_owner_web.py": COORD,
+    "tests/qualify_owner_browser.py": COORD,
+    "tests/fixtures/owner_browser.cjs": COORD,
     "scripts/maintenance.php": ALL,
     "src/durable_intents.php": ALL,
     "src/durable_plans.php": ALL,

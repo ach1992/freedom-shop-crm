@@ -74,10 +74,12 @@ function growthOwnerConsoleCurl(string $text): array {
     if (array_shift($words)!=='curl') throw new RuntimeException('owner_import_invalid_curl');
     $url=null;$body=null;$method=null;
     for ($i=0;$i<count($words);$i++) {
-        $w=$words[$i];
+        $w=$words[$i];$attached=null;
+        if (preg_match('/^(--(?:request|url|header|user|data|data-raw|data-binary|json))=(.*)$/sD',$w,$m)||
+            preg_match('/^(-[XHud])(.+)$/sD',$w,$m)) { $w=$m[1];$attached=$m[2]; }
         if (in_array($w,['-s','-S','-sS','--silent','--show-error','--fail','--fail-with-body'],true)) continue;
         if (in_array($w,['-X','--request','--url','-H','--header','-u','--user','-d','--data','--data-raw','--data-binary','--json'],true)) {
-            $v=$words[++$i]??throw new RuntimeException('owner_import_invalid_curl');
+            $v=$attached??($words[++$i]??throw new RuntimeException('owner_import_invalid_curl'));
             if (in_array($w,['-H','--header','-u','--user'],true)) continue;
             if (in_array($w,['-X','--request'],true)) {$method=strtoupper($v);continue;}
             if ($w==='--url') {$url=$v;continue;}
@@ -107,9 +109,12 @@ function growthOwnerConsoleImport(string $text,array $defaults=[]): array {
             }
             return growthOwnerConsoleRequest($input);
         }
-        $d=$defaults;$command=$d['command']??'operations';
+        $d=$defaults;
+        if (($d['command']??'')==='') unset($d['command']);
+        $command=$d['command']??(isset($input['operation'])?'campaign_operations':'operations');
+        if (($d['method']??'')==='') unset($d['method']);
         $method=$d['method']??growthOwnerConsoleCommand($command)['method'];
-        if ($command==='operations'&&is_string($input['action']??null)) $method=growthIntentMethod($input);
+        if (!isset($d['method'])&&$command==='operations'&&is_string($input['action']??null)) $method=growthIntentMethod($input);
         $d['command']=$command;$d['method']=$method;
         $d[$method==='GET'?'query':'body']=json_decode($text,false,512,JSON_THROW_ON_ERROR);
         return growthOwnerConsoleRequest($d);

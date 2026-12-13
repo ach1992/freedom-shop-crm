@@ -46,13 +46,22 @@ request. Existing Bearer clients do not require Owner web setup. The panel uses
 the shared dispatcher for Inbox, History, operation/plan details, Capability
 Catalog, API Console and Settings. Imported JSON, CRM URL or supported cURL
 requests are parsed as data; imports do not execute, external headers and
-credentials are discarded. The cURL subset includes separate `-X`, `-H`,
-`-u`, `--url` and inline JSON `--data`/`--json` arguments. No shell command
+credentials are discarded. The cURL subset includes separate or attached `-X`, `-H`, `-u`,
+`--url` and inline JSON `--data`/`--json` arguments. Bare typed mutation
+requests and query objects may be imported with explicit command/method/instance
+context. The Inbox and History preserve the current filters on return from
+a record; Plan progress counts confirmed receipts, not merely prepared steps. No shell command
 or external request is executed. A mutation preview in the console prepares a
 durable operation. Execute only the exact reviewed revision and approval.
 
-Self-service Updates, cross-actor continuation beyond existing Native contracts
-and final UI/browser acceptance are not part of this initial panel slice.
+The shared FPM qualification can also exercise an actual Chromium browser against
+a disposable loopback HTTPS fixture. On a development host with an existing Node,
+Playwright and Chromium test runtime in the documented Agent-style directory
+layout, set `CRM_BROWSER_RUNTIME` to that directory when running
+`python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
+This optional browser test adds no application dependency.
+Self-service Updates and continuation across different Native actor mappings
+remain separate work; the current panel does not impersonate another actor.
 
 ### Initialize the independent database
 
