@@ -19,14 +19,6 @@ function growthPlanDefinitionFromRow(array $row): stdClass {
         throw new RuntimeException('plan_identity_unconfirmed');
     return $definition;
 }
-function growthPlanStepOwner(mysqli $crm,string $id): ?string {
-    $s=growthStatement($crm,'SELECT plan_id FROM growth_operation_plan_step WHERE operation_id=?','s',[$id]);
-    try {return $s->get_result()->fetch_assoc()['plan_id']??null;} finally {$s->close();}
-}
-function growthPlanCheckNewOperation(mysqli $crm,array $ctx,string $id): void {
-    $plan=growthPlanStepOwner($crm,$id);
-    if ($plan!==null&&($ctx['_plan_id']??null)!==$plan) throw new DomainException('operation_reserved_by_plan');
-}
 function growthPlanReserve(mysqli $crm,array $ctx,array $q,int $owner): array {
     $definition=json_decode($q['definition_json'],false,512,JSON_THROW_ON_ERROR);
     $revision=growthPlanDigest($definition);$id=$q['plan_id'];

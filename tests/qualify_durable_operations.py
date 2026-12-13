@@ -66,9 +66,13 @@ def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
     sql("CREATE TABLE IF NOT EXISTS growth_operation_plan ("+plan_parent+") ENGINE=InnoDB;","durable_predecessor")
     pending_plan=command("durable_predecessor","status")["migrations"]["0002_durable_plan"]
     assert pending_plan["pending_tables"]==["growth_operation_plan_step"],pending_plan
+    sql("ALTER TABLE growth_operation MODIFY actor_id BIGINT NULL","durable_predecessor")
+    pending_local=command("durable_predecessor","status")["migrations"]["0003_local_intent"]
+    assert pending_local["pending_columns"]==["actor_row_id"],pending_local
     applied=command("durable_predecessor","apply")
     assert applied["migrations"]["0001_durable_intent"]["state"]=="applied",applied
     assert applied["migrations"]["0002_durable_plan"]["state"]=="applied",applied
+    assert applied["migrations"]["0003_local_intent"]["state"]=="applied",applied
     # Exact immutable 0001 digest verified against the previous implementation.
     assert applied['migrations']['0001_durable_intent']['sha256']=='51244feb8bb02068a234090f67ca1fc076dc9bcaaa131efacb144b6f3f480cea'
 
@@ -446,6 +450,87 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert len(final_record["attempts"])==2 and final_record["receipt"]==resumed["receipt"]
         assert final_record["executed_by"]["principal"]=="executor"
         print("COMPATIBLE_OPERATION_PASS existing full-payload execution shares durable journal, exact approval, no double authorization, cross-client inspection/reconciliation, atomic rollback and continuation",flush=True)
+        # Installation-local replacements use the same journal without
+        # fabricating a Native actor or exposing a private document to API.
+        def local_call(q):
+            p=subprocess.run(["php",str(app/"scripts/maintenance.php"),str(config)],
+                input=json.dumps(q),text=True,capture_output=True,env=env,timeout=60)
+            r=json.loads(p.stdout)
+            assert (p.returncode==0)==r["ok"],(r,p.stderr)
+            return r
+        def local_prepare(kind,doc,oid=None):
+            return ok(local_call(dict(action="prepare",kind=kind,document=doc,operation_id=oid or uuid.uuid4().hex)))["intent"]
+        def local_inspect(oid):
+            return ok(local_call(dict(action="inspect",operation_id=oid)))["intent"]
+        def local_execute(intent):
+            return local_call(execute_fields(intent))
+        before_local=(source_digest(),peer_digest())
+        doc=dict(format_version=1,reservations=[dict(campaign_id="local-fixture",instance="fixture",treatment=[1001],control=[1003])],test_accounts=[],proposals=[])
+        prepared=local_prepare("planning",doc)
+        lid=prepared["operation_id"]
+        assert prepared["state"]=="ready" and prepared["authority"]=="trusted_local" and prepared["instance"] is None,prepared
+        assert prepared["request"]["document"]==doc and not prepared["attempts"]
+        assert not sql("SELECT campaign_id FROM growth_campaign_reservation WHERE campaign_id='local-fixture'",CRM).strip()
+        assert not operation(dict(action="inspect",operation_id=lid))["ok"]
+        assert local_prepare("planning",doc,lid)==prepared
+        committed=ok(local_execute(prepared))["intent"]
+        assert committed["state"]=="crm_committed" and committed["receipt"]["registry"]=="planning",committed
+        assert ok(local_execute(prepared))["intent"]==committed and len(committed["attempts"])==1
+        assert sql(f"SELECT COUNT(*) FROM growth_operation WHERE operation_id='{lid}' AND actor_id IS NULL AND actor_row_id IS NULL",CRM).strip()=="1"
+        drift=copy.deepcopy(doc);drift["test_accounts"]=[1005]
+        assert not local_call(dict(action="prepare",kind="planning",document=drift,operation_id=lid))["ok"]
+        path=work/"local-policy.json";path.write_text(json.dumps(drift));path.chmod(0o600)
+        old_id=uuid.uuid4().hex
+        args=["php",str(app/"scripts/planning_policy.php"),str(config),"import",str(path),"--operation-id="+old_id]
+        p=subprocess.run(args,text=True,capture_output=True,env=env,timeout=60,check=True)
+        summary=json.loads(p.stdout)
+        assert summary["operation_id"]==old_id and summary["ok"],summary
+        assert "reservations" not in summary and "request" not in summary
+        assert json.loads(subprocess.check_output(args,text=True,env=env,timeout=60))==summary
+        assert len(local_inspect(old_id)["attempts"])==1
+        # Immutable arms are checked at preparation as well as execution.
+        bad=copy.deepcopy(doc);bad["reservations"][0]["treatment"]=[1002]
+        invalid=local_prepare("planning",bad)
+        assert invalid["state"]=="prepared" and invalid["last_error"]["code"]=="planning_immutable_reservation_mismatch",invalid
+        m=dict(format_version=1,measurements=[dict(campaign_id="local-fixture",instance="fixture",db=cfg["instances"]["fixture"]["source"]["database"],
+            start=int(time.time())-86400,admission_days=1,primary_endpoint="unique_positive_completed_buy",scope_server_ids=None,binding="manual",
+            rule_id=native_result["campaign"],broadcast_id=native_result["broadcast"])])
+        measurement=local_prepare("measurement",m)
+        assert ok(local_execute(measurement))["intent"]["state"]=="crm_committed"
+        j=dict(format_version=1,journeys=[dict(campaign_id="local-fixture",instance="fixture",original_broadcast_id=native_result["broadcast"],rule_id=native_result["campaign"],occurrences=[])])
+        journey=local_prepare("journey",j)
+        assert ok(local_execute(journey))["intent"]["state"]=="crm_committed"
+        econ=json.loads((ROOT/"config/economics.example.json").read_text())
+        econ["scenarios"][0].update(instance="fixture",id="local-economic")
+        ep=local_prepare("economics",econ)
+        newer=copy.deepcopy(econ);newer["scenarios"][0]["id"]="local-economic-newer"
+        assert ok(local_execute(local_prepare("economics",newer)))["intent"]["state"]=="crm_committed"
+        assert not local_execute(ep)["ok"]
+        stale=local_inspect(ep["operation_id"])
+        assert stale["state"]=="review_required" and stale["last_error"]["code"]=="operation_preview_stale",stale
+        revised=ok(local_call(dict(action="preview",operation_id=stale["operation_id"],revision=stale["revision"])))["intent"]
+        sql("CREATE TRIGGER fixture_local_receipt_fail BEFORE UPDATE ON growth_operation FOR EACH ROW "
+            "SET NEW.result=IF(NEW.result IS NOT NULL AND OLD.result IS NULL,'fixture_invalid_json',NEW.result)",CRM)
+        try:
+            assert not local_execute(revised)["ok"]
+            assert local_inspect(revised["operation_id"])["state"]=="failed"
+            assert sql("SELECT scenario_id FROM growth_economic_scenario",CRM).strip()=="local-economic-newer"
+        finally:sql("DROP TRIGGER fixture_local_receipt_fail",CRM)
+        retry=local_inspect(revised["operation_id"])
+        retry=ok(local_call(dict(action="preview",operation_id=retry["operation_id"],revision=retry["revision"])))["intent"]
+        assert ok(local_execute(retry))["intent"]["state"]=="crm_committed"
+        interrupted=local_prepare("economics",newer);iid=interrupted["operation_id"]
+        sql(f"UPDATE growth_operation SET intent_state='admitted' WHERE operation_id='{iid}'",CRM)
+        reconciled=ok(local_call(dict(action="reconcile",operation_id=iid)))["intent"]
+        assert reconciled["state"]=="failed" and reconciled["last_error"]["code"]=="local_import_not_committed"
+        cancelled=ok(local_call(dict(action="cancel",operation_id=iid,revision=reconciled["revision"])))["intent"]
+        assert cancelled["state"]=="cancelled"
+        lp=ok(local_call(dict(action="list",limit=2)))
+        assert len(lp["items"])==2 and lp["next_after_operation_id"]
+        lp2=ok(local_call(dict(action="list",limit=2,after_operation_id=lp["next_after_operation_id"])))
+        assert not {x["operation_id"] for x in lp["items"]}&{x["operation_id"] for x in lp2["items"]}
+        assert before_local==(source_digest(),peer_digest())
+        print("LOCAL_IMPORT_PASS four registry owners, exact replay, trusted-local identity, no API access, read-only preview, immutable arms, stale revision, atomic rollback, reconcile, cancel and pagination",flush=True)
         page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]
         second=ok(operation(dict(action="list",limit=2,after_operation_id=page["next_after_operation_id"])))
         assert not {i["operation_id"] for i in page["items"]}&{i["operation_id"] for i in second["items"]}

@@ -3,25 +3,27 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/runtime_gate.php';
 growthGateCliAdmission(dirname(__DIR__));
 
-require_once __DIR__.'/../src/planning.php';
+require_once __DIR__.'/../src/local_maintenance.php';
 ini_set('display_errors','0');
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 $stage='arguments';
 try {
-    if (PHP_SAPI!=='cli'||!(($argc===3&&$argv[2]==='status')||($argc===4&&in_array($argv[2],['import','export'],true))))
+    if (PHP_SAPI!=='cli'||!(($argc===3&&$argv[2]==='status')||($argc===4&&in_array($argv[2],['import','export'],true))||($argc===5&&$argv[2]==='import'&&str_starts_with($argv[4],'--operation-id='))))
         throw new RuntimeException('usage_php_planning_policy_config_status_import_or_export_file');
     $stage='config';$config=growthConfig($argv[1]);
     $stage='planning_store';
     if ($argv[2]==='import') {
         $raw=@file_get_contents($argv[3]);
         if ($raw===false) throw new RuntimeException('planning_input_unreadable');
-        $summary=growthPlanningImport($config,json_decode($raw,false,512,JSON_THROW_ON_ERROR));
+        $import=growthLocalImportCli($config,'planning',json_decode($raw,false,512,JSON_THROW_ON_ERROR),$argc===5?substr($argv[4],15):null);
+        if (!$import['ok']) {echo growthJson(['format_version'=>1]+$import).PHP_EOL;exit(1);}
+        $summary=$import['summary'];
     } else {
         $document=growthPlanningLoad($config);
         $summary=growthValidatePlanningPolicy($config,$document)['summary'];
         if ($argv[2]==='export') growthWritePrivateJson($argv[3],$document,'planning');
     }
-    echo growthJson(['format_version'=>1,'ok'=>true,'command'=>$argv[2],'planning_policy'=>$summary]).PHP_EOL;
+    echo growthJson(['format_version'=>1,'ok'=>true,'command'=>$argv[2],'planning_policy'=>$summary]+(isset($import)?['operation_id'=>$import['operation_id']]:[])).PHP_EOL;
 } catch (Throwable $e) {
     echo growthJson(['format_version'=>1,'ok'=>false,'error'=>growthError($e,$stage)]).PHP_EOL;
     exit(1);

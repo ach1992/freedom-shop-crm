@@ -16,7 +16,11 @@ function growthSchemaMigrations(): array {
         'executed_by'=>['JSON NULL','longtext','YES','utf8mb4_bin'],
         'intent_updated_at'=>['DATETIME(6) NULL','datetime(6)','YES',null]
     ],'attempt_table'=>growthSchemaAttemptDdl()],
-        '0002_durable_plan'=>['tables'=>growthSchemaPlanDdl()]];
+        '0002_durable_plan'=>['tables'=>growthSchemaPlanDdl()],
+        '0003_local_intent'=>['columns'=>[
+            'actor_id'=>['BIGINT NULL','bigint','YES',null],
+            'actor_row_id'=>['BIGINT NULL','bigint','YES',null]
+        ],'nullable_existing'=>['actor_id','actor_row_id']]];
 }
 function growthSchemaAttemptDdl(): string {
     return <<<'SQL'
@@ -226,6 +230,11 @@ function growthSchemaMigrationStatus(mysqli $db): array {
             if ($name==='approval_sha256' && isset($cols[$name]) &&
                 $cols[$name]['COLUMN_TYPE']==='char(64)' && $cols[$name]['COLLATION_NAME']==='ascii_bin' &&
                 $cols[$name]['IS_NULLABLE']==='NO') {$pending[]=$name;continue;}
+            if (in_array($name,$migration['nullable_existing']??[],true)) {
+                $prior=$definition;$prior[2]='NO';
+                if (isset($cols[$name])&&growthSchemaColumnMatches($cols[$name],$prior)) {$pending[]=$name;continue;}
+                throw new RuntimeException('migration_column_incompatible');
+            }
             if (!isset($cols[$name])&&$name!=='approval_sha256') {$pending[]=$name;continue;}
             throw new RuntimeException('migration_column_incompatible');
         }
@@ -262,7 +271,7 @@ function growthSchemaMigrate(mysqli $db): array {
             foreach ($status[$id]['pending_columns'] as $name) {
                 $definition=$fields[$name];
                 // All identifiers and definitions are committed code constants.
-                $alter=$name==='approval_sha256'?'MODIFY COLUMN':'ADD COLUMN';
+                $alter=$name==='approval_sha256'||in_array($name,$migration['nullable_existing']??[],true)?'MODIFY COLUMN':'ADD COLUMN';
                 $db->query('ALTER TABLE growth_operation '.$alter.' `'.$name.'` '.$definition[0]);
                 $cols=growthSchemaColumns($db,'growth_operation');
                 if (!isset($cols[$name])||!growthSchemaColumnMatches($cols[$name],$definition))

@@ -126,13 +126,14 @@ CREATE TABLE IF NOT EXISTS growth_campaign_journey (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- One private coordinator journal: Native reconciliation or atomic CRM record receipt.
--- Only unresolved Native intents retain the exact approved request; not a payload mirror.
+-- Typed intents retain their exact private request; temporary Native request payloads are cleared on receipt.
+-- Installation-local registry intents have NULL Native actor fields.
 CREATE TABLE IF NOT EXISTS growth_operation (
     operation_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
     instance_key VARBINARY(255) NOT NULL,
     source_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    actor_id BIGINT NOT NULL,
-    actor_row_id BIGINT NOT NULL,
+    actor_id BIGINT NULL,
+    actor_row_id BIGINT NULL,
     domain ENUM('native','crm') NOT NULL DEFAULT 'native',
     record_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     working_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,

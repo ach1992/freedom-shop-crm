@@ -9,7 +9,7 @@ A PHP and MariaDB companion for compatible [Freedom Shop](https://github.com/ach
 - Authenticated API and CLI with capability discovery, scoped principals, Native coordination and explicit authorization. Native retains ownership of its data, transactions, delivery and eligibility.
 - Independent CRM-owned records and reporting; source coverage, uncertainty and freshness remain explicit.
 
-The current CLI/API application (API 3.5.0) supports durable prepared operations and typed multi-step plans, CRM-only schema migration and offline Stable package construction. The web panel and installed automatic updater are not yet implemented. A Native preview or analytical result is not itself authorization to execute a commercial operation.
+The current CLI/API application (API 3.5.0) supports durable prepared operations and typed multi-step plans, recoverable local registry imports, CRM-only schema migration and offline Stable package construction. The web panel and installed automatic updater are not yet implemented. A Native preview or analytical result is not itself authorization to execute a commercial operation.
 
 ## Getting started
 

@@ -174,6 +174,18 @@ The binding target is typed by the actual request: transition id (matching Nativ
 
 The plan metadata and reserved step references are CRM-only migration 0002_durable_plan. Apply the versioned migration under the existing maintenance gate before activation. Back up the full CRM schema including the plan, step, operation and attempt tables; never modify or migrate a Native installation as part of this CRM update.
 
+### Trusted-local registry maintenance
+
+The existing planning_policy.php, economic_scenarios.php, campaign_measurements.php and campaign_journeys.php import commands now use the shared operation journal. Their validated store owners, local authority, aggregate response summaries and status/export behavior are preserved. Each import returns an operation_id; to recover after a lost response, generate and retain an explicit fresh 32-hex ID and add --operation-id=ID after the private input path. Replay the same exact authorized input and ID to acknowledge an existing receipt, not to repeat its effects.
+
+For separately prepared local imports, pass a private JSON document via stdin to:
+
+    php scripts/maintenance.php config/config.json
+
+Use action=prepare, operation_id, kind (planning, economics, measurement or journey), and document (the same existing typed import object). Preparation and preview do not change registry data. Inspect with action=inspect and operation_id; list with action=list, optional limit and after_operation_id. Preview/cancel require operation_id and revision; execute requires operation_id, revision and approval. Reconcile uses operation_id. Use the actual returned revision/approval and authorize the exact preview before executing. If the relevant registry or configured source binding changed, do not silently execute an old preview. Re-preview and review its current evidence. After interruption reconcile before deciding to execute again. Registry changes and receipt commit together; the same operation lease establishes whether an interrupted local transaction committed.
+
+This is a trusted-local CLI contract only, not a Bearer/API or Native actor grant. Local records have no Native actor or instance ownership. Migration 0003_local_intent allows NULL actor fields in the CRM operation journal; existing Native actor bindings and earlier migrations remain unchanged. Apply via the versioned CRM-only runner under the maintenance gate. A restricted CRM account performing imports needs existing registry privileges plus SELECT/INSERT/UPDATE on growth_operation and growth_operation_attempt, and SELECT on growth_operation_plan_step. No grant is changed automatically. Existing refresh/review snapshot jobs do not need interactive approval or these import privileges merely to refresh. Retain the complete journal in private CRM backups. Local inspect includes the supplied typed private document; protect it and its output as operational data. Legacy import stdout remains an aggregate summary with the stable ID, not a document export.
+
 ## 6. Customer intelligence and paid-winback planning
 
 The shared command is `php scripts/growth.php config/config.json planning [instance]` or authenticated GET `api.php?command=planning`. It reads current native facts within independent READ ONLY consistent source snapshots; it does not change the analytics state, bot schemas, private configuration, campaign records, or delivery. It is useful even without a cached refresh. CLI is appropriate for large live calculations or Gateway timeouts. The current CRM schema supplies the planning records; no separate service is required.

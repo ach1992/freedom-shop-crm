@@ -8,6 +8,7 @@ config/campaign_journeys.example.json
 database/schema.sql
 scripts/growth.php
 scripts/migrate.php
+scripts/maintenance.php
 scripts/generate_lifecycle_review_sql.php
 scripts/generate_native_segment_preview.php
 scripts/native_query_bundle.php

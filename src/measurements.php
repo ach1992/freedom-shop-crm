@@ -121,7 +121,7 @@ function growthMeasurementWriteLocked(mysqli $db,array $m): void {
         'sssiisssiiii',[hash('sha256',$m['campaign_id']),$m['db'],$m['source_id'],$m['start'],$m['admission_days'],$m['primary_endpoint'],
             $m['scope_server_ids']===null?null:growthJson($m['scope_server_ids']),$m['binding'],...array_map(fn($f)=>$m[$f],GROWTH_MEASUREMENT_IDS)]);
 }
-function growthMeasurementImport(array $config,mixed $doc): array {
+function growthMeasurementImportModels(array $config,mixed $doc): array {
     if (!$doc instanceof stdClass||array_diff(array_keys(get_object_vars($doc)),['format_version','measurements'])
         ||($doc->format_version??null)!==1||!is_array($doc->measurements??null)||!array_is_list($doc->measurements))
         throw new RuntimeException('measurement_invalid_document');
@@ -132,29 +132,36 @@ function growthMeasurementImport(array $config,mixed $doc): array {
         $models[$id]=$r;
     }
     ksort($models,SORT_STRING);
-    $db=growthConnect($config['analytics']);
+    return $models;
+}
+function growthMeasurementImportCheck(mysqli $db,array $models): void {
+    $reservations=[];
+    foreach (growthRows($db,'SELECT campaign_key,campaign_id,instance_key FROM growth_campaign_reservation') as $r)
+        $reservations[$r['campaign_id']]=$r;
+    foreach ($models as $id=>$m) {
+        $r=$reservations[$id]??null;
+        if ($r===null||$r['campaign_key']!==hash('sha256',$m['campaign_id'])||$r['instance_key']!==$m['instance'])
+            throw new RuntimeException('measurement_reservation_not_found');
+    }
+}
+function growthMeasurementImport(array $config,mixed $doc,?mysqli $transaction=null): array {
+    $models=growthMeasurementImportModels($config,$doc);
+    $db=$transaction??growthConnect($config['analytics']);$owned=$transaction===null;
     try {
-        $db->begin_transaction();
+        if ($owned) $db->begin_transaction();
         // Same existing coordinator as the planning and economic stores.
         growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
-        $reservations=[];
-        foreach (growthRows($db,'SELECT campaign_key,campaign_id,instance_key FROM growth_campaign_reservation') as $r)
-            $reservations[$r['campaign_id']]=$r;
-        foreach ($models as $id=>$m) {
-            $r=$reservations[$id]??null;
-            if ($r===null||$r['campaign_key']!==hash('sha256',$m['campaign_id'])||$r['instance_key']!==$m['instance'])
-                throw new RuntimeException('measurement_reservation_not_found');
-        }
+        growthMeasurementImportCheck($db,$models);
         growthPlanningExecute($db,'DELETE FROM growth_campaign_measurement');
         foreach ($models as $m)
             growthMeasurementWriteLocked($db,$m);
         $rows=growthMeasurementRead($db);
         if (growthMeasurementDocument($rows)['measurements']!==array_values($models)) throw new RuntimeException('measurement_store_readback_mismatch');
-        $db->commit();return growthMeasurementSummary($rows);
+        if ($owned&&!$db->commit()) throw new RuntimeException('operation_commit_unconfirmed');return growthMeasurementSummary($rows);
     } catch (Throwable $e) {
-        try {$db->rollback();}catch(Throwable){}
+        if ($owned) try {$db->rollback();}catch(Throwable){}
         throw $e;
-    } finally {$db->close();}
+    } finally {if ($owned) $db->close();}
 }
 
 // The adapter's native report currently contains aggregate metrics. Keep

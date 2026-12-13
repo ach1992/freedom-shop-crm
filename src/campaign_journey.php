@@ -117,7 +117,7 @@ function growthJourneyWriteLocked(mysqli $db,array $j): void {
         VALUES(?,?,?,?,?,?)','sssiis',[hash('sha256',$j['campaign_id']),$j['source_id'],$j['measurement_sha256'],
             $j['original_broadcast_id'],$j['rule_id'],growthJson($j['occurrences'])]);
 }
-function growthJourneyImport(array $config,mixed $document): array {
+function growthJourneyImportModels(array $config,mixed $document): array {
     if (!$document instanceof stdClass||array_diff(array_keys(get_object_vars($document)),['format_version','journeys'])||
         ($document->format_version??null)!==1||!is_array($document->journeys??null)||!array_is_list($document->journeys))
         throw new RuntimeException('journey_invalid_document');
@@ -128,15 +128,23 @@ function growthJourneyImport(array $config,mixed $document): array {
         $models[$id]=$j;
     }
     ksort($models,SORT_STRING);
-    $db=growthConnect($config['analytics']);
+    return $models;
+}
+function growthJourneyImportBind(mysqli $db,array $config,array $models): array {
+    $measurements=growthMeasurementRead($db);$byId=array_column($measurements,null,'campaign_id');
+    foreach ($models as $id=>&$j) {
+        $j=growthJourneyBind($config,$j,$byId[$id]??null);
+    }
+    unset($j);
+    return [$models,$measurements];
+}
+function growthJourneyImport(array $config,mixed $document,?mysqli $transaction=null): array {
+    $models=growthJourneyImportModels($config,$document);
+    $db=$transaction??growthConnect($config['analytics']);$owned=$transaction===null;
     try {
-        $db->begin_transaction();
+        if ($owned) $db->begin_transaction();
         growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
-        $measurements=growthMeasurementRead($db);$byId=array_column($measurements,null,'campaign_id');
-        foreach ($models as $id=>&$j) {
-            $j=growthJourneyBind($config,$j,$byId[$id]??null);
-        }
-        unset($j);
+        [$models,$measurements]=growthJourneyImportBind($db,$config,$models);
         // Explicit private replacement of only this supplementary registry.
         // Older measurement/policy imports neither delete nor rebind it.
         growthPlanningExecute($db,'DELETE FROM growth_campaign_journey');
@@ -144,11 +152,11 @@ function growthJourneyImport(array $config,mixed $document): array {
             growthJourneyWriteLocked($db,$j);
         $read=growthJourneyRead($db);
         if ($read!==$models) throw new RuntimeException('journey_store_readback_mismatch');
-        $db->commit();return growthJourneySummary($read,$measurements);
+        if ($owned&&!$db->commit()) throw new RuntimeException('operation_commit_unconfirmed');return growthJourneySummary($read,$measurements);
     } catch(Throwable $e) {
-        try {$db->rollback();}catch(Throwable){}
+        if ($owned) try {$db->rollback();}catch(Throwable){}
         throw $e;
-    } finally {$db->close();}
+    } finally {if ($owned) $db->close();}
 }
 
 // Only this CRM adapter constructs these fields; the child receives exact

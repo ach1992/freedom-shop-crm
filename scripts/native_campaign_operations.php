@@ -10,6 +10,7 @@ require_once __DIR__.'/../src/application.php';
 require_once __DIR__.'/../src/campaign_scope_native.php';
 require_once __DIR__.'/../src/selection.php';
 require_once __DIR__.'/native_query_bundle.php';
+require_once __DIR__.'/../src/operation_journal.php';
 require_once __DIR__.'/../src/durable_intents_native.php';
 require_once __DIR__.'/../src/durable_plans_native.php';
 require_once __DIR__.'/../src/operation_compatibility.php';
@@ -21,15 +22,6 @@ function growthOpError(Throwable $e,string $stage): array {
         preg_match('/^[a-z][a-z0-9_]*$/D',$e->getMessage()))
         $error['code']=$e->getMessage();
     return $error;
-}
-
-function growthOpTx(mysqli $db,callable $fn,bool $read=true): mixed {
-    if ($read) {
-        $db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT);
-    } else $db->begin_transaction();
-    try {$result=$fn();if (!$db->commit()) throw new RuntimeException('operation_commit_unconfirmed');return $result;}
-    catch (Throwable $e) {try {$db->rollback();} catch (Throwable) {}throw $e;}
 }
 
 function growthOpCanonical(mixed $v): mixed {
@@ -203,10 +195,6 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
         'membership_frozen'=>false,'future_crm_policy_enforced_by_native_scheduler'=>false];
 }
 
-function growthOpRecord(mysqli $crm,string $id,bool $locked=false): ?array {
-    $s=growthStatement($crm,'SELECT * FROM growth_operation WHERE operation_id=?'.($locked?' FOR UPDATE':''),'s',[$id]);
-    try {return $s->get_result()->fetch_assoc();} finally {$s->close();}
-}
 function growthOpRecordOwner(array $row,array $ctx,int $owner): void {
     if ($row['instance_key']!==$ctx['instance']||$row['source_id']!==$ctx['source_id']||
         (int)$row['actor_id']!==$ctx['actor']['actor']||(int)$row['actor_row_id']!==$owner)
@@ -367,15 +355,6 @@ function growthOpApply(mysqli $db,array $ctx,array $spec,string $token,int $owne
             } else achbotPromotionDraftApplyLocked($db,$actor,$primary,$w['working_key'],$spec['native_action'],$token,$now);
         },false);
     } finally {if ($lease!==null) achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$lease]);}
-}
-
-function growthOpLease(mysqli $crm,string $id,callable $fn): mixed {
-    $lease='crm_op:'.$id;
-    $stmt=growthStatement($crm,'SELECT GET_LOCK(?,0) AS acquired','s',[$lease]);
-    try {$acquired=$stmt->get_result()->fetch_assoc()['acquired'];} finally {$stmt->close();}
-    if ((int)$acquired!==1) throw new DomainException('operation_in_progress');
-    try {return $fn();}
-    finally {try {growthStatement($crm,'SELECT RELEASE_LOCK(?)','s',[$lease])->close();} catch (Throwable) {}}
 }
 
 function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,int $now): array {

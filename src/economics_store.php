@@ -114,13 +114,13 @@ function growthEconomicWriteLocked(mysqli $db,array $m): void {
         growthPlanningExecute($db,"INSERT INTO growth_economic_arm(scenario_key,arm,$armFields) VALUES($armSlots)",
             'ss'.str_repeat('i',count(GROWTH_ECONOMIC_ARM_FIELDS)),[$key,$arm,...array_values($m[$arm])]);
 }
-function growthEconomicImport(array $config,mixed $doc): array {
+function growthEconomicImport(array $config,mixed $doc,?mysqli $transaction=null): array {
     $models=growthEconomicValidate($config,$doc);
     foreach ($config['instances'] as $key=>$instance)
         growthValidateInstance((string)$key,$instance,$config['analytics']);
-    $db=growthConnect($config['analytics']);
+    $db=$transaction??growthConnect($config['analytics']);$owned=$transaction===null;
     try {
-        $db->begin_transaction();
+        if ($owned) $db->begin_transaction();
         // Use the existing CRM policy transaction coordinator. No writes
         // to proposals, protection state or approved assignments.
         growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
@@ -129,9 +129,9 @@ function growthEconomicImport(array $config,mixed $doc): array {
         foreach ($models as $m) growthEconomicWriteLocked($db,$m);
         $stored=growthEconomicRead($db,$config);
         if ($stored!==$models) throw new RuntimeException('economic_store_readback_mismatch');
-        $db->commit();return growthEconomicSummary($stored);
+        if ($owned&&!$db->commit()) throw new RuntimeException('operation_commit_unconfirmed');return growthEconomicSummary($stored);
     } catch (Throwable $e) {
-        try {$db->rollback();} catch (Throwable) {}
+        if ($owned) try {$db->rollback();} catch (Throwable) {}
         throw $e;
-    } finally {$db->close();}
+    } finally {if ($owned) $db->close();}
 }
