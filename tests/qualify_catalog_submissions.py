@@ -38,12 +38,15 @@ def qualify_catalog_submissions(web,cookie,csrf,api_request,scheduled,prepare,op
         if selected:
             i,fields=selected
             if "oneOf" in schema:route["variant"]=str(i)
-            typed={}
+            # Browsers submit blank optional controls as empty strings.
+            typed={"typed["+key+"]":"" for key in fields}
             for key,value in q.items():
                 f=fields[key]
                 typed["typed["+key+"]"]=value if f.get("type")=="string" and not f.get("nullable") and "enum" not in f else json.dumps(value)
             body=web(route,dict(web_action="run_guided",csrf=csrf,method=method,instance="fixture",**typed,**params),cookie)[1]
-            r=result(body);mode="guided"
+            try:r=result(body)
+            except AssertionError as exc:raise AssertionError((command,subaction,method,unescape(body[:2500]))) from exc
+            mode="guided"
         else:
             fields=dict(command=command,method=method,**params)
             if query is not None:fields["query" if method=="GET" else "body"]=json.dumps(q)
