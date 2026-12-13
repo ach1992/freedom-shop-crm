@@ -2,27 +2,40 @@
 declare(strict_types=1);
 
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
-require_once __DIR__.'/../src/update_state.php';
 ini_set('display_errors','stderr');
-mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
-$stage='update_input';
+require_once __DIR__.'/../src/runtime_gate.php';
+$root=dirname(__DIR__);
 try {
-    $root=dirname(__DIR__);
-    if ($argc<3) throw new RuntimeException('usage_php_update_config_status_check_adopt_adopt_release');
-    $config=growthConfig($argv[1]);$action=$argv[2];
-    if (in_array($action,['status','check'],true)&&$argc===3) {
-        $stage='update_'.$action;
-        $result=$action==='status'?['ok'=>true,'installed'=>growthUpdateInstalled($root,$config)]:growthUpdateCheck($root,$config);
-    } elseif ($action==='adopt'&&$argc===5) {
-        $stage='update_adoption';$raw=file_get_contents($argv[3]);
-        if (!is_string($raw)) throw new RuntimeException('release_manifest_unavailable');
-        $result=['ok'=>true,'installed'=>growthUpdateAdopt($root,$config,$raw,$argv[4])];
-    } elseif ($action==='adopt-release'&&$argc===4) {
-        $stage='update_adoption';
-        $id=filter_var($argv[3],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if ($id===false) throw new RuntimeException('release_identity_invalid');
-        $result=['ok'=>true,'installed'=>growthUpdateAdoptOfficial($root,$config,$id)];
-    } else throw new RuntimeException('usage_php_update_config_status_check_adopt_adopt_release');
-} catch(Throwable $e) {$result=['ok'=>false,'error'=>growthError($e,$stage)];}
-echo growthJson(['format_version'=>GROWTH_FORMAT]+$result).PHP_EOL;
-exit($result['ok']?0:1);
+    $action=$argv[2]??'';
+    $dir=growthGateDirectory($root);
+    // Hold the update-operation lock before resolving a worker/recovery
+    // tree, including when an interrupted preparation has no snapshot yet.
+    if ($dir!==null&&in_array($action,['worker','continue','run','rollback','adopt','adopt-release'],true)) {
+        $lock=growthGateFile($dir,'update.lock',true);
+        if (!flock($lock,LOCK_EX|LOCK_NB)) {fclose($lock);throw new RuntimeException('update_worker_active');}
+        $GLOBALS['growth_update_control_lock']=$lock;
+    }
+    if (in_array($action,['status','check','start'],true)) {
+        try {growthGateAdmit($root);}
+        catch(RuntimeException $e) {
+            if ($action==='start'||$e->getMessage()!=='runtime_maintenance_in_progress') throw $e;
+            // While the backup is being prepared, no mutable code can be
+            // loaded safely without admission. The stable local status
+            // still reports the exact operation identity and phase.
+            $op=$dir===null?null:growthGateReadState($dir,'update.json');
+            if ($op!==null&&!isset($op['snapshot_ready'])&&!isset($op['prepared'])) {
+                if ($action!=='status') throw $e;
+                echo json_encode(['format_version'=>1,'ok'=>true,'operation'=>[
+                    'id'=>$op['id'],'phase'=>$op['phase'],'maintenance_pending'=>true,'error'=>$op['error']??null]]).PHP_EOL;
+                exit;
+            }
+        }
+    }
+    $control=growthGateUpdateControlRoot($root,in_array($action,['worker','continue','run','rollback'],true));
+    require $control.'/src/update_cli.php';
+} catch(Throwable $e) {
+    $code=$e instanceof RuntimeException&&preg_match('/^[a-z][a-z0-9_]+$/D',$e->getMessage())?
+        $e->getMessage():'update_control_unavailable';
+    echo json_encode(['format_version'=>1,'ok'=>false,'error'=>['stage'=>'update_control','code'=>$code]]).PHP_EOL;
+    exit(1);
+}

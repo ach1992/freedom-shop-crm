@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/runtime_gate.php';
+if (!function_exists('growthGateDirectory')) require_once __DIR__.'/runtime_gate.php';
 require_once __DIR__.'/schema_migrations.php';
 require_once __DIR__.'/update_releases.php';
 
@@ -13,6 +13,9 @@ function growthUpdateReadState(string $root,string $name): ?array {
     return growthGateReadState($dir,$name);
 }
 function growthUpdateWriteState(string $dir,string $name,array $value): void {
+    growthUpdateWriteBytes($dir,$name,growthJson($value));
+}
+function growthUpdateWriteBytes(string $dir,string $name,string $bytes): void {
     // Only trusted internal names; reject inconsistent existing metadata.
     $path=$dir.'/'.$name;clearstatcache(true,$path);
     if (@lstat($path)!==false) { $old=growthGateFile($dir,$name);fclose($old); }
@@ -24,8 +27,7 @@ function growthUpdateWriteState(string $dir,string $name,array $value): void {
             $fp=@fopen($temp,'wbe');
             if (!$fp) throw new RuntimeException('update_state_write_failed');
             try {
-                $json=growthJson($value);
-                if (fwrite($fp,$json)!==strlen($json)||!fflush($fp)||!fsync($fp))
+                if (fwrite($fp,$bytes)!==strlen($bytes)||!fflush($fp)||!fsync($fp))
                     throw new RuntimeException('update_state_write_failed');
             } finally {fclose($fp);}
             if (!rename($temp,$path)) throw new RuntimeException('update_state_write_failed');
@@ -78,18 +80,20 @@ function growthUpdatePublishServing(string $root,array $before,array $after,stri
 function growthUpdateTarget(array $config): string {
     $c=$config['analytics'];return hash('sha256',growthJson([$c['host'],$c['port']??null,$c['socket']??null,$c['database']]));
 }
-function growthUpdateSchema(array $config,array $manifest,bool $record=false): array {
+function growthUpdateSchemaStatus(array $config,array $manifest,bool $apply=false): array {
     foreach ($config['instances'] as $key=>$instance) growthValidateInstance((string)$key,$instance,$config['analytics']);
     $expected=[];
     foreach (growthSchemaMigrations() as $id=>$migration) $expected[$id]=hash('sha256',growthJson($migration));
     $actual=$manifest['migrations'];ksort($expected,SORT_STRING);ksort($actual,SORT_STRING);
     if ($expected!==$actual) throw new RuntimeException('update_runtime_migration_identity_mismatch');
     $db=growthConnect($config['analytics']);
-    try {
-        $status=growthSchemaMigrationStatus($db);
-        foreach ($status as $step) if ($step['state']==='pending') throw new RuntimeException('update_installed_schema_not_ready');
-        return $record?growthSchemaMigrate($db):$status;
-    } finally {$db->close();}
+    try {return $apply?growthSchemaMigrate($db):growthSchemaMigrationStatus($db);}
+    finally {$db->close();}
+}
+function growthUpdateSchema(array $config,array $manifest,bool $record=false): array {
+    $status=growthUpdateSchemaStatus($config,$manifest);
+    foreach ($status as $step) if ($step['state']==='pending') throw new RuntimeException('update_installed_schema_not_ready');
+    return $record?growthUpdateSchemaStatus($config,$manifest,true):$status;
 }
 function growthUpdateInstalled(string $root,array $config): array {
     $state=growthUpdateReadState($root,'installed.json');
@@ -148,6 +152,10 @@ function growthUpdateAdopt(string $root,array $config,string $raw,string $sha,?a
     return growthGateMaintenance($root,$identity,function()use($root,$config,$m,$raw,$sha,$release) {
         if (!growthUpdateVerifyTree($root,$m)['verified']) throw new RuntimeException('update_installed_files_changed');
         $previous=growthUpdateAssertAdoptionIdentity($root,$config,$sha,$release);
+        $dir=growthGateDirectory($root);
+        $serving=growthGateServingMetadata($dir);
+        if ($serving===null||$serving['runtime_sha256']!==$m['runtime_sha256'])
+            growthUpdatePublishServing($root,$m,$m,bin2hex(random_bytes(16)));
         if ($previous!==null) {
             $installed=growthUpdateInstalled($root,$config);
             if (!$installed['verified']) throw new RuntimeException('update_installed_identity_unconfirmed');
@@ -193,7 +201,14 @@ function growthUpdateAdoptOfficial(string $root,array $config,int $id): array {
 function growthUpdateCheck(string $root,array $config): array {
     $installed=growthUpdateInstalled($root,$config);
     $row=growthReleaseCatalog($installed['version']);
-    return ['ok'=>true,'installed'=>$installed,'available'=>$row===null?null:[
-        'version'=>$row['tag_name'],'release_id'=>$row['id'],'published_at'=>$row['published_at'],
-        'notes'=>is_string($row['body']??null)?$row['body']:'']];
+    $available=null;
+    if ($row!==null) {
+        $pin=growthReleaseResolve($row['id']);
+        if ($pin['version']!==$row['tag_name']||$pin['published_at']!==$row['published_at'])
+            throw new RuntimeException('release_identity_changed');
+        $available=['version'=>$pin['version'],'release_id'=>$pin['release_id'],'published_at'=>$pin['published_at'],
+            'notes'=>is_string($row['body']??null)?$row['body']:'',
+            'selection_sha256'=>hash('sha256',growthJson($pin))];
+    }
+    return ['ok'=>true,'installed'=>$installed,'available'=>$available];
 }

@@ -95,3 +95,6 @@ def qualify_update_adoption(work,env,cfg,payload,sql):
     assert command("status")["installed"]==promoted and not (gate/"activation.pending").exists()
     assert conf.read_bytes()==original and unmanaged.read_text()=='{"fixture":true}'
     print("UPDATE_ADOPTION_PASS exact managed archive, manual and synthetic official provenance, immutable asset pin, private identity, schema, replay, drift, changed database, preserved private files",flush=True)
+
+    from qualify_update_operation import qualify_update_operation
+    qualify_update_operation(work,env,app,conf,config,m,assets/m["archive"]["name"],sql)

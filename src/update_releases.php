@@ -190,8 +190,24 @@ function growthReleaseDownload(array $asset,string $dir): string {
         return $path;
     } finally {fclose($fp);}
 }
-function growthReleaseFetch(int $id,string $dir,bool $archive=true): array {
+/** A later read may supply a digest previously absent from GitHub's
+ * metadata, but it must never reinterpret the chosen release or assets. */
+function growthReleaseAssertSame(array $expected,array $actual): void {
+    foreach (['repository_id','release_id','version','commit','tree','published_at'] as $field)
+        if (($actual[$field]??null)!==($expected[$field]??null))
+            throw new RuntimeException('release_identity_changed');
+    foreach (['archive','manifest','sums'] as $kind) {
+        $a=$actual['assets'][$kind]??[];$b=$expected['assets'][$kind]??[];
+        foreach (['id','name','size'] as $field)
+            if (($a[$field]??null)!==($b[$field]??null))
+                throw new RuntimeException('release_identity_changed');
+        if (($a['sha256']??null)!==null&&($b['sha256']??null)!==null&&$a['sha256']!==$b['sha256'])
+            throw new RuntimeException('release_identity_changed');
+    }
+}
+function growthReleaseFetch(int $id,string $dir,bool $archive=true,?array $expected=null): array {
     $pin=growthReleaseResolve($id);
+    if ($expected!==null) growthReleaseAssertSame($expected,$pin);
     $sums=growthReleaseDownload($pin['assets']['sums'],$dir);
     $pin=growthReleaseChecksums($pin,(string)file_get_contents($sums));
     $manifestPath=growthReleaseDownload($pin['assets']['manifest'],$dir);
@@ -202,13 +218,7 @@ function growthReleaseFetch(int $id,string $dir,bool $archive=true): array {
     // Re-read the official catalog identity after downloading. Tag/asset
     // replacement is a new release selection, not the same operation.
     $actual=growthReleaseResolve($id);
-    foreach ($actual['assets'] as $kind=>$a) {
-        $expected=$pin['assets'][$kind];
-        if ($a['id']!==$expected['id']||$a['name']!==$expected['name']||$a['size']!==$expected['size']||
-            ($a['sha256']!==null&&$a['sha256']!==$expected['sha256']))
-            throw new RuntimeException('release_identity_changed');
-    }
-    foreach (['repository_id','release_id','version','commit','tree','published_at'] as $field)
-        if ($actual[$field]!==$pin[$field]) throw new RuntimeException('release_identity_changed');
+    growthReleaseAssertSame($pin,$actual);
+    if ($expected!==null) growthReleaseAssertSame($expected,$pin);
     return ['release'=>$pin,'manifest'=>$manifest,'manifest_raw'=>$raw,'archive'=>$zip];
 }

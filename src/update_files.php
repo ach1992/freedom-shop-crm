@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /** Managed-byte transition, shared by update activation and compatible
  * code recovery. No release selection, schema change, or public authority. */
-require_once __DIR__.'/runtime_gate.php';
+if (!function_exists('growthGateDirectory')) require_once __DIR__.'/runtime_gate.php';
 require_once __DIR__.'/update_package.php';
 
 function growthUpdateRequireDrain(string $root): void {
@@ -126,6 +126,24 @@ function growthUpdateReplacementScratch(string $root,string $stage,string $backu
     return $scratch;
 }
 
+/** Capture known-good managed bytes before closing writer admission.
+ * The exact source tree is checked again under exclusive drain before
+ * changes. No live runtime file is written by this preparation. */
+function growthUpdateSnapshotManaged(string $root,array $before,string $stage,string $backup): void {
+    $scratch=growthUpdateReplacementScratch($root,$stage,$backup);
+    if (!growthUpdateVerifyTree($root,$before)['verified'])
+        throw new RuntimeException('update_installed_files_changed');
+    foreach ($before['members'] as $name=>$record) {
+        $source=growthUpdatePath($root,$name);
+        $dest=growthUpdatePath($backup,$name,true);
+        if (growthUpdateFileMatches($dest,$record)) continue;
+        if (!growthUpdateFileAbsent($dest)) throw new RuntimeException('update_recovery_member_changed');
+        growthUpdateCopyManaged($source,$dest,$record,growthUpdateManagedMode($source),$scratch);
+    }
+    if (!growthUpdateVerifyTree($backup,$before)['verified'])
+        throw new RuntimeException('update_recovery_verification_failed');
+}
+
 /** Before any replacement, verify the exact source and target, reject
  * collisions with unmanaged content, and retain verified old bytes.
  * The returned preparation identity belongs in the durable update record
@@ -146,15 +164,7 @@ function growthUpdatePrepareManaged(string $root,array $before,array $after,stri
         if (($before['members'][$name]??null)!==($after['members'][$name]??null))
             growthUpdateAtomicTarget(growthUpdatePath($root,$name),$scratch);
     }
-    foreach ($before['members'] as $name=>$record) {
-        $source=growthUpdatePath($root,$name);
-        $dest=growthUpdatePath($backup,$name,true);
-        if (growthUpdateFileMatches($dest,$record)) continue;
-        if (!growthUpdateFileAbsent($dest)) throw new RuntimeException('update_recovery_member_changed');
-        growthUpdateCopyManaged($source,$dest,$record,growthUpdateManagedMode($source),$scratch);
-    }
-    if (!growthUpdateVerifyTree($backup,$before)['verified'])
-        throw new RuntimeException('update_recovery_verification_failed');
+    growthUpdateSnapshotManaged($root,$before,$stage,$backup);
     return ['format_version'=>1,'before'=>$before['runtime_sha256'],'after'=>$after['runtime_sha256']];
 }
 

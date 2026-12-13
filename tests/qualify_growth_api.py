@@ -29,7 +29,7 @@ def configure_principal(config, token=TOKEN, name="fixture-client", capabilities
 
 
 @contextmanager
-def fpm(work, env, app, native_roots, disabled=""):
+def fpm(work, env, app, native_roots, disabled="", opcache=False):
     executable=shutil.which("php-fpm"+subprocess.check_output(
         ["php","-r",'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'],text=True)) or shutil.which("php-fpm")
     if not executable or not shutil.which("cgi-fcgi"):
@@ -50,6 +50,8 @@ php_admin_value[disable_functions] = {disabled}
 php_admin_flag[display_errors] = off
 php_admin_value[session.save_path] = {sessions}
 """)
+    if opcache:
+        with config.open("a") as f:f.write("php_admin_value[opcache.enable] = 1\nphp_admin_value[opcache.validate_timestamps] = 0\nphp_admin_value[opcache.file_update_protection] = 0\n")
     proc=subprocess.Popen([executable,"-F","-y",str(config)],env=env,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:

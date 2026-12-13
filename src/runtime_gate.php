@@ -58,19 +58,77 @@ function growthGateSyncDirectory(string $dir): void {
 /** Atomic metadata readers belong to the stable boundary: do not load
  * replaceable updater code before admission. */
 function growthGateReadState(string $dir,string $name): ?array {
-    $path=$dir.'/'.$name;clearstatcache(true,$path);
-    if (@lstat($path)===false) {
-        $entries=@scandir($dir);
-        if ($entries!==false&&!in_array($name,$entries,true)) return null;
-        throw new RuntimeException('update_state_unavailable');
+    // Atomic replacements publish complete metadata. A reader may observe
+    // either inode during rename; it must never read a partial write.
+    $path=$dir.'/'.$name;
+    for ($attempt=0;$attempt<3;$attempt++) {
+        clearstatcache(true,$path);$before=@lstat($path);
+        if ($before===false) {
+            $entries=@scandir($dir);
+            if ($entries!==false&&!in_array($name,$entries,true)) return null;
+            continue;
+        }
+        $parent=@lstat($dir);
+        if (!$parent||($before['mode']&0170000)!==0100000||($before['mode']&0077)!==0||
+            $before['nlink']!==1||$before['uid']!==$parent['uid'])
+            throw new RuntimeException('update_state_unavailable');
+        $fp=@fopen($path,'rbe');
+        if (!$fp) continue;
+        try {
+            $actual=fstat($fp);
+            if (!$actual||$actual['dev']!==$before['dev']||$actual['ino']!==$before['ino']) continue;
+            $raw=stream_get_contents($fp);
+            $value=is_string($raw)?json_decode($raw,true,512,JSON_THROW_ON_ERROR):null;
+            if (!is_array($value)) throw new RuntimeException('update_state_invalid');
+            return $value;
+        } finally {fclose($fp);}
     }
-    $fp=growthGateFile($dir,$name);
-    try {
-        $raw=stream_get_contents($fp);
-        $value=is_string($raw)?json_decode($raw,true,512,JSON_THROW_ON_ERROR):null;
-        if (!is_array($value)) throw new RuntimeException('update_state_invalid');
-        return $value;
-    } finally {fclose($fp);}
+    throw new RuntimeException('update_state_unavailable');
+}
+/** Resolve the known-good control tree without loading mutable runtime
+ * code. This is only used by trusted local recovery or the Owner's
+ * authenticated maintenance screen, not by ordinary business entrypoints. */
+function growthGateUpdateControlRoot(string $root,bool $resume=false): string {
+    $dir=growthGateDirectory($root);
+    if ($dir===null) return $root;
+    $pending=growthGatePending($dir);
+    if (!$pending&&!$resume) return $root;
+    $op=growthGateReadState($dir,'update.json');
+    if (!$pending&&($op===null||in_array($op['phase']??null,['complete','rolled_back'],true))) return $root;
+    if ($pending) {
+        $marker=growthGateReadState($dir,'activation.pending');
+        // Other maintenance owners use their original trusted local path.
+        if (($marker['kind']??null)!=='update_release') return $root;
+        if (($marker['id']??null)!==($op['id']??null)||
+            ($marker['target']??null)!==($op['before']['analytics_target']??null))
+            throw new RuntimeException('runtime_update_control_identity_conflict');
+    }
+    if (!is_string($op['id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$op['id']))
+        throw new RuntimeException('runtime_update_control_identity_conflict');
+    $before=$op['before']??[];
+    $raw=$before['manifest_raw']??null;$sha=$before['manifest_sha256']??null;
+    if (!is_string($raw)||!is_string($sha)||!hash_equals($sha,hash('sha256',$raw)))
+        throw new RuntimeException('runtime_update_control_identity_conflict');
+    $m=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($m['members']??null)||!$m['members'])
+        throw new RuntimeException('runtime_update_control_identity_conflict');
+    $control=(isset($op['snapshot_ready'])||isset($op['prepared']))?$dir.'/update-'.$op['id'].'/previous':$root;
+    if (realpath($control)!==$control)
+        throw new RuntimeException('runtime_update_control_unavailable');
+    if ($control!==$root) {
+        $st=@lstat($control);$parent=@lstat($dir);
+        if (!$st||!$parent||($st['mode']&0170000)!==0040000||($st['mode']&0077)!==0||$st['uid']!==$parent['uid'])
+            throw new RuntimeException('runtime_update_control_unavailable');
+    }
+    foreach ($m['members'] as $name=>$record) {
+        if (!is_string($name)||!preg_match('~^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$~D',$name))
+            throw new RuntimeException('runtime_update_control_identity_conflict');
+        $path=$control.'/'.$name;clearstatcache(true,$path);$st=@lstat($path);
+        if (!$st||($st['mode']&0170000)!==0100000||$st['nlink']!==1||realpath($path)!==$path||
+            $st['size']!==($record['size']??null)||hash_file('sha256',$path)!==($record['sha256']??null))
+            throw new RuntimeException('runtime_update_control_unavailable');
+    }
+    return $control;
 }
 function growthGateServingMetadata(string $dir): ?array {
     try {$state=growthGateReadState($dir,'serving.json');}
@@ -141,6 +199,22 @@ function growthGatePending(string $dir): bool {
         throw new RuntimeException('runtime_gate_storage_unavailable');
     return false;
 }
+/** Linux flock inheritance is shared by Native readers and the isolated
+ * target-version schema worker. Never infer ownership from a PID or env. */
+function growthGateInheritedLease($expectedFile,string $mode) {
+    if (getenv('GROWTH_ACTIVATION_FD')!=='3'||PHP_SAPI!=='cli'||!in_array($mode,['READ','WRITE'],true))
+        throw new RuntimeException('runtime_gate_child_lease_invalid');
+    $lease=@fopen('php://fd/3','r');
+    try {
+        $actual=is_resource($lease)?fstat($lease):false;$expected=fstat($expectedFile);
+        $info=@file_get_contents('/proc/self/fdinfo/3');
+        if (!$actual||!$expected||$actual['dev']!==$expected['dev']||$actual['ino']!==$expected['ino']||
+            !is_string($info)||preg_match('/^lock:\s+[0-9]+:\s+FLOCK\s+ADVISORY\s+'.$mode.'\s+-?[0-9]+\s+[0-9a-fA-F]+:[0-9a-fA-F]+:([0-9]+)\s+0\s+EOF\s*$/mD',$info,$match)!==1||
+            $match[1]!==(string)$actual['ino'])
+            throw new RuntimeException('runtime_gate_child_lease_invalid');
+        $result=$lease;$lease=null;return $result;
+    } finally {if (is_resource($lease)) fclose($lease);}
+}
 function growthGateAdmit(string $root): void {
     if (array_key_exists('growth_runtime_lease',$GLOBALS)) return;
     $dir=growthGateDirectory($root);
@@ -148,19 +222,11 @@ function growthGateAdmit(string $root): void {
     $fp=growthGateFile($dir,'activation.lock');
     $fd=getenv('GROWTH_ACTIVATION_FD');
     if ($fd!==false) {
-        $lease=null;
-        try {
-            if ($fd!=='3'||PHP_SAPI!=='cli') throw new RuntimeException('runtime_gate_child_lease_invalid');
-            $lease=@fopen('php://fd/3','r');
-            $actual=is_resource($lease)?fstat($lease):false;$expected=fstat($fp);
-            $info=@file_get_contents('/proc/self/fdinfo/3');
-            if (!$actual||!$expected||$actual['dev']!==$expected['dev']||$actual['ino']!==$expected['ino']||
-                !is_string($info)||preg_match('/^lock:\s+[0-9]+:\s+FLOCK\s+ADVISORY\s+READ\s+-?[0-9]+\s+[0-9a-fA-F]+:[0-9a-fA-F]+:([0-9]+)\s+0\s+EOF\s*$/mD',$info,$match)!==1||
-                $match[1]!==(string)$actual['ino'])
-                throw new RuntimeException('runtime_gate_child_lease_invalid');
-            growthGateRefreshServing($root,$dir);
-            $GLOBALS['growth_runtime_lease']=$lease;$lease=null;
-        } finally {fclose($fp);if (is_resource($lease)) fclose($lease);}
+        try {$lease=growthGateInheritedLease($fp,'READ');}
+        finally {fclose($fp);}
+        try {growthGateRefreshServing($root,$dir);}
+        catch(Throwable $e) {fclose($lease);throw $e;}
+        $GLOBALS['growth_runtime_lease']=$lease;
         return;
     }
     if (growthGatePending($dir)||!flock($fp,LOCK_SH|LOCK_NB)||growthGatePending($dir)) {
@@ -223,8 +289,9 @@ function growthGateMaintenance(string $root,array $identity,callable $action): m
         }
         if (!flock($gate,LOCK_EX)) throw new RuntimeException('runtime_maintenance_drain_failed');
         $GLOBALS['growth_runtime_maintenance_root']=$root;
+        $GLOBALS['growth_runtime_maintenance_lease']=$gate;
         try {$result=$action();}
-        finally {unset($GLOBALS['growth_runtime_maintenance_root']);}
+        finally {unset($GLOBALS['growth_runtime_maintenance_root'],$GLOBALS['growth_runtime_maintenance_lease']);}
         if (!unlink($marker)) throw new RuntimeException('runtime_maintenance_marker_retained');
         growthGateSyncDirectory($dir);
         return $result;

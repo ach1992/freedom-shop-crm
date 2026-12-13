@@ -32,6 +32,14 @@ try {
     $result=growthDispatchRequest($config,$principal,$command,$selected,$method,$_GET,
         $method==='POST'?file_get_contents('php://input'):null);
     $body=$result['body'];
+    if ($command==='status'&&($body['ok']??false)) {
+        // Preserve ordinary authenticated status behavior even if the
+        // private updater evidence cannot be recorded on this request.
+        try {
+            require_once dirname(__DIR__).'/update_operation.php';
+            growthUpdateRecordWeb(dirname(__DIR__,2),$config,'api');
+        } catch(Throwable) {}
+    }
     // The dedicated document endpoint retains its raw OpenAPI response.
     if ($command==='openapi'&&($body['ok']??false)) $body=$body['document'];
     growthHttpReply($result['status'],$body);

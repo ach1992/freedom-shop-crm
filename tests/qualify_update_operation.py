@@ -1,0 +1,235 @@
+"""End-to-end activation/recovery on exact CRM runtime packages and synthetic
+official release identities. No public release is made and no live data used.
+"""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+from urllib.parse import urlencode
+import zipfile
+from qualify_growth_api import configure_principal, fpm, TOKEN
+from build_release import migration_manifest
+from runtime_package import member_digest
+
+ROOT=Path(__file__).resolve().parents[1]
+
+def sha(data):return hashlib.sha256(data).hexdigest()
+
+def synthetic_release(work,base,version,release_id,changes):
+    # The installed base is an actual committed runtime ZIP. Only explicitly
+    # fixture-specific bytes differ; the production archive verifier is used.
+    files=dict(base)
+    for name,data in changes.items():
+        if data is None:del files[name]
+        else:files[name]=data
+    assets=work/("release-"+version);assets.mkdir()
+    archive=assets/("freedom-shop-crm-"+version+".zip")
+    with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        for name,data in sorted(files.items()):z.writestr(name,data)
+    m=dict(format_version=1,product="freedom-shop-crm",version=version,
+           commit=hashlib.sha1(("fixture-commit-"+version).encode()).hexdigest(),
+           tree=hashlib.sha1(("fixture-tree-"+version).encode()).hexdigest(),
+           archive=dict(name=archive.name,size=archive.stat().st_size,sha256=sha(archive.read_bytes())),
+           runtime_sha256=member_digest(files),
+           members={name:dict(size=len(data),sha256=sha(data)) for name,data in sorted(files.items())},
+           migrations=migration_manifest(files),qualified_native_commits=[])
+    raw=(json.dumps(m,sort_keys=True,indent=2)+"\n").encode()
+    manifest=assets/("freedom-shop-crm-"+version+".manifest.json");manifest.write_bytes(raw)
+    sums=assets/"SHA256SUMS";sums.write_text("".join(sha(p.read_bytes())+"  "+p.name+"\n" for p in (archive,manifest)))
+    pin=dict(repository_id=1494598954,release_id=release_id,version=version,commit=m["commit"],tree=m["tree"],
+             published_at="2026-01-01T00:00:00Z",
+             assets={k:dict(id=release_id*10+i,name=p.name,size=p.stat().st_size,sha256=sha(p.read_bytes()))
+                     for i,(k,p) in enumerate((("archive",archive),("manifest",manifest),("sums",sums)),1)})
+    return files,m,pin,manifest,archive
+
+def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive,sql):
+    gate=app/"config/.crm-runtime"
+    with zipfile.ZipFile(base_archive) as z:
+        base={n:z.read(n) for n in z.namelist() if not n.endswith("/")}
+    assert member_digest(base)==base_manifest["runtime_sha256"]
+    # Real retained historical records, on the already owned disposable CRM.
+    sql("INSERT INTO durable_fresh.growth_operation SELECT * FROM durable_predecessor.growth_operation","durable_fresh")
+    cols="operation_id,instance_key,source_id,actor_id,actor_row_id,request_sha256,approval_sha256,preview_evidence,request_payload,result,completed_at"
+    retained=sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    original_config=copy.deepcopy(config)
+    unmanaged=app/"config/private-synthetic.json";unmanaged_before=unmanaged.read_bytes()
+
+    def invoke(code,q=None,ok=True,timeout=90):
+        prefix="require $argv[1].'/src/update_operation.php';mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);"
+        prefix+="$q=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);$root=$argv[1];$configPath=$argv[2];try{"
+        suffix="}catch(Throwable $e){echo growthJson(['ok'=>false,'error'=>growthError($e,'fixture')]);exit(1);}"
+        p=subprocess.run(["php","-d","opcache.enable_cli=0","-r",prefix+code+suffix,str(app),str(conf)],
+                         input=json.dumps(q or {}),env=env,text=True,capture_output=True,timeout=timeout)
+        try:r=json.loads(p.stdout)
+        except Exception:raise AssertionError((p.returncode,p.stdout,p.stderr))
+        assert (p.returncode==0)==ok and r["ok"]==ok,(r,p.stderr)
+        return r
+    def command(*args,ok=True):
+        p=subprocess.run(["php","-d","opcache.enable_cli=0",str(app/"scripts/update.php"),str(conf),*args],
+                         env=env,text=True,capture_output=True,timeout=90)
+        try:r=json.loads(p.stdout)
+        except Exception:raise AssertionError((p.returncode,p.stdout,p.stderr))
+        assert (p.returncode==0)==ok and r["ok"]==ok,(r,p.stderr)
+        return r
+    def state():return json.loads((gate/"update.json").read_text())
+    def wait_phase(*phases):
+        end=time.monotonic()+45
+        while time.monotonic()<end:
+            op=state()
+            if op["phase"] in phases and not op.get("error"):return op
+            if op.get("error"):raise AssertionError((op["phase"],op["error"],(gate/("update-"+op["id"])/"worker.log").read_text()[-4000:] if (gate/("update-"+op["id"])/"worker.log").exists() else ""))
+            time.sleep(.05)
+        raise AssertionError(("worker phase timeout",state()["phase"]))
+    begin=" $op=growthUpdateBegin($root,growthConfig($configPath),$q['pin']);echo growthJson(['ok'=>true,'id'=>$op['id']]);"
+    stage="""$lock=growthUpdateLock($root);
+        try {$op=growthUpdateOperation($root);$dir=growthUpdateOperationDir($root,$op['id']);
+            $m=growthUpdateStageOperation($root,$op,$dir,fn($pin,$download)=>[
+                'release'=>$q['pin'],'manifest_raw'=>file_get_contents($q['manifest']),'archive'=>$q['archive']]);
+            echo growthJson(['ok'=>true,'id'=>$op['id']]);
+        } finally {fclose($lock);}"""
+    def select(release):
+        files,m,pin,manifest,archive=release
+        q=dict(pin=pin,manifest=str(manifest),archive=str(archive))
+        ident=invoke(begin,q)["id"]
+        assert invoke(begin,q)["id"]==ident
+        return ident,q
+    def staged(q):return invoke(stage,q)["id"]
+
+    changed=base["src/api_contract.php"].replace(b"'version'=>'3.5.0'",b"'version'=>'9.1.0'")
+    assert changed!=base["src/api_contract.php"]
+    first=synthetic_release(work,base,"v0.3.0",401,{"src/api_contract.php":changed,
+        "src/fixture_update_marker.php":b"<?php return 'synthetic target';\n"})
+    oid,q=select(first)
+    other=copy.deepcopy(q);other["pin"]["assets"]["archive"]["id"]+=100
+    assert invoke(begin,other,ok=False)["error"]["code"]=="release_identity_changed"
+    corrupt=work/"corrupt-update.zip";corrupt.write_bytes(first[4].read_bytes()+b"corrupt")
+    assert invoke(stage,dict(q,archive=str(corrupt)),ok=False)["error"]["code"]=="release_archive_digest_mismatch"
+    assert not (gate/"activation.pending").exists()
+    assert staged(q)==oid
+    # Real detached launcher/worker using the already verified staged assets.
+    # This avoids a network fixture override in the actual production CLI.
+    command("continue",oid)
+    op=wait_phase("complete")
+    assert op["id"]==oid and op["cli_verified"]["serving"]["runtime_sha256"]==first[1]["runtime_sha256"]
+    assert command("status")["installed"]["version"]=="v0.3.0"
+    assert command("status")["installed"]["verified"]
+    assert command("run",oid)["operation"]["phase"]=="complete"
+    assert not (gate/("update-"+oid)/"stage").exists()
+    assert not (gate/("update-"+oid)/"recovery").exists()
+    assert (app/"src/fixture_update_marker.php").exists()
+    assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    print("UPDATE_ENGINE_CODE_ONLY_PASS skipped release, exact pin, corrupt archive, real detached CLI, persisted identity, no DB dump, replay and retained records",flush=True)
+
+    # Second release adds a real target-version migration (fixture-only).
+    schema=first[0]["src/schema_migrations.php"]
+    anchor=b"],'nullable_existing'=>['actor_id','actor_row_id']]];"
+    assert schema.count(anchor)==1
+    schema=schema.replace(anchor,b"],'nullable_existing'=>['actor_id','actor_row_id']],\n"
+        b"        '0004_fixture'=>['columns'=>['fixture_marker'=>['VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL','varchar(32)','YES','ascii_bin']]]];")
+    ddl=first[0]["database/schema.sql"].replace(b"    KEY growth_operation_history(",b"    fixture_marker VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,\n    KEY growth_operation_history(",1)
+    second=synthetic_release(work,first[0],"v0.5.0",402,{"src/schema_migrations.php":schema,"database/schema.sql":ddl,
+        "src/fixture_update_marker.php":None,"src/api_contract.php":changed.replace(b"9.1.0",b"9.2.0")})
+    # Enable the actual Owner and API for the remaining qualification.
+    config=copy.deepcopy(original_config)
+    configure_principal(config)
+    password="synthetic-update-owner"
+    password_hash=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);",password],text=True)
+    config["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,capabilities=["read","maintain"],
+        instances={key:{} for key in config["instances"]},public_url="https://fixture.local/owner.php")
+    conf.write_text(json.dumps(config));conf.chmod(0o600)
+    config_bytes=conf.read_bytes()
+    oid,q=select(second);assert staged(q)==oid
+    # Terminate an owned worker after the real snapshot, recovery point and
+    # target migration, but before the outer operation marks migration done.
+    # The actual resume path must reconcile the target ledger and not roll
+    # back an incompatible schema or repeat business effects.
+    interrupt=r"""
+    $lock=growthUpdateLock($root);$op=growthUpdateOperation($root);$dir=growthUpdateOperationDir($root,$op['id']);
+    $before=growthUpdateBefore($op);$after=growthUpdateStageOperation($root,$op,$dir);
+    $backup=growthUpdateDir($dir,'previous');$stage=$dir.'/stage';$mp=$dir.'/target.manifest.json';
+    growthUpdateTargetCall($root,$stage,$configPath,$mp,$after,'inspect');
+    growthUpdateSnapshotManaged($root,$before,$stage,$backup);
+    $op['snapshot_ready']=true;growthUpdateSaveOperation($root,$op,'staged');
+    $identity=['kind'=>'update_release','id'=>$op['id'],'target'=>$op['before']['analytics_target']];
+    growthGateMaintenance($root,$identity,function()use($root,$configPath,&$op,$dir,$before,$after,$backup,$stage,$mp) {
+        $op['prepared']=growthUpdatePrepareManaged($root,$before,$after,$stage,$backup);
+        growthUpdateSaveOperation($root,$op,'prepared');
+        $config=growthConfig($configPath);$recovery=growthUpdateDir($dir,'recovery');
+        $op['database_backup']=growthUpdateDatabaseBackup($root,$config,$recovery);
+        growthUpdateSaveOperation($root,$op,'migrating');
+        $r=growthUpdateTargetCall($root,$stage,$configPath,$mp,$after,'migrate');
+        growthUpdateApplied($r['schema']);
+        echo "MIGRATION_CHILD_DONE\n";fflush(STDOUT);fgets(STDIN);
+    });
+    """
+    def owner(work,form=None,cookie=None,expect=200):
+        query="view=settings"
+        data=b"" if form is None else urlencode(form).encode()
+        args=dict(env,SCRIPT_FILENAME=str(app/"owner.php"),SCRIPT_NAME="/owner.php",DOCUMENT_ROOT=str(app),
+                  REQUEST_METHOD="GET" if form is None else "POST",QUERY_STRING=query,
+                  REQUEST_URI="/owner.php?"+query,SERVER_PROTOCOL="HTTP/1.1",SERVER_NAME="fixture.local",
+                  SERVER_PORT="443",HTTPS="on",REMOTE_ADDR="127.0.0.1",
+                  CONTENT_LENGTH=str(len(data)),CONTENT_TYPE="application/x-www-form-urlencoded")
+        if cookie:args["HTTP_COOKIE"]=cookie
+        p=subprocess.run(["cgi-fcgi","-bind","-connect",str(work/"api.sock")],env=args,input=data,capture_output=True,check=True,timeout=30)
+        head,body=p.stdout.decode().replace("\r\n","\n").split("\n\n",1)
+        headers=dict(line.split(": ",1) for line in head.splitlines() if ": " in line)
+        assert int(headers.get("Status","200").split()[0])==expect,(head,body[-2000:])
+        assert "fixture-only" not in body and "synthetic-api-token-only" not in body
+        return headers,body
+    def csrf(body):return re.search(r'name="csrf" value="([a-f0-9]{64})"',body).group(1)
+    # Keep the same FPM worker alive across the transition with stale
+    # timestamp validation disabled (explicit fixture-only settings).
+    fwork=work/"update-fpm";fwork.mkdir()
+    with fpm(fwork,env,app,[i["native_root"] for i in config["instances"].values()],opcache=True) as request:
+        assert request("openapi")["info"]["version"]=="9.1.0"
+        h,b=owner(fwork);cookie=h["Set-Cookie"].split(";",1)[0]
+        h,_=owner(fwork,dict(web_action="login",csrf=csrf(b),username="fixture-owner",password=password),cookie,303)
+        cookie=h["Set-Cookie"].split(";",1)[0]
+        _,b=owner(fwork,cookie=cookie);assert "Update" in b and "v0.5.0" in b
+        token=csrf(b)
+        prefix="require $argv[1].'/src/update_operation.php';mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);$root=$argv[1];$configPath=$argv[2];"
+        p=subprocess.Popen(["php","-r",prefix+interrupt,str(app),str(conf)],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            line=p.stdout.readline().strip()
+            assert line=="MIGRATION_CHILD_DONE",(line,p.stderr.read() if p.poll() is not None else "")
+            p.kill();p.wait(timeout=5)
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+        op=state();assert op["phase"]=="migrating" and (gate/"activation.pending").exists()
+        assert sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='durable_fresh' AND TABLE_NAME='growth_operation' AND COLUMN_NAME='fixture_marker'","durable_fresh").strip()=="1"
+        assert request("status","fixture",status=503)["error"]["code"]=="runtime_maintenance_in_progress"
+        assert command("rollback",oid,ok=False)["error"]["code"]=="update_rollback_compatibility_unconfirmed"
+        # Browser session and CSRF survive the maintenance control snapshot.
+        _,b=owner(fwork,cookie=cookie);assert "Continue update" in b and "Recover previous runtime" not in b,b[-2000:]
+        _,b=owner(fwork,dict(web_action="continue_update",csrf="bad",update_id=oid),cookie,403)
+        assert "owner_csrf_invalid" in b
+        _,b=owner(fwork,dict(web_action="continue_update",csrf=token,update_id=oid),cookie)
+        op=wait_phase("awaiting_web","complete")
+        assert not (gate/"activation.pending").exists()
+        # A real authenticated Owner reload verifies the serving SAPI,
+        # then the existing OpenAPI endpoint demonstrates new code bytes.
+        _,b=owner(fwork,cookie=cookie)
+        assert "Update verified" in b,b[-3000:]
+        assert request("openapi")["info"]["version"]=="9.2.0"
+        op=state();assert op["phase"]=="complete" and op["web_verified"]["transport"]=="owner",op["phase"]
+    assert command("status")["installed"]["version"]=="v0.5.0"
+    assert command("status")["installed"]["verified"]
+    assert not (app/"src/fixture_update_marker.php").exists()
+    assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    assert sql("SELECT COUNT(*) FROM growth_schema_migration WHERE migration_id='0004_fixture' AND completed_at IS NOT NULL","durable_fresh").strip()=="1"
+    recovery=gate/("update-"+oid)/"recovery/crm.sql"
+    assert recovery.is_file() and sha(recovery.read_bytes())==op["database_backup"]["sha256"]
+    assert recovery.stat().st_mode&0o777==0o600
+    assert not recovery.with_name("dump-client.cnf").exists()
+    sql("CREATE DATABASE updater_restored CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci","durable_fresh")
+    cli=["mariadb","--no-defaults","--protocol=SOCKET","--socket="+str(work/"mysql.sock"),"-uroot","updater_restored"]
+    subprocess.run(cli,input=recovery.read_bytes(),env=env,check=True,capture_output=True,timeout=30)
+    assert sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","updater_restored")==retained
+    assert sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='updater_restored' AND TABLE_NAME='growth_operation' AND COLUMN_NAME='fixture_marker'","updater_restored").strip()=="0"
+    assert conf.read_bytes()==config_bytes and unmanaged.read_bytes()==unmanaged_before
+    print("UPDATE_ENGINE_SCHEMA_RECOVERY_PASS actual target DDL, killed parent, retained gate, rejected incompatible rollback, Owner CSRF/session Continue, FPM stale-cache transition, private CRM dump restore, retained business records",flush=True)

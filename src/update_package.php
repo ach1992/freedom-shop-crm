@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Official package format and exact managed-member verification.
  * No activation, SQL, or remote execution occurs in this module. */
 require_once __DIR__.'/runtime.php';
-require_once __DIR__.'/runtime_gate.php';
+if (!function_exists('growthGateDirectory')) require_once __DIR__.'/runtime_gate.php';
 
 function growthUpdateVersion(mixed $v): bool {
     return is_string($v)&&preg_match('/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/D',$v)===1;

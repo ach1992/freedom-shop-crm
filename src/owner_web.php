@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/dispatch.php';
 require_once __DIR__.'/owner_session.php';
 require_once __DIR__.'/owner_console.php';
-require_once __DIR__.'/update_state.php';
+require_once __DIR__.'/update_operation.php';
 
 // Convert native result objects for presentation only; never convert the
 // submitted typed request (empty JSON object identity must be preserved).
@@ -386,24 +386,109 @@ function growthOwnerSettings(array $config,array $principal,array $route,string 
     $data=['username'=>$principal['name'],'capabilities'=>$principal['capabilities'],'instances'=>[]];
     foreach ($principal['instances'] as $key=>$binding)
         $data['instances'][$key]=['name'=>$config['instances'][$key]['name'],'native_coordination'=>$binding!==[]&&in_array('coordinate',$principal['capabilities'],true)];
-    $html='<h1>Settings</h1><section><h2>Owner session</h2>'.growthOwnerFacts($data).'</section><section><h2>Updates</h2>';
+    $root=dirname(__DIR__);
+    // A real authenticated request running after the activation gate is
+    // the Owner-panel readback; the same dispatcher supplies status health.
+    $op=growthUpdateOperation($root);
+    if (($op['phase']??null)==='awaiting_web'&&growthRun($config,'status')['ok'])
+        growthUpdateRecordWeb($root,$config,'owner');
+    return '<h1>Settings</h1><section><h2>Owner session</h2>'.growthOwnerFacts($data).'</section>'.
+        growthOwnerUpdateSection($root,$config,$principal,$route,$csrf,$outcome);
+}
+function growthOwnerUpdateSection(string $root,array $config,array $principal,array $route,string $csrf,
+    ?array $outcome=null,bool $maintenance=false): string {
+    $html='<section><h2>Updates</h2>';
+    $allowed=in_array('maintain',$principal['capabilities'],true);
     try {
-        $installed=$outcome['installed']??growthUpdateInstalled(dirname(__DIR__),$config);
-        $html.='<p><strong>'.growthOwnerEscape(growthOwnerLabel($installed['state'])).'</strong></p>';
-        if ($installed['state']==='unadopted') $html.='<p class="muted">No verified installed identity. Use the documented one-time local adoption before managed updates.</p>';
-        else {
-            $html.=growthOwnerFacts(array_intersect_key($installed,array_flip(['provenance','version','commit','runtime_sha256','adopted_at'])));
-            if (isset($installed['error'])) $html.=growthOwnerNotice($installed['error']['code'],true);
-            $html.=growthOwnerDetails('Installed verification',$installed);
+        $op=growthUpdateOperation($root);$view=growthUpdateOperationView($root);
+        if (!$maintenance) {
+            $installed=$outcome['installed']??growthUpdateInstalled($root,$config);
+            $html.='<p><strong>'.growthOwnerEscape(growthOwnerLabel($installed['state'])).'</strong></p>';
+            if ($installed['state']==='unadopted')
+                $html.='<p class="muted">No verified installed identity. Use the documented one-time local adoption before managed updates.</p>';
+            else {
+                $html.=growthOwnerFacts(array_intersect_key($installed,array_flip(['provenance','version','commit','runtime_sha256','adopted_at'])));
+                if (isset($installed['error'])) $html.=growthOwnerNotice($installed['error']['code'],true);
+                $html.=growthOwnerDetails('Installed verification',$installed);
+            }
+        } else {
+            $installed=null;
+            $html.=growthOwnerNotice('CRM writers are drained during activation or recovery.');
         }
-        if ($outcome!==null&&array_key_exists('available',$outcome)) {
-            $available=$outcome['available'];
-            if ($available===null) $html.=growthOwnerNotice('No newer published Stable release is available.');
-            else $html.='<h3>Available Stable '.growthOwnerEscape($available['version']).'</h3><p class="value">'.growthOwnerEscape($available['notes']).'</p>';
+        $active=$op!==null&&!growthUpdateTerminal($op);
+        if ($view!==null) {
+            $phase=$view['phase'];
+            $label=match($phase) {
+                'queued'=>'Queued','download'=>'Download and verify','staged'=>'Prepare','preparing'=>'Prepare',
+                'prepared'=>'Prepared','migrating'=>'Migrate','migrated'=>'Migrated','activating'=>'Activate',
+                'activated'=>'Verify installed runtime','awaiting_web'=>'Verify serving runtime',
+                'rolling_back','rollback_activated'=>'Recover previous runtime','rolled_back'=>'Recovered previous runtime',
+                'complete'=>'Update verified',default=>growthOwnerLabel($phase)
+            };
+            $html.='<h3>Update '.growthOwnerEscape($view['version']).'</h3>'.
+                '<p role="status"><strong>'.growthOwnerEscape($label).'</strong>'.
+                ($view['running']?' — Worker running':'').'</p>'.
+                growthOwnerFacts(array_intersect_key($view,array_flip(['id','updated_at','maintenance_pending'])));
+            if ($view['error']!==null) $html.=growthOwnerNotice($view['error']['code'],true);
+            if ($view['cli_verified']!==null) $html.='<p>CLI runtime verified.</p>';
+            if ($view['web_verified']!==null) $html.='<p>HTTP serving runtime verified.</p>';
+            if ($active) {
+                $html.='<p>'.growthOwnerLink('Refresh progress',['view'=>'settings']).'</p>';
+                if ($allowed&&!$view['running']&&$phase!=='awaiting_web') {
+                    if (!in_array($phase,['rolling_back','rollback_activated'],true))
+                        $html.=growthOwnerPostStart($route,$csrf,'continue_update').
+                            growthOwnerHidden(['update_id'=>$view['id']]).'<button>Continue update</button></form>';
+                    if (growthUpdateCanRollback($root,$config,$op))
+                        $html.=growthOwnerPostStart($route,$csrf,'rollback_update').
+                            growthOwnerHidden(['update_id'=>$view['id']]).'<button class="secondary">Recover previous runtime</button></form>';
+                }
+                if ($phase==='awaiting_web') $html.='<p class="muted">Activation completed. Refresh to verify this serving runtime.</p>';
+            }
+        }
+        if (!$active&&!$maintenance) {
+            if ($outcome!==null&&array_key_exists('available',$outcome)) {
+                $available=$outcome['available'];
+                if ($available===null) $html.=growthOwnerNotice('No newer published Stable release is available.');
+                else {
+                    $html.='<h3>Available Stable '.growthOwnerEscape($available['version']).'</h3><p class="value">'.
+                        growthOwnerEscape($available['notes']).'</p>';
+                    if ($allowed&&($installed['verified']??false))
+                        $html.=growthOwnerPostStart($route,$csrf,'start_update').
+                            growthOwnerHidden(['release_id'=>$available['release_id'],'selection_sha256'=>$available['selection_sha256']]).
+                            '<p class="muted">The selected release is verified before activation. CRM writers pause only for migration and replacement.</p>'.
+                            '<button>Update</button></form>';
+                }
+            }
+            $html.=growthOwnerPostStart($route,$csrf,'check_updates').'<button class="secondary">Check for updates</button></form>';
         }
     } catch(Throwable $e) {$html.=growthOwnerNotice(growthError($e,'update_status')['code'],true);}
-    return $html.growthOwnerPostStart($route,$csrf,'check_updates').'<button>Check for updates</button></form>'.
-        '<p class="muted">Checking is read-only. Managed activation and recovery are not available in this development slice.</p></section>';
+    return $html.'</section>';
+}
+function growthOwnerUpdateAction(string $root,array $config,array $principal,array $post,bool $maintenance=false): ?array {
+    $action=$post['web_action']??null;
+    if ($action==='check_updates'&&!$maintenance) return growthUpdateCheck($root,$config);
+    if (!in_array($action,['start_update','continue_update','rollback_update'],true))
+        throw new RuntimeException('owner_action_invalid');
+    if (!in_array('maintain',$principal['capabilities'],true))
+        throw new RuntimeException('capability_not_authorized');
+    $configPath=$root.'/config/config.json';
+    if ($action==='start_update') {
+        if ($maintenance) throw new RuntimeException('runtime_maintenance_in_progress');
+        $id=filter_var($post['release_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($id===false) throw new RuntimeException('release_identity_invalid');
+        $pin=growthReleaseResolve($id);
+        $sha=$post['selection_sha256']??null;
+        if (!is_string($sha)||!hash_equals(hash('sha256',growthJson($pin)),$sha))
+            throw new RuntimeException('release_identity_changed');
+        $op=growthUpdateBegin($root,$config,$pin);
+        growthUpdateLaunch($root,$configPath,$op['id']);
+    } else {
+        $id=$post['update_id']??null;
+        if (!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))
+            throw new RuntimeException('update_operation_id_invalid');
+        growthUpdateLaunch($root,$configPath,$id,$action==='rollback_update'?'rollback':'worker');
+    }
+    return null;
 }
 function growthOwnerWebAction(array $config,array $principal,array $route,array $post): array {
     $action=$post['web_action']??null;
@@ -416,7 +501,8 @@ function growthOwnerWebAction(array $config,array $principal,array $route,array 
         }
         return [null,growthOwnerDispatch($config,$principal,$route['instance']??'',$q)];
     }
-    if ($action==='check_updates'&&$route['view']==='settings') return [null,growthUpdateCheck(dirname(__DIR__),$config)];
+    if ($route['view']==='settings'&&in_array($action,['check_updates','start_update','continue_update','rollback_update'],true))
+        return [null,growthOwnerUpdateAction(dirname(__DIR__),$config,$principal,$post)];
     if ($action==='import_request') {
         if (!is_string($post['import']??null)) throw new RuntimeException('owner_import_empty');
         return [growthOwnerConsoleImport($post['import'],array_intersect_key($post,array_flip(['command','method','instance']))),null];
