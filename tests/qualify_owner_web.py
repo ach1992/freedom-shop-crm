@@ -127,6 +127,43 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             dict(web_action="operation_action",csrf=token,action="execute",operation_id=step["operation_id"],revision=step["revision"],approval=step["approval"]),cookie)
         _,body=web(dict(view="history",kind="plans",instance="fixture",search="Owner fixture"),cookie=cookie)
         assert pending["title"] in body and "1 / 1" in body,body[-2000:]
+        # A real dependent Owner operation must present the same available
+        # actions as admission. Lose only its upstream CRM receipt in this
+        # owned fixture; restore it and execute the originally reviewed step.
+        upstream=proposal()
+        downstream=dict(operation="registry",action="preview",kind="economics",
+                        operation_id=uuid.uuid4().hex,record_id="owner-binding-"+uuid.uuid4().hex,
+                        change="upsert",record=dict(route="standard",proposal_id=None))
+        deps=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Dependency fixture",
+                  steps=[dict(operation_id=upstream["operation_id"],request=upstream),
+                         dict(operation_id=downstream["operation_id"],request=downstream,
+                              depends_on=[upstream["operation_id"]],bindings=[{"from":upstream["operation_id"],"target":"record.proposal_id"}])])
+        p=operation(deps)["plan"]
+        p=operation(dict(action="plan_continue",plan_id=p["plan_id"],revision=p["revision"]))["plan"]
+        a=p["steps"][0]["intent"]
+        assert operation(dict(action="execute",operation_id=a["operation_id"],revision=a["revision"],approval=a["approval"]))["ok"]
+        p=operation(dict(action="plan_continue",plan_id=p["plan_id"],revision=p["revision"]))["plan"]
+        b=p["steps"][1]["intent"]
+        assert b["state"]=="ready" and b["request"]["record"]["proposal_id"]==upstream["record_id"],b
+        route_b=dict(view="operation",instance="fixture",operation_id=b["operation_id"])
+        execute_b=dict(web_action="operation_action",action="execute",csrf=token,operation_id=b["operation_id"],
+                       revision=b["revision"],approval=b["approval"])
+        assert "Execute reviewed operation" in web(route_b,cookie=cookie)[1]
+        aid=a["operation_id"]
+        raw=sql(f"SELECT HEX(result) FROM growth_operation WHERE operation_id='{aid}'",crm).strip()
+        sql(f"UPDATE growth_operation SET result=NULL WHERE operation_id='{aid}'",crm)
+        try:
+            body=web(route_b,cookie=cookie)[1]
+            assert 'Plan dependency: plan_dependency_unconfirmed' in body and 'name="action" value="execute"' not in body,body[-3000:]
+            assert "plan_dependency_unconfirmed" in web(route_b,execute_b,cookie)[1]
+            assert inspect(b)["state"]=="ready" and inspect(b)["receipt"] is None
+        finally:sql(f"UPDATE growth_operation SET result=UNHEX('{raw}') WHERE operation_id='{aid}'",crm)
+        assert "Execute reviewed operation" in web(route_b,cookie=cookie)[1]
+        web(route_b,execute_b,cookie)
+        assert inspect(b)["state"]=="crm_committed"
+        assert inspect(b)["executed_by"]["transport"]=="web"
+        assert operation(dict(action="plan_inspect",plan_id=p["plan_id"]))["plan"]["state"]=="completed"
+        print("OWNER_PLAN_DEPENDENCY_PASS actual Owner FPM action parity, missing receipt, preserved intent and same reviewed continuation",flush=True)
         # Guided preparation keeps the exact invalid form on error, then
         # corrects it without changing the stable plan reference.
         guided=dict(view="catalog",command="operations",subaction="plan_prepare")
@@ -138,6 +175,35 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         guided_form["typed[steps]"]=json.dumps([dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Decide")])
         _,body=web(guided,guided_form,cookie)
         assert "Open plan" in body and operation(dict(action="plan_inspect",plan_id=gid))["ok"],body[-3000:]
+        def read_result(body):
+            from html import unescape
+            value=re.search(r'<summary>Response JSON</summary><pre>(.*?)</pre>',body,re.S)
+            assert value,body[-2000:]
+            return json.loads(unescape(value.group(1)))
+        def guided_request(command,subaction,method,fields,variant=None):
+            route_g=dict(view="catalog",command=command)
+            if subaction is not None:route_g["subaction"]=subaction
+            if variant is not None:route_g["variant"]=str(variant)
+            form_g={"web_action":"run_guided","csrf":token,"instance":"fixture","method":method}
+            form_g.update({"typed["+k+"]":v for k,v in fields.items()})
+            return read_result(web(route_g,form_g,cookie)[1])
+        result=guided_request("capabilities",None,"GET",{"index":"true"},0)
+        assert result["ok"] and "operations" in result["commands"],result
+        result=guided_request("operations","inspect","GET",{"action":'"inspect"',"operation_id":b["operation_id"]})
+        assert result["ok"] and result["intent"]==inspect(b),result
+        result=guided_request("campaign_operations","registry","POST",
+                              {"operation":'"registry"',"action":'"list"',"kind":'"proposal"',"record_id":upstream["record_id"]},0)
+        assert result["ok"] and len(result["items"])==1 and result["items"][0]["id"]==upstream["record_id"],result
+        new_guided=proposal()
+        result=guided_request("campaign_operations","registry","POST",
+                              {"operation":'"registry"',"action":'"preview"',"kind":'"proposal"',"change":'"upsert"',
+                               "record_id":new_guided["record_id"],"operation_id":new_guided["operation_id"],
+                               "record":json.dumps(new_guided["record"])},1)
+        assert result["ok"] and result["intent"]["state"]=="ready" and result["intent"]["request"]==new_guided,result
+        assert not sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='"+new_guided["record_id"]+"'",crm).strip()
+        result=guided_request("customers",None,"GET",{"limit":"1","offset":"0","filters":'{}'})
+        assert result["ok"],result
+        print("OWNER_GUIDED_SUBMISSION_PASS actual schema-driven discovery, typed read, registry list, durable preview and customer query",flush=True)
         # Import standalone typed preview and query JSON with explicit
         # context; no persisted operation until the actual Run action.
         new=proposal()
