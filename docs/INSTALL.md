@@ -126,7 +126,7 @@ Rotate by replacing the digest and corresponding client credential. Do not place
 | GET | api.php?command=capabilities | Exact registered commands, parameters, schemas, credentials, configured instances and operation dependencies |
 | GET | openapi.php (also api.php?command=openapi) | OpenAPI 3.0.3 transport contract and command inventory |
 | POST | api.php?command=campaign_operations&instance=alpha | Native list/detail/report, selection and explicitly authorized coordination using the same principal |
-| GET / POST | api.php?command=operations&instance=alpha | Scoped durable intent list/inspect and prepare/preview/execute/cancel/reconcile/retry |
+| GET / POST | api.php?command=operations&instance=alpha | Scoped durable intents and typed plan lifecycle |
 
 Append `&instance=alpha` (or any configured instance key) to select just that instance. `customer`, `commercial_quote`, `audience_preview`, every `campaign_operations` POST (including its capabilities operation), and `operations` require an explicit instance. `purchased_volume` and `decision_intelligence` also require an explicit instance for exact-customer or caller-supplied economic inputs. For other instance-scoped analytical commands, omit instance to operate on all authorized instances; global GET capabilities/openapi discovery needs no instance. GET api.php defaults to status. Authenticate with `Authorization: Bearer <token>`. POST refresh and review take no body. Valid executed commands return HTTP 200 with the same versioned JSON envelope as the CLI, including `ok:false` and individual instance errors on partial failure. Invalid authentication returns 401, unknown command/instance 400, insufficient capability or instance access 403, wrong method 405 and unavailable API/refresh capability 503. Check both HTTP status and JSON ok; a successful HTTP response is not evidence every requested refresh succeeded. Responses are private and not cacheable. No SQL, shell command, source path or database credential is supplied by an HTTP caller. The shared-principal campaign_operations POST is documented in the Native coordination section.
 
@@ -154,7 +154,25 @@ Supply the existing GROWTH_API_TOKEN privately. Inspect the returned intent.stat
 - After interruption, inspect; reconcile by POST action=reconcile and operation_id to recover actual receipt evidence. Unconfirmed admission is uncertain, not proof of failure. Explicit retry is available only for the existing receipt-recoverable Native apply/activate contract, with the original revision and approval. An uncertain transition or saved draft is not automatically replayable.
 - Check state, receipt, first_readback, last_error, attempts and available_actions. Native commit does not imply payment, delivery or Telegram ACK. The journal keeps typed intent, preview and attempt evidence privately, including completed records; include the operation and attempt tables in CRM-only backups.
 
-Existing direct campaign_operations clients and historical records are preserved during transition. Their preparation/receipt semantics have not been redefined; an explicitly prepared ID must use operations for subsequent lifecycle actions. Keep both legacy and durable records in one journal. Plans, Owner Web session and self-service update controls are not part of this foundation.
+Existing direct campaign_operations clients and historical records are preserved during transition. Their preparation/receipt semantics have not been redefined; an explicitly prepared ID must use operations for subsequent lifecycle actions. Keep both legacy and durable records in one journal. Owner Web session and self-service update controls are not yet part of this foundation.
+
+### Typed multi-step plans
+
+Plans use the same operations command, current verified actor and source binding. Supply a fresh 32-hex plan_id, title, and an ordered steps array. Each step has its own fresh operation_id and a request (the existing typed mutation preview, including the matching operation_id) or null with a nonempty missing_input. Optional depends_on lists earlier step operation IDs, and optional bindings are objects with from (an ID in depends_on) and target (an explicit null field in the preview). Plan Prepare reserves IDs and stores the definition before effects. It does not create Native records or approve anything.
+
+For example, after a new segment step whose operation_id is S (replace S and T with actual random 32-hex IDs), a dependent transition step can be represented as:
+
+    {"operation_id":"T","depends_on":["S"],"request":{"operation":"transition","action":"preview","operation_id":"T","mode":"segment","transition":"archive","id":null},"bindings":[{"from":"S","target":"id"}]}
+
+The binding target is typed by the actual request: transition id (matching Native mode; broadcast requires rule receipt, dispatch requires dispatch receipt) or draft saved_key; working definition saved_key and saved_revision; promotion draft.config.segments.N (zero-based slot) or broadcast draft.group from a confirmed segment; allocation proposal_id and economics record.proposal_id from a confirmed proposal upsert; measurement/journey record_id from confirmed reservation upsert, and their supported rule/automation or dispatch reference fields. The existing operation input and Native/CRM domain validators remain authoritative. A wrong receipt type is review-required, never a guessed ID. A plan does not execute scripts, arbitrary URLs, queries or callbacks.
+
+- POST action=plan_prepare with plan_id, title and steps. Exact original Prepare replay returns the current plan even after supplying missing input; conflicting definition or step identity is rejected.
+- GET query={"action":"plan_inspect","plan_id":"<id>"} and GET query={"action":"plan_list"} are read-only. Follow next_after_plan_id with after_plan_id for paging.
+- POST action=plan_continue with plan_id and current revision materializes eligible steps using ordinary durable Prepare. It does not execute any step, repeat completed steps, or automatically retry uncertain effects. A failed or uncertain dependency blocks its dependent steps, not independent ones.
+- POST action=plan_supply with plan_id, revision, operation_id, request and optional bindings fills a previously missing request; dependencies and step identity remain fixed. Replay of the same supplied input acknowledges the stored revision.
+- Execute, re-preview, cancel or reconcile materialized steps through their existing operation ID and exact lifecycle contracts. Current dependency receipts are checked before execution. Keep stable IDs for lost-response recovery and use explicit review for any unresolved references, stale facts or missing decisions.
+
+The plan metadata and reserved step references are CRM-only migration 0002_durable_plan. Apply the versioned migration under the existing maintenance gate before activation. Back up the full CRM schema including the plan, step, operation and attempt tables; never modify or migrate a Native installation as part of this CRM update.
 
 ## 6. Customer intelligence and paid-winback planning
 

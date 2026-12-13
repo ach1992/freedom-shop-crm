@@ -15,7 +15,8 @@ function growthSchemaMigrations(): array {
         'prepared_by'=>['JSON NULL','longtext','YES','utf8mb4_bin'],
         'executed_by'=>['JSON NULL','longtext','YES','utf8mb4_bin'],
         'intent_updated_at'=>['DATETIME(6) NULL','datetime(6)','YES',null]
-    ],'attempt_table'=>growthSchemaAttemptDdl()]];
+    ],'attempt_table'=>growthSchemaAttemptDdl()],
+        '0002_durable_plan'=>['tables'=>growthSchemaPlanDdl()]];
 }
 function growthSchemaAttemptDdl(): string {
     return <<<'SQL'
@@ -33,6 +34,63 @@ CREATE TABLE IF NOT EXISTS growth_operation_attempt (
     FOREIGN KEY (operation_id) REFERENCES growth_operation(operation_id)
 ) ENGINE=InnoDB;
 SQL;
+}
+function growthSchemaPlanDdl(): array {
+    return [
+        'growth_operation_plan'=><<<'SQL'
+CREATE TABLE IF NOT EXISTS growth_operation_plan (
+    plan_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    instance_key VARBINARY(255) NOT NULL,
+    source_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    actor_id BIGINT NOT NULL,
+    actor_row_id BIGINT NOT NULL,
+    initial_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    revision CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    definition JSON NOT NULL,
+    prepared_by JSON NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    KEY growth_plan_history(instance_key,source_id,actor_id,actor_row_id,created_at,plan_id)
+) ENGINE=InnoDB;
+SQL,
+        'growth_operation_plan_step'=><<<'SQL'
+CREATE TABLE IF NOT EXISTS growth_operation_plan_step (
+    operation_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    plan_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    KEY growth_plan_step_plan(plan_id,operation_id),
+    FOREIGN KEY (plan_id) REFERENCES growth_operation_plan(plan_id)
+) ENGINE=InnoDB;
+SQL
+    ];
+}
+function growthSchemaPlanTableValid(mysqli $db,string $table): bool {
+    $cols=growthSchemaColumns($db,$table);
+    if (!$cols) return false;
+    $id=['','char(32)','NO','ascii_bin'];$hash=['','char(64)','NO','ascii_bin'];
+    $expected=$table==='growth_operation_plan'?[
+        'plan_id'=>$id,'instance_key'=>['','varbinary(255)','NO',null],'source_id'=>$hash,
+        'actor_id'=>['','bigint','NO',null],'actor_row_id'=>['','bigint','NO',null],
+        'initial_sha256'=>$hash,'revision'=>$hash,'definition'=>['','longtext','NO','utf8mb4_bin'],
+        'prepared_by'=>['','longtext','NO','utf8mb4_bin'],'created_at'=>['','datetime(6)','NO',null],
+        'updated_at'=>['','datetime(6)','NO',null]
+    ]:['operation_id'=>$id,'plan_id'=>$id];
+    foreach ($expected as $name=>$spec)
+        if (!isset($cols[$name])||!growthSchemaColumnMatches($cols[$name],$spec))
+            throw new RuntimeException('migration_plan_table_incompatible');
+    growthSchemaRequireEngine($db,$table);
+    if ($table==='growth_operation_plan') {
+        growthSchemaRequireKey($db,$table,'PRIMARY',['plan_id'],true);
+        growthSchemaRequireKey($db,$table,'growth_plan_history',['instance_key','source_id','actor_id','actor_row_id','created_at','plan_id'],false);
+        foreach (['definition','prepared_by'] as $json) growthSchemaRequireJson($db,$table,$json);
+    } else {
+        growthSchemaRequireKey($db,$table,'PRIMARY',['operation_id'],true);
+        growthSchemaRequireKey($db,$table,'growth_plan_step_plan',['plan_id','operation_id'],false);
+        $fk=growthRows($db,"SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='growth_operation_plan_step' AND REFERENCED_TABLE_SCHEMA=DATABASE()");
+        if (!in_array(['COLUMN_NAME'=>'plan_id','REFERENCED_TABLE_NAME'=>'growth_operation_plan','REFERENCED_COLUMN_NAME'=>'plan_id'],$fk,true))
+            throw new RuntimeException('migration_plan_foreign_key_missing');
+    }
+    return true;
 }
 function growthSchemaKeys(mysqli $db,string $table): array {
     $s=growthStatement($db,'SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME FROM information_schema.STATISTICS
@@ -154,7 +212,7 @@ function growthSchemaMigrationStatus(mysqli $db): array {
         throw new RuntimeException('migration_unknown_applied_step');
     $items=[];$cols=growthSchemaColumns($db,'growth_operation');
     foreach ($definitions as $id=>$migration) {
-        $fields=$migration['columns'];
+        $fields=$migration['columns']??[];
         $digest=hash('sha256',growthJson($migration));
         $row=$stored[$id]??null;
         if ($row!==null&&!hash_equals($row['migration_sha256'],$digest))
@@ -171,11 +229,14 @@ function growthSchemaMigrationStatus(mysqli $db): array {
             if (!isset($cols[$name])&&$name!=='approval_sha256') {$pending[]=$name;continue;}
             throw new RuntimeException('migration_column_incompatible');
         }
-        $tablePending=!growthSchemaAttemptTableValid($db);
-        if ($row!==null&&$row['completed_at']!==null&&($pending||$tablePending))
+        $tablePending=isset($migration['attempt_table'])&&!growthSchemaAttemptTableValid($db);
+        $pendingTables=[];
+        foreach ($migration['tables']??[] as $table=>$ddl)
+            if (!growthSchemaPlanTableValid($db,$table)) $pendingTables[]=$table;
+        if ($row!==null&&$row['completed_at']!==null&&($pending||$tablePending||$pendingTables))
             throw new RuntimeException('migration_completed_postcondition_failed');
-        $items[$id]=['sha256'=>$digest,'pending_columns'=>$pending,'pending_attempt_table'=>$tablePending,'started_at'=>$row['started_at']??null,
-            'completed_at'=>$row['completed_at']??null,'state'=>$pending||$tablePending?'pending':($row!==null&&$row['completed_at']!==null?'applied':'verified_unrecorded')];
+        $items[$id]=['sha256'=>$digest,'pending_columns'=>$pending,'pending_attempt_table'=>$tablePending,'pending_tables'=>$pendingTables,'started_at'=>$row['started_at']??null,
+            'completed_at'=>$row['completed_at']??null,'state'=>$pending||$tablePending||$pendingTables?'pending':($row!==null&&$row['completed_at']!==null?'applied':'verified_unrecorded')];
     }
     return $items;
 }
@@ -194,7 +255,7 @@ function growthSchemaMigrate(mysqli $db): array {
             started_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),completed_at DATETIME(6) NULL
         ) ENGINE=InnoDB");
         foreach (growthSchemaMigrations() as $id=>$migration) {
-            $fields=$migration['columns'];
+            $fields=$migration['columns']??[];
             if ($status[$id]['state']==='applied') continue;
             growthStatement($db,'INSERT INTO growth_schema_migration(migration_id,migration_sha256) VALUES(?,?)
                 ON DUPLICATE KEY UPDATE migration_id=migration_id','ss',[$id,$status[$id]['sha256']])->close();
@@ -208,8 +269,9 @@ function growthSchemaMigrate(mysqli $db): array {
                     throw new RuntimeException('migration_step_postcondition_failed');
             }
             if ($status[$id]['pending_attempt_table']) $db->query($migration['attempt_table']);
+            foreach ($status[$id]['pending_tables'] as $table) $db->query($migration['tables'][$table]);
             $post=growthSchemaMigrationStatus($db)[$id];
-            if ($post['pending_columns']||$post['pending_attempt_table'])
+            if ($post['pending_columns']||$post['pending_attempt_table']||$post['pending_tables'])
                 throw new RuntimeException('migration_postcondition_failed');
             growthStatement($db,'UPDATE growth_schema_migration SET completed_at=UTC_TIMESTAMP(6) WHERE migration_id=? AND completed_at IS NULL','s',[$id])->close();
         }

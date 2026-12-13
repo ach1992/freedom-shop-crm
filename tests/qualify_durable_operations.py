@@ -61,15 +61,24 @@ def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
         "ALTER TABLE growth_operation ADD COLUMN intent_state ENUM('prepared','ready','admitted','review_required','failed','cancelled') NULL","durable_predecessor")
     partial=command("durable_predecessor","status")["migrations"]["0001_durable_intent"]
     assert len(partial["pending_columns"])==len(initial["pending_columns"])-2
+    plan_schema=(ROOT/"database/schema.sql").read_text()
+    plan_parent=plan_schema.split("CREATE TABLE IF NOT EXISTS growth_operation_plan (",1)[1].split(") ENGINE=InnoDB;",1)[0]
+    sql("CREATE TABLE IF NOT EXISTS growth_operation_plan ("+plan_parent+") ENGINE=InnoDB;","durable_predecessor")
+    pending_plan=command("durable_predecessor","status")["migrations"]["0002_durable_plan"]
+    assert pending_plan["pending_tables"]==["growth_operation_plan_step"],pending_plan
     applied=command("durable_predecessor","apply")
     assert applied["migrations"]["0001_durable_intent"]["state"]=="applied",applied
+    assert applied["migrations"]["0002_durable_plan"]["state"]=="applied",applied
+    # Exact immutable 0001 digest verified against the previous implementation.
+    assert applied['migrations']['0001_durable_intent']['sha256']=='51244feb8bb02068a234090f67ca1fc076dc9bcaaa131efacb144b6f3f480cea'
+
     assert command("durable_predecessor","apply")==applied
     assert retained==sql(f"SELECT {old_columns} FROM growth_operation ORDER BY operation_id","durable_predecessor")
     assert sql("SELECT COUNT(*) FROM growth_operation WHERE intent_state IS NULL","durable_predecessor").strip()=="2"
     fresh=command("durable_fresh","apply")["migrations"]["0001_durable_intent"]
     assert fresh["state"]=="applied" and fresh["sha256"]==applied["migrations"]["0001_durable_intent"]["sha256"]
     # Compare actual canonical DDL including JSON checks, key ordering and FK.
-    for table in ("growth_operation","growth_operation_attempt","growth_schema_migration"):
+    for table in ("growth_operation","growth_operation_attempt","growth_schema_migration","growth_operation_plan","growth_operation_plan_step"):
         a=sql("SHOW CREATE TABLE "+table,"durable_predecessor")
         b=sql("SHOW CREATE TABLE "+table,"durable_fresh")
         assert a==b,(table,a,b)
@@ -168,7 +177,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         def native(q,token=TOKEN):
             return request("campaign_operations","fixture",method="POST",auth=token,body=q)
         def operation(q,token=TOKEN,instance="fixture",status=200,method=None):
-            m=method or ("GET" if q["action"] in ("inspect","list") else "POST")
+            m=method or ("GET" if q["action"] in ("inspect","list","plan_inspect","plan_list") else "POST")
             return request("operations",instance,method=m,auth=token,status=status,
                 extra_query={"query":json.dumps(q)} if m=="GET" else None,body=q if m=="POST" else None)
         def prepare(q):
@@ -308,6 +317,88 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         unknown=operation(dict(action="reconcile",operation_id=t["operation_id"]))
         assert not unknown["ok"] and unknown["intent"]["state"]=="uncertain" and "retry" not in unknown["intent"]["available_actions"],unknown
         assert not operation(execute_fields(t,"retry"))["ok"]
+        # A plan is a durable typed dependency graph, not a second
+        # executor. Reserve stable IDs before effects and continue via the
+        # same journal under a different principal with the same Native actor.
+        p1=segment("Fixture plan source segment")
+        p2=dict(operation="transition",action="preview",operation_id=uuid.uuid4().hex,
+                mode="segment",transition="archive",id=None)
+        p3=uuid.uuid4().hex
+        p4=dict(operation="registry",action="preview",kind="proposal",record_id="plan-independent",
+                operation_id=uuid.uuid4().hex,change="upsert",
+                record=dict(behaviors=["single"],min_elapsed_days_exclusive=1200,max_elapsed_days_inclusive=1201))
+        first_id,second_id,independent_id=p1["operation_id"],p2["operation_id"],p4["operation_id"]
+        plan_req=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Fixture dependent plan",steps=[
+            dict(operation_id=first_id,request=p1),
+            dict(operation_id=second_id,request=p2,depends_on=[first_id],bindings=[dict(from_=first_id,target="id")]),
+            dict(operation_id=p3,request=None,depends_on=[second_id],missing_input="Select final CRM proposal"),
+            dict(operation_id=independent_id,request=p4)])
+        plan_req["steps"][1]["bindings"][0]["from"]=plan_req["steps"][1]["bindings"][0].pop("from_")
+        plan_id=plan_req["plan_id"]
+        def pinspect():return ok(operation(dict(action="plan_inspect",plan_id=plan_id)))["plan"]
+        def pcontinue(revision,via_cli=False):
+            q=dict(action="plan_continue",plan_id=plan_id,revision=revision)
+            return ok(cli(q) if via_cli else operation(q))["plan"]
+        def states(plan):return {step["operation_id"]:step["state"] for step in plan["steps"]}
+        def pintent(plan,oid):return next(step["intent"] for step in plan["steps"] if step["operation_id"]==oid)
+        unchanged=source_digest(),peer_digest()
+        journal_count=sql("SELECT COUNT(*) FROM growth_operation",CRM)
+        plan=ok(operation(plan_req))["plan"]
+        assert plan["total_steps"]==4 and plan["completed_steps"]==0
+        assert states(plan)=={first_id:"available",second_id:"dependency_pending",p3:"input_required",independent_id:"available"},plan
+        assert unchanged==(source_digest(),peer_digest()) and sql("SELECT COUNT(*) FROM growth_operation",CRM)==journal_count
+        assert ok(cli(dict(action="plan_inspect",plan_id=plan_id)))["plan"]==plan
+        assert ok(operation(plan_req))["plan"]==plan
+        assert not operation(dict(plan_req,title="different"))["ok"]
+        assert not operation(dict(action="plan_inspect",plan_id=plan_id),token=DENIED)["ok"]
+        assert not operation(dict(action="plan_inspect",plan_id=plan_id),instance="peer")["ok"]
+        assert not operation(dict(action="prepare",request=p1))["ok"]
+        assert not operation(dict(action="plan_continue",plan_id=plan_id,revision="0"*64))["ok"]
+        # A future step cannot be bypassed through the historical direct
+        # execution path even with an otherwise valid preview approval.
+        old_preview=ok(native(p1))["preview"]
+        assert not native(dict(p1,operation="execute",approval=old_preview["approval"]))["ok"]
+        assert unchanged==(source_digest(),peer_digest()) and sql("SELECT COUNT(*) FROM growth_operation",CRM)==journal_count
+        assert operation(dict(action="plan_inspect",plan_id=plan_id),method="POST",status=405)["error"]["code"]=="method_not_allowed"
+        plan=pcontinue(plan["revision"],True)
+        assert states(plan)=={first_id:"ready",second_id:"dependency_pending",p3:"input_required",independent_id:"ready"},plan
+        assert unchanged==(source_digest(),peer_digest())
+        first=ok(cli(execute_fields(pintent(plan,first_id))))["intent"]
+        assert first["state"]=="native_committed"
+        plan=pcontinue(plan["revision"])
+        assert plan["completed_steps"]==1 and states(plan)[second_id]=="ready"
+        second_step=pintent(plan,second_id)
+        assert second_step["request"]["id"]==first["receipt"]["id"],second_step
+        # Materialized dependent cannot execute while its upstream receipt
+        # is lost; actual Native reconciliation restores the proof.
+        sql(f"UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='{first_id}'",CRM)
+        unchanged2=source_digest()
+        assert states(pinspect())[second_id]=="dependency_pending"
+        assert not operation(execute_fields(second_step))["ok"]
+        assert source_digest()==unchanged2
+        assert ok(operation(dict(action="reconcile",operation_id=first_id)))["intent"]["receipt"]==first["receipt"]
+        assert ok(operation(execute_fields(second_step)))["intent"]["state"]=="native_committed"
+        plan=pinspect();assert plan["completed_steps"]==2 and states(plan)[p3]=="input_required"
+        supplied=dict(operation="registry",action="preview",kind="proposal",record_id="plan-supplied",
+            operation_id=p3,change="upsert",record=dict(behaviors=["single"],min_elapsed_days_exclusive=1300,max_elapsed_days_inclusive=1301))
+        supply=dict(action="plan_supply",plan_id=plan_id,revision=plan["revision"],operation_id=p3,request=supplied)
+        assert not operation(dict(supply,revision="0"*64))["ok"]
+        current=ok(operation(supply))["plan"]
+        assert current["revision"]!=plan["revision"] and states(current)[p3]=="available"
+        assert ok(cli(supply))["plan"]==current
+        assert ok(operation(plan_req))["plan"]==current
+        current=pcontinue(current["revision"])
+        assert states(current)[p3]=="ready" and states(current)[independent_id]=="ready"
+        for oid in (p3,independent_id):
+            assert ok(cli(execute_fields(pintent(current,oid))))["intent"]["state"]=="crm_committed"
+        current=pinspect();assert current["state"]=="completed" and current["completed_steps"]==4,current
+        no_effect=(source_digest(),peer_digest(),sql("SELECT * FROM growth_operation ORDER BY operation_id",CRM))
+        assert pcontinue(current["revision"])==current
+        assert no_effect==(source_digest(),peer_digest(),sql("SELECT * FROM growth_operation ORDER BY operation_id",CRM))
+        plans=ok(operation(dict(action="plan_list",limit=1)))["items"]
+        assert any(row["plan_id"]==plan_id for row in plans)
+        assert not ok(operation(dict(action="plan_list"),instance="peer"))["items"]
+        print("DURABLE_PLAN_PASS reserved identities, no-effect preparation, typed receipt resolution, missing input, independent branches, same-actor FPM/CLI handoff, lost receipt blocking/reconciliation and completed replay",flush=True)
         page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]
         second=ok(operation(dict(action="list",limit=2,after_operation_id=page["next_after_operation_id"])))
         assert not {i["operation_id"] for i in page["items"]}&{i["operation_id"] for i in second["items"]}

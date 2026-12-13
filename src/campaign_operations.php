@@ -171,7 +171,7 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
         $nativeOnly=!$durable&&in_array($q['operation'],['list','detail','report'],true)&&growthOperationCapability($q)==='read';
         $result=growthNativeInvoke('native_campaign_operations.php',$instance['native_root'],time(),
             privateInput:['instance'=>$selected,'registration'=>$instance,'analytics'=>$nativeOnly?null:$config['analytics'],
-                'instances'=>($durable?in_array($q['action'],['prepare','preview','execute','retry'],true):
+                'instances'=>($durable?in_array($q['action'],['prepare','preview','execute','retry','plan_continue'],true):
                     (in_array($q['operation'],['select','registry','allocation','retry'],true)||($q['draft']['definition']['kind']??null)==='crm_selection'))?
                     $config['instances']:array_map(static fn($i)=>['name'=>$i['name']??''],$config['instances']),
                 '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q,

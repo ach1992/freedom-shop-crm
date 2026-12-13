@@ -54,7 +54,7 @@ function growthIntentView(mysqli $crm,array $row,bool $observeLease=true): array
     if ($state==='uncertain'&&$row['domain']==='native'&&$row['result_kind']!=='transition'&&
         $row['operation_action']!=='save'&&$row['request_payload']!==null&&growthIntentExplicit($row))
         $actions[]='retry';
-    return ['operation_id'=>$row['operation_id'],'instance'=>$row['instance_key'],'source_id'=>$row['source_id'],
+    return ['operation_id'=>$row['operation_id'],'plan_id'=>growthPlanStepOwner($crm,$row['operation_id']),'instance'=>$row['instance_key'],'source_id'=>$row['source_id'],
         'state'=>$state,'revision'=>$row['intent_revision']??null,'approval'=>$row['approval_sha256'],
         'domain'=>$row['domain'],'mode'=>$row['mode'],'operation_action'=>$row['operation_action'],
         'request_sha256'=>$row['request_sha256'],'request'=>$decode($row['intent_payload']??null),
@@ -159,6 +159,7 @@ function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
     return ['ok'=>true,'items'=>$items,'next_after_operation_id'=>$more?end($items)['operation_id']:null];
 }
 function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,int $now): array {
+    if (str_starts_with($q['action'],'plan_')) return growthPlanDispatch($crm,$db,$ctx,$q,$owner,$now);
     if ($q['action']==='list') return growthIntentList($crm,$ctx,$q,$owner);
     $id=$q['operation_id'];$ctx['_durable_intent']=$id;
     if ($q['action']==='inspect') return ['ok'=>true,'intent'=>growthIntentView($crm,growthIntentRow($crm,$ctx,$id,$owner))];
@@ -172,6 +173,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
                     throw new DomainException('operation_identity_conflict');
                 return ['ok'=>true,'intent'=>growthIntentView($crm,$row,false)];
             }
+            growthPlanCheckNewOperation($crm,$ctx,$id);
             [$domain,$mode,$action,$kind,$recordKey]=growthIntentDescription($request);
             $identity=['operation_id'=>$id,'instance_key'=>$ctx['instance'],'source_id'=>$ctx['source_id'],
                 'actor_id'=>$ctx['actor']['actor'],'actor_row_id'=>$owner,'request_sha256'=>$digest];
@@ -218,6 +220,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
         if ($q['action']==='retry'&&($row['intent_state']!=='admitted'||$row['domain']!=='native'||
             $row['result_kind']==='transition'||$row['operation_action']==='save'||$row['request_payload']===null))
             throw new DomainException('intent_retry_unavailable');
+        growthPlanCheckExecution($crm,$ctx,$row,$owner);
         $attempt=growthIntentAttemptStart($crm,$ctx,$row,$q['action']);
         if ($q['action']==='execute') growthStatement($crm,'UPDATE growth_operation SET executed_by=?,intent_updated_at=UTC_TIMESTAMP(6) WHERE operation_id=?',
             'ss',[growthIntentActor($ctx),$id])->close();

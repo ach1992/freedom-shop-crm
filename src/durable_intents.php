@@ -11,6 +11,7 @@ function growthIntentInput(mixed $raw): array {
     if (!$object instanceof stdClass) throw new RuntimeException('intent_input_invalid');
     $q=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
     $action=$q['action']??null;
+    if (is_string($action)&&str_starts_with($action,'plan_')) return growthPlanInput($object);
     $fields=match($action) {
         'prepare'=>['request'],
         'inspect','reconcile'=>['operation_id'],
@@ -48,7 +49,7 @@ function growthIntentIsPreview(array $q): bool {
         (in_array($q['operation'],['transition','registry','allocation'],true)&&($q['action']??null)==='preview');
 }
 function growthIntentMethod(array $q): string {
-    return in_array($q['action'],['inspect','list'],true)?'GET':'POST';
+    return in_array($q['action'],['inspect','list','plan_inspect','plan_list'],true)?'GET':'POST';
 }
 function growthIntentExplicit(array $row): bool {
     return ($row['intent_state']??null)!==null;

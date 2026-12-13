@@ -162,6 +162,7 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
     $id=$original['operation_id'];$digest=growthCrmDigest($original);$execute=$original['action']==='execute';
     return growthOpLease($crm,$id,function()use($crm,$source,$ctx,$original,$owner,$id,$digest,$execute) {
         $previous=growthOpRecord($crm,$id);
+        if ($previous===null) growthPlanCheckNewOperation($crm,$ctx,$id);
         $prepared=$previous!==null&&growthIntentPending($previous);
         if ($previous!==null) {
             growthOpRecordOwner($previous,$ctx,$owner);

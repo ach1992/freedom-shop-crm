@@ -186,3 +186,26 @@ CREATE TABLE IF NOT EXISTS growth_operation_attempt (
     KEY growth_operation_attempt_history(operation_id,attempt_id),
     FOREIGN KEY (operation_id) REFERENCES growth_operation(operation_id)
 ) ENGINE=InnoDB;
+
+-- Plan metadata and reserved stable step identities; the operation journal owns effects.
+CREATE TABLE IF NOT EXISTS growth_operation_plan (
+    plan_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    instance_key VARBINARY(255) NOT NULL,
+    source_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    actor_id BIGINT NOT NULL,
+    actor_row_id BIGINT NOT NULL,
+    initial_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    revision CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    definition JSON NOT NULL,
+    prepared_by JSON NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    KEY growth_plan_history(instance_key,source_id,actor_id,actor_row_id,created_at,plan_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS growth_operation_plan_step (
+    operation_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    plan_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    KEY growth_plan_step_plan(plan_id,operation_id),
+    FOREIGN KEY (plan_id) REFERENCES growth_operation_plan(plan_id)
+) ENGINE=InnoDB;

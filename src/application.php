@@ -16,6 +16,7 @@ require_once __DIR__.'/review.php';
 
 require_once __DIR__.'/campaign_operations.php';
 require_once __DIR__.'/durable_intents.php';
+require_once __DIR__.'/durable_plans.php';
 
 require_once __DIR__.'/catalogue.php';
 require_once __DIR__.'/analytics.php';

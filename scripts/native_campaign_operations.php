@@ -11,6 +11,7 @@ require_once __DIR__.'/../src/campaign_scope_native.php';
 require_once __DIR__.'/../src/selection.php';
 require_once __DIR__.'/native_query_bundle.php';
 require_once __DIR__.'/../src/durable_intents_native.php';
+require_once __DIR__.'/../src/durable_plans_native.php';
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 
 function growthOpError(Throwable $e,string $stage): array {
@@ -382,6 +383,7 @@ function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,i
     // holding a cross-database transaction or a global scheduler lock.
     return growthOpLease($crm,$id,function()use($crm,$db,$ctx,$q,$owner,$now,$id) {
         $row=growthOpRecord($crm,$id);
+        if ($row===null) growthPlanCheckNewOperation($crm,$ctx,$id);
         $prepared=$row!==null&&growthIntentPending($row);
         if ($row!==null) {
             growthOpRecordOwner($row,$ctx,$owner);

@@ -435,6 +435,12 @@ function growthApiIntentSchemas(): array {
             if (($schema['properties']->action['enum']??[])===['preview']) $preview[]=$schema;
     }
     $schema=static fn($action,$fields,$required)=>growthApiObject(['action'=>growthApiEnum([$action])]+$fields,['action',...$required]);
+    $bindings=growthApiList(growthApiObject(['from'=>$id,'target'=>['type'=>'string',
+        'description'=>'Explicit null field in the typed request. Supported targets: transition.id or saved_key (target name id or saved_key), draft.group, draft.config.segments.N, saved_key/saved_revision, allocation.proposal_id (target proposal_id), and registry record_id or supported record reference fields.']],['from','target']));
+    $template=['type'=>'object','description'=>'Existing typed mutation preview with matching operation_id. Explicit null slots may be filled only by supported receipt bindings; all other fields use the same preview contract.'];
+    $step=growthApiObject(['operation_id'=>$id,'request'=>$template+['nullable'=>true],
+        'depends_on'=>growthApiList($id),'bindings'=>$bindings,'missing_input'=>['type'=>'string',
+        'description'=>'Required if request is null; explicit unresolved decision.']],['operation_id','request']);
     return [
         'prepare'=>$schema('prepare',['request'=>['oneOf'=>$preview]],['request']),
         'inspect'=>$schema('inspect',['operation_id'=>$id],['operation_id']),
@@ -443,7 +449,13 @@ function growthApiIntentSchemas(): array {
         'execute'=>$schema('execute',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval']),
         'cancel'=>$schema('cancel',['operation_id'=>$id,'revision'=>$revision],['operation_id','revision']),
         'reconcile'=>$schema('reconcile',['operation_id'=>$id],['operation_id']),
-        'retry'=>$schema('retry',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval'])
+        'retry'=>$schema('retry',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval']),
+        'plan_prepare'=>$schema('plan_prepare',['plan_id'=>$id,'title'=>['type'=>'string'],'steps'=>growthApiList($step)+['minItems'=>1]],['plan_id','title','steps']),
+        'plan_inspect'=>$schema('plan_inspect',['plan_id'=>$id],['plan_id']),
+        'plan_list'=>$schema('plan_list',['after_plan_id'=>$id,'limit'=>growthApiInteger(1)],[]),
+        'plan_continue'=>$schema('plan_continue',['plan_id'=>$id,'revision'=>$revision],['plan_id','revision']),
+        'plan_supply'=>$schema('plan_supply',['plan_id'=>$id,'revision'=>$revision,'operation_id'=>$id,'request'=>$template,'bindings'=>$bindings],
+            ['plan_id','revision','operation_id','request'])
     ];
 }
 function growthApiIntents(): array {
@@ -452,8 +464,8 @@ function growthApiIntents(): array {
         'description'=>'Durable business intent lifecycle. Prepare persists a complete existing typed mutation preview before effects; execute only its exact reviewed revision and approval. Same current Native actor and instance authority as existing coordination.',
         'parameters'=>['command'=>['required'=>true,'schema'=>growthApiEnum(['operations'])],
             'instance'=>['required'=>true,'schema'=>['type'=>'string']],
-            'query'=>['required'=>false,'schema'=>['type'=>'string'],'json_schema'=>['oneOf'=>[$schemas['inspect'],$schemas['list']]]]],
-        'operations'=>$schemas,'operation_methods'=>array_map(static fn($action)=>in_array($action,['inspect','list'],true)?'GET':'POST',
+            'query'=>['required'=>false,'schema'=>['type'=>'string'],'json_schema'=>['oneOf'=>[$schemas['inspect'],$schemas['list'],$schemas['plan_inspect'],$schemas['plan_list']]]]],
+        'operations'=>$schemas,'operation_methods'=>array_map(static fn($action)=>growthIntentMethod(['action'=>$action]),
             array_combine(array_keys($schemas),array_keys($schemas))),
         'operation_authorization'=>array_fill_keys(array_keys($schemas),['default'=>'coordinate']),
         'workflow'=>[
@@ -461,7 +473,8 @@ function growthApiIntents(): array {
             'inspect'=>'GET query={"action":"inspect","operation_id":"..."} is read-only. A prepared or ready state is not authorization or a Native mutation.',
             'execute'=>'POST action=execute, operation_id, revision and approval from the exact ready intent after explicit authorization. No re-entry of the payload. Revalidate current Native facts and actor before effects. A committed receipt is not downstream delivery.',
             'recover'=>'Reconcile a possibly admitted intent before an explicitly authorized retry. Prepared/ready/review_required/failed can re-preview or cancel; admitted cannot cancel. Uncertain transitions and saved drafts are not blindly retried.',
-            'history'=>'GET list is instance/actor scoped, keyset paged with next_after_operation_id. Older records remain visible with only actually retained evidence.']
+            'history'=>'GET list is instance/actor scoped, keyset paged with next_after_operation_id. Older records remain visible with only actually retained evidence.',
+            'plans'=>'Prepare an ordered plan of existing typed mutation previews with unique stable step operation IDs. depends_on references earlier steps; bindings fill explicit null slots from confirmed typed receipts. Null request plus missing_input records a missing decision. plan_supply fills that decision once at the exact plan revision. plan_continue prepares eligible steps but never executes them; use normal operation execute with exact approval. Inspect/list are read-only. Completed steps are not repeated.']
     ];
 }
 function growthApiAccess(array $config): array {
@@ -560,7 +573,7 @@ function growthApiOpenApi(): array {
                 '400'=>['description'=>'Invalid command or parameters'],'401'=>['description'=>'Authentication required'],
                 '403'=>['description'=>'Instance or capability not authorized'],'405'=>['description'=>'Wrong method'],'503'=>['description'=>'Unavailable capability or configuration']]];
         if ($method==='POST') $op['requestBody']=['required'=>false,'description'=>'No body for refresh/review. analytics, commercial_quote and audience_preview accept their query objects and use read authorization. campaign_operations requires an instance and one typed object; only coordination requires a mapped Native actor.',
-            'content'=>['application/json'=>['schema'=>['oneOf'=>[...array_values($commands['campaign_operations']['operations']),...array_values(array_intersect_key($commands['operations']['operations'],array_flip(['prepare','preview','execute','cancel','reconcile','retry']))),...array_map(static fn($name)=>$commands[$name]['parameters']['query']['json_schema'],['analytics','commercial_quote','audience_preview'])]]]]];
+            'content'=>['application/json'=>['schema'=>['oneOf'=>[...array_values($commands['campaign_operations']['operations']),...array_values(array_filter($commands['operations']['operations'],static fn($action)=>growthIntentMethod(['action'=>$action])==='POST',ARRAY_FILTER_USE_KEY)),...array_map(static fn($name)=>$commands[$name]['parameters']['query']['json_schema'],['analytics','commercial_quote','audience_preview'])]]]]];
         $paths['/api.php'][strtolower($method)]=$op;
     }
     return ['openapi'=>'3.0.3','info'=>['title'=>'AChBot CRM','version'=>'3.5.0','description'=>'Private instance-scoped analytical and explicitly authorized campaign operations.'],

@@ -84,7 +84,7 @@ class OperationContractTests(unittest.TestCase):
             case(dict(q,operation_id=OID),False)
         result=invoke([q for q,_ in cases])
         self.assertEqual(result["operations"],contract["operations"])
-        self.assertEqual(result["openapi"],[*contract["operations"].values(),*[contract["intents"][a] for a in ("prepare","preview","execute","cancel","reconcile","retry")],contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
+        self.assertEqual(result["openapi"],[*contract["operations"].values(),*[contract["intents"][a] for a in ("prepare","preview","execute","cancel","reconcile","retry","plan_prepare","plan_continue","plan_supply")],contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
         self.assertIn("analytics",result["post_commands"])
         self.assertEqual(result["analytics"]["authorization"],"read")
         self.assertEqual(result["analytics"]["alternate_methods"],["POST"])
@@ -93,6 +93,41 @@ class OperationContractTests(unittest.TestCase):
             with self.subTest(q=q):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
+
+    def test_typed_plan_contract(self):
+        php=r"""
+        require 'src/application.php';
+        $in=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);
+        $results=[];
+        foreach ($in as $q) {
+            try {$r=growthIntentInput(growthJson($q));$results[]=['method'=>growthIntentMethod($r),'request'=>$r];}
+            catch(Throwable $e) {$results[]=['error'=>$e->getMessage()];}
+        }
+        echo growthJson($results);
+        """
+        a,b,c=("a"*32,"b"*32,"c"*32)
+        request=dict(operation="preview",operation_id=a,action="apply",draft={"mode":"segment"})
+        dependent=dict(operation="transition",operation_id=b,action="preview",mode="segment",transition="archive",id=None)
+        steps=[dict(operation_id=a,request=request),dict(operation_id=b,request=dependent,depends_on=[a],
+                bindings=[{"from":a,"target":"id"}]),dict(operation_id=c,request=None,missing_input="Choose terms")]
+        plan=dict(action="plan_prepare",plan_id="d"*32,title="Example",steps=steps)
+        import copy
+        cases=[plan,dict(action="plan_inspect",plan_id=plan["plan_id"]),dict(action="plan_list"),
+            dict(action="plan_continue",plan_id=plan["plan_id"],revision=APPROVAL)]
+        for mutate in (
+            lambda q:q["steps"][1]["bindings"][0].update(target="operation_id"),
+            lambda q:q["steps"][1]["bindings"][0].update(from_="e"*32),
+            lambda q:q["steps"][1].update(depends_on=[c]),
+            lambda q:q["steps"][1]["request"].update(id=5),
+            lambda q:q["steps"][1]["request"].update(operation_id=a),
+            lambda q:q["steps"][2].pop("missing_input"),
+            lambda q:q["steps"][0]["request"].update(operation="execute",approval=APPROVAL),
+            lambda q:q["steps"][0].update(operation_id=b)):
+            invalid=copy.deepcopy(plan);mutate(invalid);cases.append(invalid)
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(cases),
+            text=True,capture_output=True,check=True).stdout)
+        self.assertEqual([r["method"] for r in result[:4]],["POST","GET","GET","POST"])
+        self.assertTrue(all("error" in r for r in result[4:]),result)
 
     def test_shared_dispatch_transport_and_scope(self):
         php=r"""

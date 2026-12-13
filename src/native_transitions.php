@@ -132,6 +132,7 @@ function growthTransitionRun(mysqli $crm,mysqli $db,array $ctx,array $q,int $own
     $id=$q['operation_id'];$digest=growthCrmDigest($q);$execute=$q['action']==='execute';
     return growthOpLease($crm,$id,function()use($crm,$db,$ctx,$q,$owner,$now,$id,$digest,$execute) {
         $row=growthOpRecord($crm,$id);
+        if ($row===null) growthPlanCheckNewOperation($crm,$ctx,$id);
         $prepared=$row!==null&&growthIntentPending($row);
         if ($row!==null) {
             growthOpRecordOwner($row,$ctx,$owner);
