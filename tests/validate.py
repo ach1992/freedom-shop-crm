@@ -37,7 +37,7 @@ FOCUSED_SETUP_INPUTS = {
 # In particular the common compiler, config, storage and HTTP/CLI dispatch
 # have transitive consumers. Unknown/new code gets broad qualification.
 DOMAINS = {
-    **{p: ALL for p in ("api.php", "openapi.php", "scripts/growth.php", "src/application.php",
+    **{p: ALL for p in ("api.php", "openapi.php", "scripts/growth.php", "src/application.php", "src/dispatch.php",
         "src/runtime.php", "src/principals.php", "src/lifecycle.php", "src/native_source.php",
         "src/planning_store.php", "scripts/generate_lifecycle_review_sql.php",
         "scripts/native_query_bundle.php", "database/schema.sql")},

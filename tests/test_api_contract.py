@@ -94,6 +94,64 @@ class OperationContractTests(unittest.TestCase):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
 
+    def test_shared_dispatch_transport_and_scope(self):
+        php=r"""
+        require 'src/dispatch.php';
+        $config=['instances'=>['alpha'=>['name'=>'Alpha'],'beta'=>['name'=>'Beta']]];
+        $reader=['name'=>'reader','capabilities'=>['read'],'instances'=>['alpha'=>[]]];
+        $actor=['name'=>'actor','capabilities'=>['read','coordinate'],
+            'instances'=>['alpha'=>['actor'=>1,'primary'=>1]]];
+        $call=static function(?array $p,$command,$instance,$method,$params=[],$body=null,$transport='api')use($config) {
+            try {return growthDispatchRequest($config,$p,$command,$instance,$method,$params,$body,$transport);}
+            catch (GrowthDispatchFailure $e) {return ['status'=>$e->status,'code'=>$e->getMessage(),'allow'=>$e->allow];}
+        };
+        $q=['query'=>'{"index":true}'];
+        echo growthJson([
+            'api'=>$call($reader,'capabilities',null,'GET',$q),
+            'cli'=>$call($reader,'capabilities',null,null,$q,null,'cli'),
+            'web'=>$call($reader,'capabilities',null,'GET',$q,null,'web'),
+            'local'=>$call(null,'capabilities',null,null,$q,null,'cli'),
+            'unauth_api'=>$call(null,'capabilities',null,'GET',$q),
+            'unauth_web'=>$call(null,'capabilities',null,'GET',$q,null,'web'),
+            'unauth_cli_coordinate'=>$call(null,'operations','alpha',null,[],'{"action":"list"}','cli'),
+            'forbidden_instance'=>$call($reader,'status','beta','GET'),
+            'forbidden_maintain'=>$call($reader,'refresh','alpha','POST'),
+            'forbidden_coordinate'=>$call($reader,'operations','alpha','GET',['query'=>'{"action":"list"}']),
+            'bad_method'=>$call($reader,'status','alpha','POST'),
+            'bad_intent_method'=>$call($actor,'operations','alpha','POST',[],'{"action":"list"}'),
+            'ambiguous_intent'=>$call($actor,'operations','alpha','POST',['query'=>'{}'],'{"action":"list"}'),
+            'invalid_cli_intent'=>$call($actor,'operations','alpha',null,[],'{}','cli'),
+            'ambiguous_analytics'=>$call($reader,'analytics','alpha','POST',['query'=>'{}'],'{}'),
+            'operation_discovery_api'=>$call($reader,'campaign_operations','alpha','POST',[],'{"operation":"capabilities"}'),
+            'operation_discovery_cli'=>$call($reader,'campaign_operations','alpha',null,[],'{"operation":"capabilities"}','cli'),
+            'openapi'=>$call($reader,'openapi',null,'GET')
+        ]);
+        """
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(result["api"],result["cli"])
+        self.assertEqual(result["api"],result["web"])
+        self.assertEqual(set(result["api"]["body"]["instances"]),{"alpha"})
+        self.assertEqual(set(result["local"]["body"]["instances"]),{"alpha","beta"})
+        self.assertEqual(result["operation_discovery_api"],result["operation_discovery_cli"])
+        self.assertEqual(result["openapi"]["body"]["document"]["openapi"],"3.0.3")
+        for key,code,status in [
+            ("unauth_api","authentication_required",401),
+            ("unauth_web","authentication_required",401),
+            ("unauth_cli_coordinate","authentication_required",401),
+            ("forbidden_instance","instance_not_authorized",403),
+            ("forbidden_maintain","capability_not_authorized",403),
+            ("forbidden_coordinate","capability_not_authorized",403),
+            ("bad_method","method_not_allowed",405),
+            ("bad_intent_method","method_not_allowed",405),
+            ("ambiguous_intent","intent_ambiguous_query",400),
+            ("ambiguous_analytics","analytics_ambiguous_query",400)
+        ]:
+            self.assertEqual((result[key]["code"],result[key]["status"]),(code,status),key)
+        self.assertEqual(result["bad_method"]["allow"],["GET"])
+        self.assertEqual(result["bad_intent_method"]["allow"],["GET"])
+        self.assertEqual(result["invalid_cli_intent"]["body"]["error"]["code"],"intent_action_unknown")
+
 
 if __name__=="__main__":
     unittest.main()

@@ -134,6 +134,8 @@ class SelectionTests(unittest.TestCase):
             shutil.copyfile(validate.ROOT/"tests/validate.py",root/"tests/validate.py")
             (root/"scripts").mkdir(exist_ok=True)
             shutil.copyfile(validate.ROOT/"scripts/runtime_package.py",root/"scripts/runtime_package.py")
+            # Model the repository ignore policy, including imported Python bytecode.
+            shutil.copyfile(validate.ROOT/".gitignore",root/".gitignore")
             git("add",".")
             git("commit","-qm","fixture")
             base=git("rev-parse","HEAD").decode().strip()

@@ -257,6 +257,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
             treatment_basis_points=5000,measurement_end=now+86400)
         sources=source_digest(),peer_digest()
         ai=prepare(alloc);assert ai["state"]=="ready",ai
+        assert ai["preview"]["after"]["allocation"]["candidates"]==2,ai
         assert not sql("SELECT campaign_id FROM growth_campaign_reservation WHERE campaign_id='durable-allocation'",CRM).strip()
         a=ok(operation(execute_fields(ai)))["intent"]
         assert a["state"]=="crm_committed" and a["receipt"]["record"]["assigned"]=={"treatment":1,"control":1},a

@@ -134,6 +134,8 @@ PHP-FPM reads stored snapshots, the measurement registry, catalogue and capabili
 
 ## Durable operations (API and CLI)
 
+API and CLI use the same command dispatcher, input validation and current principal/instance scope. Trusted-local non-coordination CLI commands retain their existing local authority. HTTP keeps its method and status conventions; CLI selects the registered method and action automatically. The shared dispatcher is the basis for the future authenticated Owner console.
+
 Discover the exact contract through capabilities with query={"command":"operations"}. The new command is the persisted business-intent lifecycle, not the existing Native draft retrieval named campaign_operations.prepare. It requires the existing coordinate capability and the current Native actor binding for the selected instance. Another configured principal may continue an operation only with the same verified source and actual Native actor ownership; changing the principal label does not grant authority.
 
 Prepare wraps one existing typed mutation preview (Native working definition, transition, CRM registry change or allocation). Generate a fresh random 32-lowercase-hex operation_id for a distinct intent. The following is synthetic:

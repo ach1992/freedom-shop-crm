@@ -4,7 +4,7 @@ require_once __DIR__.'/../src/runtime_gate.php';
 growthGateCliAdmission(dirname(__DIR__));
 
 
-require_once __DIR__.'/../src/application.php';
+require_once __DIR__.'/../src/dispatch.php';
 ini_set('display_errors','stderr');
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 $stage='arguments';
@@ -20,44 +20,31 @@ try {
     if ($token!==false||in_array($command,['campaign_operations','operations'],true)) {
         $stage='auth';$principal=growthAuthenticate($config,$token===false?'':$token);
     }
-    if ($command==='operations') {
+    if (in_array($command,['operations','campaign_operations'],true)) {
         if ($argc!==4) throw new RuntimeException('operation_instance_required');
-        $selected=$argv[3];$stage='intent_input';$q=growthIntentInput(stream_get_contents(STDIN));
-        $stage='auth';$config=growthPrincipalScope($config,$principal,$selected,'coordinate');
-        $result=growthOperationRun($config,$selected,$q,$principal['instances'][$selected],true);
-        echo growthJson($result).PHP_EOL;
-        exit($result['ok']?0:1);
-    }
-    if ($command==='campaign_operations') {
-        if ($argc!==4) throw new RuntimeException('operation_instance_required');
-        $selected=$argv[3];$stage='operation_input';$q=growthOperationInput(stream_get_contents(STDIN));
-        $stage='auth';$capability=growthOperationCapability($q);
-        $config=growthPrincipalScope($config,$principal,$selected,$capability);
-        $result=growthOperationRun($config,$selected,$q,$capability==='coordinate'?$principal['instances'][$selected]:null);
+        $result=growthDispatchRequest($config,$principal,$command,$argv[3],null,[],stream_get_contents(STDIN),'cli')['body'];
         echo growthJson($result).PHP_EOL;
         exit($result['ok']?0:1);
     }
     $stage='arguments';
     $measurement=in_array($command,['measurements','outcomes','experiment_review','campaign_journey'],true);
     $hasDays=in_array($command,['outcomes','experiment_review','campaign_journey'],true);
-    $cohortDays=null;$customerQuery=null;
+    $params=[];
     if ($command==='intelligence'&&$argc>3&&str_starts_with($argv[$argc-1],'--days=')) {
-        $cohortDays=growthCohortDays(substr(array_pop($argv),7));--$argc;
+        $params['days']=substr(array_pop($argv),7);--$argc;
     }
     if (in_array($command,['customer','customers','purchased_volume','decision_intelligence','catalogue','analytics','commercial_quote','audience_preview','capabilities','experiment_review'],true)&&$argc>3&&str_starts_with($argv[$argc-1],'--query=')) {
-        $customerQuery=substr(array_pop($argv),8);--$argc;
+        $params['query']=substr(array_pop($argv),8);--$argc;
     }
-    if (in_array($command,['analytics','commercial_quote','audience_preview'],true)&&$customerQuery==='-') $customerQuery=stream_get_contents(STDIN);
+    if (in_array($command,['analytics','commercial_quote','audience_preview'],true)&&($params['query']??null)==='-') $params['query']=stream_get_contents(STDIN);
     $offset=$hasDays?4:3;
     if ($argc>$offset+($measurement?2:1)||($hasDays&&$argc<4))
         throw new RuntimeException('invalid_arguments');
-    $days=$hasDays?growthMeasurementDays($argv[3]):null;
-    $stage='config';
-    if ($principal!==null) {
-        $stage='auth';
-        $config=growthPrincipalScope($config,$principal,$argv[$offset]??null,growthApiCommands()[$command]['authorization']);
-    }
-    $result=growthRun($config,$command,$argv[$offset]??null,$days,$measurement?($argv[$offset+1]??null):null,$cohortDays,$customerQuery);
+    if ($hasDays) $params['days']=$argv[3];
+    if ($measurement&&isset($argv[$offset+1])) $params['campaign']=$argv[$offset+1];
+    $result=growthDispatchRequest($config,$principal,$command,$argv[$offset]??null,null,$params,null,'cli')['body'];
+} catch (GrowthDispatchFailure $error) {
+    $result=['format_version'=>GROWTH_FORMAT,'ok'=>false,'error'=>growthError($error,$error->stage)];
 } catch (Throwable $error) {
     $result=['format_version'=>GROWTH_FORMAT,'ok'=>false,'error'=>growthError($error,$stage)];
 }
