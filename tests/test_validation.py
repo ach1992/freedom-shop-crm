@@ -76,6 +76,22 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "needs --native"):
             validate.run(validate.select(["tests/qualify_native_coordination.py"]), None)
 
+    def test_update_dependency_selection(self):
+        for path in ("scripts/bootstrap.php", "scripts/update.php",
+                     "src/update_bootstrap.php", "src/update_operation.php",
+                     "src/update_package.php", "src/update_releases.php",
+                     "src/update_state.php", "src/update_target.php",
+                     "src/update_files.php", "scripts/build_release.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.check([path]), validate.UPDATE | {"package"})
+        for path in ("tests/qualify_update_adoption.py",
+                     "tests/qualify_legacy_bootstrap.py",
+                     "tests/qualify_update_operation.py",
+                     "tests/fixtures/update_browser.cjs"):
+            self.assertEqual(self.check([path]), validate.COORD)
+        # Gate and common runtime changes still require broad coverage.
+        self.assertEqual(self.check(["src/runtime_gate.php"]), validate.ALL - {"intelligence"})
+
     def test_comments_are_not_string_or_syntax_changes(self):
         cases=[
             ("x.php",b"<?php\nreturn 1;\n",b"<?php\n// Comment\nreturn 1;\n",True),

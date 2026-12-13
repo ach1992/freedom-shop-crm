@@ -25,6 +25,9 @@ GROWTH = {"growth", "unit:allocation", "unit:economics", "unit:planning_policy",
 INTEL = {"intelligence", "unit:intelligence"}
 PILOT = {"pilot", "unit:pilot_outcomes", "unit:intelligence", "unit:planning_policy", "unit:journeys"}
 COORD = {"coordination"}
+# The updater is exercised end-to-end by the coordination fixture, including
+# package adoption, legacy bootstrap, schema migration and serving recovery.
+UPDATE = COORD | {"unit:release_package", "unit:update_package"}
 ALL = GROWTH | INTEL | PILOT | COORD | {"package", "selector", "unit:api_contract", "unit:release_package", "unit:update_package"}
 # Full growth shares the cohort assertions, but the focused entry point
 # has its own initialization/early return and its own fixture environment.
@@ -98,11 +101,13 @@ DOMAINS = {
     "src/durable_plans_native.php": COORD,
     "src/schema_migrations.php": ALL,
     "src/runtime_gate.php": ALL,
-    "src/update_package.php": {"unit:update_package"},
-    "src/update_releases.php": {"unit:update_package"},
-    "src/update_state.php": COORD | {"unit:update_package"},
-    "scripts/update.php": COORD | {"unit:update_package"},
-    "tests/qualify_update_adoption.py": COORD,
+    **{p: UPDATE for p in (
+        "scripts/bootstrap.php", "scripts/update.php", "src/update_bootstrap.php",
+        "src/update_operation.php", "src/update_package.php", "src/update_releases.php",
+        "src/update_state.php", "src/update_target.php", "src/update_files.php")},
+    **{p: COORD for p in (
+        "tests/qualify_update_adoption.py", "tests/qualify_legacy_bootstrap.py",
+        "tests/qualify_update_operation.py", "tests/fixtures/update_browser.cjs")},
     "tests/test_update_package.py": {"unit:update_package"},
     "scripts/migrate.php": ALL,
     "src/decision.php": ALL,
@@ -131,7 +136,7 @@ DOMAINS = {
     "tests/test_api_contract.py": {"unit:api_contract"},
     "scripts/runtime-files.txt": {"package", "selector"},
     "scripts/runtime_package.py": {"package", "selector", "unit:release_package"},
-    "scripts/build_release.py": {"package", "unit:release_package"},
+    "scripts/build_release.py": UPDATE | {"package"},
     "tests/test_release_package.py": {"unit:release_package"},
 }
 
