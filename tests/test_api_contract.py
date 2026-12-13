@@ -94,6 +94,64 @@ class OperationContractTests(unittest.TestCase):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
 
+    def test_owner_catalog_covers_registered_shapes(self):
+        # Discover routes from the authoritative registry, not a copied
+        # command list. This is rendering/field coverage, not effect execution.
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['alpha'=>['name'=>'Fixture Alpha'],'peer'=>['name'=>'Other Fixture']]];
+        $principal=['name'=>'fixture','capabilities'=>['read','maintain','coordinate'],
+            'instances'=>['alpha'=>['actor'=>1,'primary'=>1]]];
+        $commands=growthApiCommands();
+        $routes=0;$guided=0;$advanced=0;$errors=[];
+        $csrf=str_repeat('a',64);
+        foreach($commands as $name=>$descriptor) {
+            $base=['view'=>'catalog','command'=>$name];
+            $cases=[[$base,null]];
+            if(isset($descriptor['operations'])) {
+                foreach($descriptor['operations'] as $op=>$schema) {
+                    $route=$base+['subaction'=>$op];
+                    if(isset($schema['oneOf']))
+                        foreach($schema['oneOf'] as $index=>$shape)
+                            $cases[]=[$route+['variant'=>(string)$index],$shape];
+                    else $cases[]=[$route,$schema];
+                }
+            } else {
+                $schema=$descriptor['parameters']['query']['json_schema']??null;
+                if(isset($schema['oneOf']))
+                    foreach($schema['oneOf'] as $index=>$shape)
+                        $cases[]=[$base+['variant'=>(string)$index],$shape];
+                elseif($schema!==null) $cases[0]=[$base,$schema];
+            }
+            foreach($cases as [$route,$expected]) {
+                $routes++;
+                $html=growthOwnerCatalog($config,$principal,$route,$csrf,null);
+                if(!str_contains($html,'Run request')||
+                    str_contains($html,'<option value="peer"'))
+                    $errors[]=[$route,'console_or_scope'];
+                $actual=growthOwnerGuidedSchema($route);
+                if(isset($expected['properties'])&&$actual!==$expected)
+                    $errors[]=[$route,'schema_mismatch'];
+                if($actual===null) {$advanced++;continue;}
+                $guided++;
+                if(!str_contains($html,'Run guided request'))
+                    $errors[]=[$route,'guided_form_missing'];
+                foreach((array)$actual['properties'] as $key=>$field)
+                    if(!str_contains($html,'name="typed['.growthOwnerEscape($key).']"'))
+                        $errors[]=[$route,'field_missing',$key];
+            }
+        }
+        echo growthJson(['commands'=>count($commands),'routes'=>$routes,
+            'guided'=>$guided,'advanced'=>$advanced,'errors'=>$errors]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["errors"],[],r)
+        self.assertGreaterEqual(r["routes"],r["commands"])
+        self.assertGreater(r["guided"],0)
+        self.assertEqual(r["routes"],r["guided"]+r["advanced"])
+        print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
+
     def test_typed_plan_contract(self):
         php=r"""
         require 'src/application.php';
