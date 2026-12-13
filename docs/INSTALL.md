@@ -1,6 +1,6 @@
 # Install and operate Freedom Shop CRM
 
-Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI and an optional authenticated JSON API. Durable typed operations, versioned CRM-only migrations and offline release packaging are available. A web control panel and installed self-service Stable updater remain planned.
+Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI and an optional authenticated JSON API. Durable typed operations, versioned CRM-only migrations and offline release packaging are available. An optional Owner web foundation is available; installed self-service Stable updates and final panel acceptance remain under development.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ Select a reviewed revision. From the product Git checkout create the runtime arc
 
 The archive contains application files, examples, schema and license; it does not contain tests, real configuration, business data, Git history or a Native installation. Select a private, appropriately owned application directory, extract the archive there, and set permissions suitable for the CLI and optional PHP-FPM account. Do not deploy a repository checkout or a database dump under an accessible document root. For AGPL redistribution, retain the license and make the corresponding source available under the applicable license terms.
 
-The current HTTP entry points are `api.php` and `openapi.php` only. Keep all other files private; preferably expose only those entry points with server configuration. For an application mounted at `/crm/`, an illustrative Nginx layout must protect the internal directory prefixes from any generic PHP location, for example:
+The current HTTP entry points are `api.php`, `openapi.php` and optional `owner.php` only. Keep all other files private; preferably expose only those entry points with server configuration. For an application mounted at `/crm/`, an illustrative Nginx layout must protect the internal directory prefixes from any generic PHP location, for example:
 
     location ^~ /crm/config/ { return 404; }
     location ^~ /crm/database/ { return 404; }
@@ -28,6 +28,31 @@ The current HTTP entry points are `api.php` and `openapi.php` only. Keep all oth
     location ^~ /crm/scripts/ { return 404; }
 
 Adapt these rules to your actual mount and server; block any other private files or artifacts as well. Test the web-server configuration and readback before enabling HTTP. Do not expose real config, backups or diagnostics.
+
+### Optional Owner web session
+
+The web entry point is disabled unless `owner_web` is configured. In the private
+configuration, replace its null value with an object containing:
+
+- `username`: the installation Owner login name.
+- `password_hash`: a locally generated PHP `password_hash(..., PASSWORD_DEFAULT)` value (not the password). Generate it using a private terminal; never store or send the password in a log or chat.
+- `capabilities` and `instances`: the same explicit capability and actor/primary binding shape as API principals below. This is a separate login, not a Bearer token or an implicit elevated Native actor.
+- Optional `public_url`: the actual HTTPS URL of `owner.php`, without query or fragment. The durable operation/plan response can provide `web_url` for handoff when this is configured.
+
+Serve only the entry point over HTTPS, with the trusted web server setting PHP's
+HTTPS indication. Configure PHP session storage as private and writable by the
+application account. The web session checks current configured authority per
+request. Existing Bearer clients do not require Owner web setup. The panel uses
+the shared dispatcher for Inbox, History, operation/plan details, Capability
+Catalog, API Console and Settings. Imported JSON, CRM URL or supported cURL
+requests are parsed as data; imports do not execute, external headers and
+credentials are discarded. The cURL subset includes separate `-X`, `-H`,
+`-u`, `--url` and inline JSON `--data`/`--json` arguments. No shell command
+or external request is executed. A mutation preview in the console prepares a
+durable operation. Execute only the exact reviewed revision and approval.
+
+Self-service Updates, cross-actor continuation beyond existing Native contracts
+and final UI/browser acceptance are not part of this initial panel slice.
 
 ### Initialize the independent database
 

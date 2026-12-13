@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/native_source.php';
 require_once __DIR__.'/crm_records.php';
 require_once __DIR__.'/native_transitions.php';
+require_once __DIR__.'/owner_session.php';
 
 // The same capability decision is used by HTTP, CLI and the Native
 // process. Ordinary reads never acquire a mutation actor or a journal lease.
@@ -177,6 +178,19 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
                 '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q,
                 'durable'=>$durable,'request_json'=>$requestJson,'principal'=>['name'=>$config['_principal_name']??null,'transport'=>$config['_principal_transport']??(PHP_SAPI==='cli'?'cli':'api')]],preserveResultObjects:true);
         if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
+        // An optional installation-owned URL supplies a stable handoff without
+        // trusting a request Host or making web setup an API prerequisite.
+        if ($result['ok']&&$durable) {
+            try {
+                $url=growthOwnerDefinition($config)['public_url']??null;
+                $id=($result['intent']->operation_id??null);
+                $plan=$result['plan']->plan_id??null;
+                if ($url!==null&&($id!==null||$plan!==null))
+                    $result['web_url']=$url.'?'.http_build_query(
+                        ['view'=>$plan!==null?'plan':'operation','instance'=>$selected,
+                         $plan!==null?'plan_id':'operation_id'=>$plan??$id],'','&',PHP_QUERY_RFC3986);
+            } catch (Throwable $e) { /* Optional Owner configuration cannot disable CLI/API. */ }
+        }
         return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;
     } catch (Throwable $e) {
         return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,

@@ -20,7 +20,7 @@ Persist preparation before effects. Separate execution by stable operation ident
 
 ### Owner web panel
 
-Provide a modern, minimal English interface with localization-ready and RTL-ready architecture. Planned sections: Operations Inbox, Capability Catalog, API Console, History and Settings. Provide access to all supported CRM capabilities, direct operation links, guided forms, request import and JSON execution through an authenticated Owner session, without manual Bearer Token entry. Share the same application and operation services as CLI/API. Concrete user-visible design and behavior require Owner approval before implementation.
+Provide a modern, minimal English interface with localization-ready and RTL-ready architecture. The approved initial sections are Operations Inbox, Capability Catalog, API Console, History and Settings. The first implementation uses the existing dispatcher and separate optional Owner session; browser acceptance and installed Updates remain in progress. Provide access to all supported CRM capabilities, direct operation links, guided forms, request import and JSON execution through an authenticated Owner session, without manual Bearer Token entry. Share the same application and operation services as CLI/API. Concrete user-visible design and behavior require Owner approval before implementation.
 
 ### Stable releases, installation and updater
 

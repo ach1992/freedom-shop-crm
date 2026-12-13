@@ -17,7 +17,7 @@ function growthIntentInput(mixed $raw): array {
         'inspect','reconcile'=>['operation_id'],
         'preview','cancel'=>['operation_id','revision'],
         'execute','retry'=>['operation_id','revision','approval'],
-        'list'=>['after_operation_id','limit'],
+        'list'=>['after_operation_id','limit','search','mode','states'],
         default=>throw new RuntimeException('intent_action_unknown')
     };
     if (array_diff(array_keys($q),['action',...$fields])) throw new RuntimeException('intent_unknown_field');
@@ -33,6 +33,12 @@ function growthIntentInput(mixed $raw): array {
             throw new RuntimeException('operation_cursor_invalid');
         if (array_key_exists('limit',$q)&&(!is_int($q['limit'])||$q['limit']<1))
             throw new RuntimeException('operation_page_invalid');
+        foreach (['search','mode'] as $key)
+            if (array_key_exists($key,$q)&&(!is_string($q[$key])||trim($q[$key])===''))
+                throw new RuntimeException('operation_filter_invalid');
+        if (array_key_exists('states',$q)&&(!is_array($q['states'])||!array_is_list($q['states'])||
+            array_filter($q['states'],fn($state)=>!is_string($state)||!in_array($state,growthIntentStates(),true))))
+            throw new RuntimeException('operation_filter_invalid');
         return $q;
     }
     if (!growthIntentId($q['operation_id']??null)) throw new RuntimeException('operation_id_invalid');
@@ -40,6 +46,9 @@ function growthIntentInput(mixed $raw): array {
         if (!is_string($q[$field]??null)||!preg_match('/^[a-f0-9]{64}$/D',$q[$field]))
             throw new RuntimeException('intent_'.$field.'_invalid');
     return $q;
+}
+function growthIntentStates(): array {
+    return ['prepared','ready','running','review_required','failed','uncertain','cancelled','crm_committed','native_committed'];
 }
 function growthIntentId(mixed $id): bool {
     return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)===1;

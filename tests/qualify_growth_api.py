@@ -35,6 +35,7 @@ def fpm(work, env, app, native_roots, disabled=""):
     if not executable or not shutil.which("cgi-fcgi"):
         raise RuntimeError("API qualification requires existing PHP-FPM and cgi-fcgi")
     socket=work/"api.sock"
+    sessions=work/"owner-sessions";sessions.mkdir(mode=0o700,exist_ok=True)
     config=work/"fpm.conf"
     config.write_text(f"""[global]
 error_log = {work}/fpm.log
@@ -47,6 +48,7 @@ pm.max_children = 1
 php_admin_value[open_basedir] = {app}:{":".join(native_roots)}:/tmp/
 php_admin_value[disable_functions] = {disabled}
 php_admin_flag[display_errors] = off
+php_admin_value[session.save_path] = {sessions}
 """)
     proc=subprocess.Popen([executable,"-F","-y",str(config)],env=env,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

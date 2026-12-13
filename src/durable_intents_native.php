@@ -77,10 +77,26 @@ function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
         $where.=' AND (created_at<? OR (created_at=? AND operation_id<?))';
         $types.='sss';array_push($params,$cursor['created_at'],$cursor['created_at'],$cursor['operation_id']);
     }
+    $title="COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(intent_payload,'$.draft.title')),'null'),
+        NULLIF(JSON_UNQUOTE(JSON_EXTRACT(intent_payload,'$.record_id')),'null'),
+        NULLIF(JSON_UNQUOTE(JSON_EXTRACT(intent_payload,'$.proposal_id')),'null'),CONCAT(mode,' ',operation_action))";
+    if (isset($q['search'])) {
+        $where.=" AND (LOCATE(?,operation_id)>0 OR LOCATE(?,LOWER(".$title."))>0)";
+        $types.='ss';array_push($params,$q['search'],strtolower($q['search']));
+    }
+    if (isset($q['mode'])) {$where.=' AND mode=?';$types.='s';$params[]=$q['mode'];}
+    if (!empty($q['states'])) {
+        $state="CASE WHEN result IS NOT NULL THEN IF(domain='crm','crm_committed','native_committed')
+            WHEN intent_state IS NULL THEN 'uncertain'
+            WHEN intent_state='admitted' THEN IF(IS_USED_LOCK(CONCAT('crm_op:',operation_id)) IS NULL,'uncertain','running')
+            ELSE intent_state END";
+        $where.=' AND ('.$state.') IN ('.implode(',',array_fill(0,count($q['states']),'?')).')';
+        $types.=str_repeat('s',count($q['states']));array_push($params,...$q['states']);
+    }
     // Do not load large intent/receipt payloads for an inbox list.
     $s=growthStatement($crm,'SELECT operation_id,instance_key,source_id,actor_id,actor_row_id,domain,mode,operation_action,
         result_kind,intent_state,intent_revision,created_at,intent_updated_at,completed_at,
-        result IS NOT NULL AS committed FROM growth_operation WHERE '.$where.' ORDER BY created_at DESC,operation_id DESC LIMIT ?',
+        result IS NOT NULL AS committed,'.$title.' AS title FROM growth_operation WHERE '.$where.' ORDER BY created_at DESC,operation_id DESC LIMIT ?',
         $types.'i',[...$params,$take]);
     try {$rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$s->close();}
     $more=count($rows)>$limit;if ($more) array_pop($rows);
@@ -88,7 +104,7 @@ function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
     foreach ($rows as $r) {
         $r['result']=$r['committed']?'{}':null;
         $items[]=array_intersect_key($r,array_flip(['operation_id','mode','operation_action','domain','intent_revision','created_at',
-            'intent_updated_at','completed_at']))+['state'=>growthIntentState($crm,$r),'instance'=>$r['instance_key']];
+            'intent_updated_at','completed_at','title']))+['state'=>growthIntentState($crm,$r),'instance'=>$r['instance_key']];
     }
     return ['ok'=>true,'items'=>$items,'next_after_operation_id'=>$more?end($items)['operation_id']:null];
 }

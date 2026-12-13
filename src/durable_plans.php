@@ -128,13 +128,14 @@ function growthPlanInput(stdClass $q): array {
         'plan_inspect'=>['plan_id'],
         'plan_continue'=>['plan_id','revision'],
         'plan_supply'=>['plan_id','revision','operation_id','request','bindings'],
-        'plan_list'=>['after_plan_id','limit'],
+        'plan_list'=>['after_plan_id','limit','search'],
         default=>throw new RuntimeException('intent_action_unknown')
     };
     growthPlanFields($q,['action',...$fields]);
     if ($action==='plan_list') {
         if (isset($q->after_plan_id)&&!growthIntentId($q->after_plan_id)) throw new RuntimeException('plan_cursor_invalid');
         if (isset($q->limit)&&(!is_int($q->limit)||$q->limit<1)) throw new RuntimeException('operation_page_invalid');
+        if (isset($q->search)&&(!is_string($q->search)||trim($q->search)==='')) throw new RuntimeException('plan_filter_invalid');
         return (array)$q;
     }
     if (!growthIntentId($q->plan_id??null)) throw new RuntimeException('plan_id_invalid');

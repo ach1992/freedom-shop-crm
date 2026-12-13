@@ -27,4 +27,5 @@ scripts/read_native_commercial.php
 src
 api.php
 openapi.php
+owner.php
 LICENSE

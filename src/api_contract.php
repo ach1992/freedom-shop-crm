@@ -444,7 +444,7 @@ function growthApiIntentSchemas(): array {
     return [
         'prepare'=>$schema('prepare',['request'=>['oneOf'=>$preview]],['request']),
         'inspect'=>$schema('inspect',['operation_id'=>$id],['operation_id']),
-        'list'=>$schema('list',['after_operation_id'=>$id,'limit'=>growthApiInteger(1)],[]),
+        'list'=>$schema('list',['after_operation_id'=>$id,'limit'=>growthApiInteger(1),'search'=>['type'=>'string'],'mode'=>['type'=>'string'],'states'=>growthApiList(growthApiEnum(growthIntentStates()))],[]),
         'preview'=>$schema('preview',['operation_id'=>$id,'revision'=>$revision],['operation_id','revision']),
         'execute'=>$schema('execute',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval']),
         'cancel'=>$schema('cancel',['operation_id'=>$id,'revision'=>$revision],['operation_id','revision']),
@@ -452,7 +452,7 @@ function growthApiIntentSchemas(): array {
         'retry'=>$schema('retry',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval']),
         'plan_prepare'=>$schema('plan_prepare',['plan_id'=>$id,'title'=>['type'=>'string'],'steps'=>growthApiList($step)+['minItems'=>1]],['plan_id','title','steps']),
         'plan_inspect'=>$schema('plan_inspect',['plan_id'=>$id],['plan_id']),
-        'plan_list'=>$schema('plan_list',['after_plan_id'=>$id,'limit'=>growthApiInteger(1)],[]),
+        'plan_list'=>$schema('plan_list',['after_plan_id'=>$id,'limit'=>growthApiInteger(1),'search'=>['type'=>'string']],[]),
         'plan_continue'=>$schema('plan_continue',['plan_id'=>$id,'revision'=>$revision],['plan_id','revision']),
         'plan_supply'=>$schema('plan_supply',['plan_id'=>$id,'revision'=>$revision,'operation_id'=>$id,'request'=>$template,'bindings'=>$bindings],
             ['plan_id','revision','operation_id','request'])

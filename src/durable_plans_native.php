@@ -169,6 +169,10 @@ function growthPlanList(mysqli $crm,array $ctx,array $q,int $owner): array {
         $where.=' AND (created_at<? OR (created_at=? AND plan_id<?))';
         $types.='sss';array_push($params,$cursor['created_at'],$cursor['created_at'],$cursor['plan_id']);
     }
+    if (isset($q['search'])) {
+        $where.=" AND (LOCATE(?,plan_id)>0 OR LOCATE(?,LOWER(JSON_UNQUOTE(JSON_EXTRACT(definition,'$.title'))))>0)";
+        $types.='ss';array_push($params,$q['search'],strtolower($q['search']));
+    }
     $s=growthStatement($crm,"SELECT plan_id,instance_key AS instance,revision,created_at,updated_at,
         JSON_UNQUOTE(JSON_EXTRACT(definition,'$.title')) AS title FROM growth_operation_plan WHERE ".$where.
         ' ORDER BY created_at DESC,plan_id DESC LIMIT ?',$types.'i',[...$params,$take]);

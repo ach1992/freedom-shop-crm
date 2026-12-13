@@ -24,7 +24,7 @@ def runtime_members(paths, files):
         if actual & matches:
             raise ValueError("overlapping runtime paths")
         actual |= matches
-    expected = {f for f in files if f in ("api.php", "openapi.php", "database/schema.sql", "LICENSE") or
+    expected = {f for f in files if f in ("api.php", "openapi.php", "owner.php", "database/schema.sql", "LICENSE") or
                 f.startswith("src/") or (f.startswith("scripts/") and f.endswith(".php")) or
                 (f.startswith("config/") and f.endswith(".example.json"))}
     if expected != actual:

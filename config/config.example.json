@@ -1,4 +1,5 @@
 {
+  "owner_web": null,
   "api_principals": {
     "crm": {
       "token_sha256": "REPLACE_WITH_SHA256_OF_API_TOKEN",
