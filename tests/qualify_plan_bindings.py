@@ -11,7 +11,7 @@ from native_fixture import optional_insert_fields
 
 CRM="growth_coord_fixture"
 
-def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
+def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,native_slice):
     def ok(result):
         assert result["ok"],result
         return result
@@ -290,3 +290,101 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
     assert before==(source_digest(),peer_digest())
     assert observe(p)["state"]=="completed" and receipt(m)["record"]["rule_id"]==pr["id"]
     print("CRM_REGISTRY_LIFECYCLE_PASS all remove/release forms, immutable arms and original completed receipt retained",flush=True)
+
+    # A confirmed rule receipt is not an actual scheduled dispatch.
+    # Reserve known intent while the occurrence identity is unavailable,
+    # and supply the exact Native report evidence only after admission.
+    for uid in (74005,74006):
+        sql(f"INSERT INTO users(userid,name,username,date,first_start,marketing_consent,marketing_revision,marketing_changed_at{uc}) "
+            f"VALUES ({uid},'Fixture scheduled binding','fixture','{now-1600*86400}','sent',1,1,UTC_TIMESTAMP(6){uv})")
+    start=int(time.time())+120
+    scope=preview(draft("segment",title="Fixture scheduled treatment",
+                        definition={"kind":"users","ids":[74005]}),"apply")
+    reserve2=registry("reservation","plan-binding-scheduled",dict(treatment=[74005],control=[74006],measurement_end=start+86400))
+    promo=draft("campaign",title="Fixture scheduled promotion",amount=15,type="percent",
+                start=start,end=start+86400,schedule_changed=True)
+    promo["config"]["segments"]=[None]
+    discount=preview(promo)
+    scheduled_copy=copy.deepcopy(b)
+    scheduled_copy.update(title="Fixture actual scheduled occurrence",group=None,
+        schedule={"mode":"schedule","start_at":start,"period_seconds":0,"grace_seconds":600,"cooldown_seconds":0})
+    schedule=preview(scheduled_copy)
+    msid,jsid=oid(),oid()
+    plan=start_plan("Fixture observed scheduled occurrence",[
+        step(reserve2),step(scope,depends=(reserve2,)),
+        step(discount,(scope,"draft.config.segments.0")),
+        step(schedule,(scope,"draft.group")),
+        dict(operation_id=msid,request=None,missing_input="Observe actual scheduled dispatch and template identities",
+             depends_on=[reserve2["operation_id"],discount["operation_id"],schedule["operation_id"]]),
+        dict(operation_id=jsid,request=None,missing_input="Observe original admitted dispatch",
+             depends_on=[reserve2["operation_id"],discount["operation_id"],msid])
+    ])
+    for q in (reserve2,scope,discount,schedule):
+        plan=advance(plan,True)
+        i=intent(plan,q);assert i["state"]=="ready",i
+        execute(i)
+    plan=advance(plan)
+    assert plan["completed_steps"]==4
+    assert all(x["state"]=="input_required" and x["intent"] is None for x in plan["steps"][-2:])
+    rule_receipt=receipt(schedule)
+    rule_id=rule_receipt["id"]
+    campaign_receipt=receipt(discount)
+    before_report=(source_digest(),peer_digest())
+    report=ok(native(dict(operation="report",kind="rule",id=rule_id)))["report"]
+    assert report["current"]["state"]=="active" and not report["occurrences"],report
+    assert (source_digest(),peer_digest())==before_report
+    template=report["current"]["template_id"]
+    # Run the released Native scheduler on the disposable database only.
+    # A full qualification can contain other due rules, so observe the
+    # actual target after each completed slice, never guess its new ID.
+    due_count=int(sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE state='active' AND next_due<={start}").strip())
+    assert due_count>=1
+    for _ in range(due_count):
+        r=native_slice(start)
+        report=ok(native(dict(operation="report",kind="rule",id=rule_id)))["report"]
+        if report["occurrences"]:break
+        assert r["first"],r
+    assert report["current"]["state"]=="finished" and len(report["occurrences"])==1,report
+    actual=report["occurrences"][0]
+    dispatch_id=int(actual["id"])
+    assert int(actual["occurrence_at"])==start and dispatch_id!=template and actual["outcome"]["total"]==1,actual
+    after=(source_digest(),peer_digest())
+    assert advance(observe(plan))["completed_steps"]==4
+    assert (source_digest(),peer_digest())==after
+    # Distinct ID spaces and wrong template/slot are rejected by the
+    # existing registry/report owner, not by an invented scheduler.
+    record=dict(start=start,admission_days=1,primary_endpoint="unique_positive_completed_buy",
+                scope_server_ids=None,binding="scheduled",rule_id=campaign_receipt["id"],
+                broadcast_id=dispatch_id,automation_id=rule_id,template_id=template)
+    for changes in ({"broadcast_id":template},{"template_id":dispatch_id},{"start":start+1}):
+        bad=registry("measurement",reserve2["record_id"],dict(record,**changes))
+        r=operation(dict(action="prepare",request=bad))
+        assert not r["ok"] or r["intent"]["state"]=="review_required",r
+        assert not sql("SELECT m.campaign_key FROM growth_campaign_measurement m JOIN growth_campaign_reservation r USING(campaign_key) "
+                       "WHERE r.campaign_id='plan-binding-scheduled'",CRM).strip()
+        assert (source_digest(),peer_digest())==after
+    measurement=registry("measurement",None,dict(record,rule_id=None,automation_id=None))
+    measurement["operation_id"]=msid
+    supplied=dict(action="plan_supply",plan_id=plan["plan_id"],revision=plan["revision"],operation_id=msid,
+        request=measurement,bindings=[{"from":reserve2["operation_id"],"target":"record_id"},
+                                     {"from":discount["operation_id"],"target":"record.rule_id"},
+                                     {"from":schedule["operation_id"],"target":"record.automation_id"}])
+    plan=ok(cli(supplied))["plan"];plan=advance(plan)
+    i=intent(plan,measurement)
+    assert i["state"]=="ready" and i["request"]["record"]==record,i
+    mresult=execute(i,True)
+    assert mresult["receipt"]["record"]["broadcast_id"]==dispatch_id
+    # Journey uses the actual observed dispatch, never the rule ID or
+    # the template. Existing source binding revalidates the original.
+    journey=registry("journey",None,dict(original_broadcast_id=dispatch_id,rule_id=None,occurrences=[]))
+    journey["operation_id"]=jsid
+    plan=observe(plan)
+    plan=ok(operation(dict(action="plan_supply",plan_id=plan["plan_id"],revision=plan["revision"],
+        operation_id=jsid,request=journey,bindings=[{"from":reserve2["operation_id"],"target":"record_id"},
+        {"from":discount["operation_id"],"target":"record.rule_id"}])))["plan"]
+    plan=advance(plan)
+    jresult=execute(intent(plan,journey))
+    assert jresult["receipt"]["record"]["original_broadcast_id"]==dispatch_id
+    assert observe(plan)["state"]=="completed"
+    assert (source_digest(),peer_digest())==after
+    print("SCHEDULED_PLAN_OCCURRENCE_PASS actual Native scheduled admission, explicit missing inputs, report identity, wrong template/time denial, typed commercial/automation binding, committed measurement and journey",flush=True)

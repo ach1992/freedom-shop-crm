@@ -429,7 +429,60 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert not ok(operation(dict(action="plan_list"),instance="peer"))["items"]
         print("DURABLE_PLAN_PASS reserved identities, no-effect preparation, typed receipt resolution, missing input, independent branches, same-actor FPM/CLI handoff, lost receipt blocking/reconciliation and completed replay",flush=True)
         from qualify_plan_bindings import qualify_plan_bindings
-        qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest)
+        def native_slice(due):
+            proc=subprocess.run(["php",str(ROOT/"tests/fixtures/native_operation_outcomes.php")],
+                input=json.dumps(dict(payload,kind="schedule",due=due)),text=True,capture_output=True,env=env,timeout=30)
+            assert proc.returncode==0,(proc.stdout,proc.stderr)
+            return json.loads(proc.stdout)
+        qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,native_slice)
+
+        # Distinct Native actors can work on shared domain objects where
+        # Native permits, but cannot inherit another actor's journal,
+        # receipt, saved revision or approval. An independently supplied
+        # unapplied request can be reviewed afresh under the real executor.
+        original_request=segment("Fixture explicitly handed-off segment")
+        original_intent=prepare(original_request)
+        before_handoff=(source_digest(),peer_digest())
+        assert original_intent["state"]=="ready" and original_intent["receipt"] is None
+        for q in (dict(action="inspect",operation_id=original_intent["operation_id"]),
+                  execute_fields(original_intent),dict(action="preview",operation_id=original_intent["operation_id"],revision=original_intent["revision"])):
+            assert not operation(q,token=DENIED)["ok"]
+        # Old actor explicitly cancels a known unapplied operation before
+        # the new actor imports the independently provided typed input.
+        assert ok(operation(dict(action="cancel",operation_id=original_intent["operation_id"],
+                                 revision=original_intent["revision"])))["intent"]["state"]=="cancelled"
+        imported=dict(copy.deepcopy(original_request),operation_id=uuid.uuid4().hex)
+        handoff=ok(operation(dict(action="prepare",request=imported),token=DENIED))["intent"]
+        assert handoff["state"]=="ready" and handoff["approval"]!=original_intent["approval"]
+        assert handoff["prepared_by"]["native_actor"]==9001 and handoff["request"]==imported
+        assert (source_digest(),peer_digest())==before_handoff
+        assert not operation(execute_fields(handoff))["ok"]
+        done=ok(cli(execute_fields(handoff),token=DENIED))["intent"]
+        assert done["state"]=="native_committed" and done["executed_by"]["native_actor"]==9001
+        assert inspect(original_intent)["state"]=="cancelled" and inspect(original_intent)["receipt"] is None
+        assert not operation(dict(action="inspect",operation_id=handoff["operation_id"]))["ok"]
+        assert sql("SELECT COUNT(*) FROM customer_segments WHERE title='Fixture explicitly handed-off segment'").strip()=="1"
+        # The other actual Native actor may freshly prepare a shared
+        # persisted object, without access to the actor-private receipt.
+        target=done["receipt"]["id"]
+        shared=ok(native(dict(operation="prepare",mode="segment",id=target)))["draft"]
+        shared["title"]="Fixture independently reviewed shared segment"
+        edit=prepare(dict(operation="preview",action="apply",operation_id=uuid.uuid4().hex,draft=shared))
+        assert edit["state"]=="ready"
+        assert ok(operation(execute_fields(edit)))["intent"]["receipt"]["id"]==target
+        # A saved Native draft is a different, actor-private object.
+        save_request=segment("Fixture private cross-actor draft");save_request["action"]="save"
+        saved=ok(operation(execute_fields(prepare(save_request))))["intent"]
+        key=saved["receipt"]["working_key"]
+        assert not native(dict(operation="prepare",saved_key=key),DENIED)["ok"]
+        private=dict(copy.deepcopy(save_request),operation_id=uuid.uuid4().hex,action="apply",
+                     saved_key=key,saved_revision=saved["receipt"]["revision"])
+        before_private=(source_digest(),peer_digest())
+        attempt=operation(dict(action="prepare",request=private),token=DENIED)
+        assert not attempt["ok"] or attempt["intent"]["state"]=="review_required",attempt
+        assert (source_digest(),peer_digest())==before_private
+        assert not operation(dict(action="inspect",operation_id=saved["operation_id"]),token=DENIED)["ok"]
+        print("DISTINCT_ACTOR_REVIEW_PASS explicit unapplied cancellation and fresh authorized input, actor-specific approval/receipt, shared-object Native edit, actor-private draft denial",flush=True)
         # An existing client still supplies the exact reviewed full payload
         # and receives the original receipt shape, but no new direct effect
         # bypasses the durable lifecycle. A newer client can inspect/reconcile.
