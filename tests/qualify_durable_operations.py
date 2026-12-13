@@ -434,7 +434,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
                 input=json.dumps(dict(payload,kind="schedule",due=due)),text=True,capture_output=True,env=env,timeout=30)
             assert proc.returncode==0,(proc.stdout,proc.stderr)
             return json.loads(proc.stdout)
-        qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,native_slice)
+        scheduled=qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,native_slice)
 
         # Distinct Native actors can work on shared domain objects where
         # Native permits, but cannot inherit another actor's journal,
@@ -612,7 +612,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert before_local==(source_digest(),peer_digest())
         print("LOCAL_IMPORT_PASS four registry owners, exact replay, trusted-local identity, no API access, read-only preview, immutable arms, stale revision, atomic rollback, reconcile, cancel and pagination",flush=True)
         from qualify_owner_web import qualify_owner_web
-        qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,CRM)
+        qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,CRM,request,scheduled)
         page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]
         second=ok(operation(dict(action="list",limit=2,after_operation_id=page["next_after_operation_id"])))
         assert not {i["operation_id"] for i in page["items"]}&{i["operation_id"] for i in second["items"]}

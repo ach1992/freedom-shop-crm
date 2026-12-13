@@ -388,3 +388,4 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
     assert observe(plan)["state"]=="completed"
     assert (source_digest(),peer_digest())==after
     print("SCHEDULED_PLAN_OCCURRENCE_PASS actual Native scheduled admission, explicit missing inputs, report identity, wrong template/time denial, typed commercial/automation binding, committed measurement and journey",flush=True)
+    return dict(measurement=mresult["receipt"]["record"],journey=jresult["receipt"]["record"])

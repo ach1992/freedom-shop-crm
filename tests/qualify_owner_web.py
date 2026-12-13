@@ -8,7 +8,7 @@ import uuid
 from urllib.parse import urlencode
 
 
-def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,crm):
+def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,crm,api_request,scheduled):
     original=copy.deepcopy(cfg)
     def save(c):
         config.write_text(json.dumps(c))
@@ -203,6 +203,8 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         result=guided_request("customers",None,"GET",{"limit":"1","offset":"0","filters":'{}'})
         assert result["ok"],result
         print("OWNER_GUIDED_SUBMISSION_PASS actual schema-driven discovery, typed read, registry list, durable preview and customer query",flush=True)
+        from qualify_catalog_submissions import qualify_catalog_submissions
+        qualify_catalog_submissions(web,cookie,token,api_request,scheduled,prepare,operation)
         # Import standalone typed preview and query JSON with explicit
         # context; no persisted operation until the actual Run action.
         new=proposal()
