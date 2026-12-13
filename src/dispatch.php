@@ -55,7 +55,8 @@ function growthDispatchRequest(array $config,?array $principal,mixed $command,mi
         try {$config=growthPrincipalScope($config,$principal,$selected,$capability);}
         catch (RuntimeException $e) {growthDispatchError(growthAuthStatus($e),$e->getMessage(),'auth');}
         return growthDispatchReply(200,growthOperationRun($config,$selected,$q,
-            $capability==='coordinate'?$principal['instances'][$selected]:null));
+            $capability==='coordinate'?$principal['instances'][$selected]:null,false,
+            ($q['operation']==='execute'||(in_array($q['operation'],['transition','registry','allocation'],true)&&($q['action']??null)==='execute'))?$body:null));
     }
     $days=null;$campaign=null;$cohortDays=null;$customerQuery=null;
     if ($command==='capabilities') {

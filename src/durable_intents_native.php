@@ -128,6 +128,9 @@ function growthIntentPreview(mysqli $crm,mysqli $db,array $ctx,array $row,int $o
             $approval=null;$error=$result['error']??['stage'=>'intent_preview','code'=>'intent_preview_unavailable'];
         }
     } catch (Throwable $e) {$error=growthOpError($e,'intent_preview');}
+    return growthIntentStorePreview($crm,$ctx,$row,$owner,$preview,$approval,$error);
+}
+function growthIntentStorePreview(mysqli $crm,array $ctx,array $row,int $owner,?array $preview,?string $approval,?array $error): array {
     growthStatement($crm,'UPDATE growth_operation SET intent_state=?,intent_revision=?,approval_sha256=?,intent_preview=?,
         intent_error=?,intent_updated_at=UTC_TIMESTAMP(6) WHERE operation_id=?','ssssss',[
         $approval===null?'prepared':'ready',growthIntentRevision($row,$approval),$approval,
@@ -158,6 +161,27 @@ function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
     }
     return ['ok'=>true,'items'=>$items,'next_after_operation_id'=>$more?end($items)['operation_id']:null];
 }
+/** Caller holds the operation lease. The direct compatibility adapter
+ * supplies a freshly validated exact approval; explicit prepare persists
+ * first and computes its preview afterwards. Both use one journal row. */
+function growthIntentInsert(mysqli $crm,array $ctx,array $q,int $owner,?array $preview=null): array {
+    $id=$q['operation_id'];$request=$q['request'];$digest=growthIntentDigest($request);
+    growthPlanCheckNewOperation($crm,$ctx,$id);
+    [$domain,$mode,$action,$kind,$recordKey]=growthIntentDescription($request);
+    $identity=['operation_id'=>$id,'instance_key'=>$ctx['instance'],'source_id'=>$ctx['source_id'],
+        'actor_id'=>$ctx['actor']['actor'],'actor_row_id'=>$owner,'request_sha256'=>$digest];
+    $approval=$preview['approval']??null;
+    $actor=json_decode(growthIntentActor($ctx),true,512,JSON_THROW_ON_ERROR);
+    if ($preview!==null) $actor['entry']='campaign_operations';
+    growthStatement($crm,'INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
+        domain,record_key,mode,operation_action,result_kind,request_sha256,preview_evidence,intent_state,intent_revision,
+        intent_payload,prepared_by,intent_updated_at,approval_sha256,intent_preview)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),?,?)',
+        'sssiisssssssssssss',[$id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,$domain,$recordKey,
+        $mode,$action,$kind,$digest,'{}',$approval===null?'prepared':'ready',growthIntentRevision($identity,$approval),
+        $q['request_json'],growthJson($actor),$approval,$preview===null?null:growthJson($preview)])->close();
+    return growthIntentRow($crm,$ctx,$id,$owner);
+}
 function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,int $now): array {
     if (str_starts_with($q['action'],'plan_')) return growthPlanDispatch($crm,$db,$ctx,$q,$owner,$now);
     if ($q['action']==='list') return growthIntentList($crm,$ctx,$q,$owner);
@@ -173,16 +197,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
                     throw new DomainException('operation_identity_conflict');
                 return ['ok'=>true,'intent'=>growthIntentView($crm,$row,false)];
             }
-            growthPlanCheckNewOperation($crm,$ctx,$id);
-            [$domain,$mode,$action,$kind,$recordKey]=growthIntentDescription($request);
-            $identity=['operation_id'=>$id,'instance_key'=>$ctx['instance'],'source_id'=>$ctx['source_id'],
-                'actor_id'=>$ctx['actor']['actor'],'actor_row_id'=>$owner,'request_sha256'=>$digest];
-            growthStatement($crm,'INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
-                domain,record_key,mode,operation_action,result_kind,request_sha256,preview_evidence,intent_state,intent_revision,
-                intent_payload,prepared_by,intent_updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,\'prepared\',?,?,?,UTC_TIMESTAMP(6))',
-                'sssiissssssssss',[$id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,$domain,$recordKey,
-                    $mode,$action,$kind,$digest,'{}',growthIntentRevision($identity,null),$q['request_json'],growthIntentActor($ctx)])->close();
-            $row=growthIntentRow($crm,$ctx,$id,$owner);
+            $row=growthIntentInsert($crm,$ctx,$q,$owner);
             return ['ok'=>true,'intent'=>growthIntentPreview($crm,$db,$ctx,$row,$owner,$now)];
         }
         $row=growthIntentRow($crm,$ctx,$id,$owner);
@@ -229,7 +244,7 @@ function growthIntentDispatch(mysqli $crm,mysqli $db,array $ctx,array $q,int $ow
                 growthIntentCall($crm,$db,$ctx,growthIntentStoredRequest($row),$owner,$now,true,$q['approval']);
         } catch (Throwable $e) {$result=['ok'=>false,'error'=>growthOpError($e,'intent_execute')];}
         $latest=growthIntentRow($crm,$ctx,$id,$owner);
-        $error=$result['ok']?null:($result['error']??$result['readback_error']??['stage'=>'intent_execute','code'=>'intent_outcome_unconfirmed']);
+        $error=$result['ok']?null:($result['error']??$result['attempt_error']??$result['readback_error']??['stage'=>'intent_execute','code'=>'intent_outcome_unconfirmed']);
         // Before admission, a failed preview/transaction cannot have changed
         // a Native effect. After admission never assert failure or reopen it.
         $state=$latest['intent_state'];

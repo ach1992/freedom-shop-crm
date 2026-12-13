@@ -157,7 +157,7 @@ function growthOperationInput(mixed $raw): array {
     return $q;
 }
 
-function growthOperationRun(array $config,?string $selected,array $q,?array $actor,bool $durable=false): array {
+function growthOperationRun(array $config,?string $selected,array $q,?array $actor,bool $durable=false,?string $requestJson=null): array {
     $command=$durable?'operations':'campaign_operations';
     $stage='operation_input';
     try {
@@ -175,7 +175,7 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
                     (in_array($q['operation'],['select','registry','allocation','retry'],true)||($q['draft']['definition']['kind']??null)==='crm_selection'))?
                     $config['instances']:array_map(static fn($i)=>['name'=>$i['name']??''],$config['instances']),
                 '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q,
-                'durable'=>$durable,'principal'=>['name'=>$config['_principal_name']??null,'transport'=>$config['_principal_transport']??(PHP_SAPI==='cli'?'cli':'api')]],preserveResultObjects:true);
+                'durable'=>$durable,'request_json'=>$requestJson,'principal'=>['name'=>$config['_principal_name']??null,'transport'=>$config['_principal_transport']??(PHP_SAPI==='cli'?'cli':'api')]],preserveResultObjects:true);
         if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
         return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;
     } catch (Throwable $e) {

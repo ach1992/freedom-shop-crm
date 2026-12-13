@@ -162,7 +162,10 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
     $id=$original['operation_id'];$digest=growthCrmDigest($original);$execute=$original['action']==='execute';
     return growthOpLease($crm,$id,function()use($crm,$source,$ctx,$original,$owner,$id,$digest,$execute) {
         $previous=growthOpRecord($crm,$id);
-        if ($previous===null) growthPlanCheckNewOperation($crm,$ctx,$id);
+        if ($previous===null) {
+            growthPlanCheckNewOperation($crm,$ctx,$id);
+            if ($execute) throw new RuntimeException('operation_intent_unconfirmed');
+        }
         $prepared=$previous!==null&&growthIntentPending($previous);
         if ($previous!==null) {
             growthOpRecordOwner($previous,$ctx,$owner);
@@ -180,7 +183,7 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
             $q['kind']='reservation';$q['change']='upsert';$q['record_id']=$original['campaign_id'];
             $q['record']=['measurement_end'=>$original['measurement_end']??null];
         }
-        return growthOpTx($crm,function()use($crm,$source,$ctx,$q,$allocation,$original,$owner,$id,$digest,$execute,$prepared) {
+        return growthOpTx($crm,function()use($crm,$source,$ctx,$q,$allocation,$original,$owner,$id,$digest,$execute) {
             if ($execute) growthOne($crm,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
             $old=growthRegistryFind(growthRegistryRows($crm,$ctx,$q['kind']),$q['kind'],$q['record_id']);
             if ($allocation!==null) {
@@ -214,16 +217,10 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
                 }
             } elseif (growthOpCanonical($readback)!==growthOpCanonical($normalized['record']))
                 throw new RuntimeException('registry_readback_mismatch');
-            if ($prepared) {
-                $s=growthStatement($crm,"UPDATE growth_operation SET preview_evidence=?,result=?,completed_at=UTC_TIMESTAMP(6),intent_state='admitted'
-                    WHERE operation_id=? AND result IS NULL AND intent_state='ready'",'sss',[
-                    growthJson(['before_sha256'=>hash('sha256',growthJson($old)),'allocation'=>$stable]),growthJson($receipt),$id]);
-                try {if ($s->affected_rows!==1) throw new RuntimeException('operation_intent_unconfirmed');} finally {$s->close();}
-            } else growthPlanningExecute($crm,'INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
-                domain,record_key,mode,operation_action,result_kind,request_sha256,approval_sha256,preview_evidence,result,completed_at)
-                VALUES(?,?,?,?,?,\'crm\',?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))','sssiissssssss',
-                [$id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,hash('sha256',$q['record_id']),$q['kind'],$q['change'],$q['kind'],
-                    $digest,$approval,growthJson(['before_sha256'=>hash('sha256',growthJson($old)),'allocation'=>$stable]),growthJson($receipt)]);
+            $s=growthStatement($crm,"UPDATE growth_operation SET preview_evidence=?,result=?,completed_at=UTC_TIMESTAMP(6),intent_state='admitted'
+                WHERE operation_id=? AND result IS NULL AND intent_state='ready'",'sss',[
+                growthJson(['before_sha256'=>hash('sha256',growthJson($old)),'allocation'=>$stable]),growthJson($receipt),$id]);
+            try {if ($s->affected_rows!==1) throw new RuntimeException('operation_intent_unconfirmed');} finally {$s->close();}
             return ['ok'=>true,'state'=>'crm_committed','operation_id'=>$id,'receipt'=>$receipt,'retry_available'=>false];
         },!$execute);
     });

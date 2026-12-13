@@ -399,6 +399,53 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert any(row["plan_id"]==plan_id for row in plans)
         assert not ok(operation(dict(action="plan_list"),instance="peer"))["items"]
         print("DURABLE_PLAN_PASS reserved identities, no-effect preparation, typed receipt resolution, missing input, independent branches, same-actor FPM/CLI handoff, lost receipt blocking/reconciliation and completed replay",flush=True)
+        # An existing client still supplies the exact reviewed full payload
+        # and receives the original receipt shape, but no new direct effect
+        # bypasses the durable lifecycle. A newer client can inspect/reconcile.
+        legacy=segment("Fixture compatible direct segment")
+        preview=ok(native(legacy))["preview"]
+        approved=dict(legacy,operation="execute",approval=preview["approval"])
+        initial_count=sql("SELECT COUNT(*) FROM growth_operation",CRM)
+        before_direct=source_digest()
+        denied=native(dict(approved,approval="0"*64))
+        assert denied["error"]["code"]=="operation_preview_stale",denied
+        assert source_digest()==before_direct and sql("SELECT COUNT(*) FROM growth_operation",CRM)==initial_count
+        direct=ok(native(approved));oid=legacy["operation_id"]
+        saved_intent=inspect(dict(operation_id=oid))
+        assert saved_intent["request"]==legacy and saved_intent["state"]=="native_committed",saved_intent
+        assert saved_intent["prepared_by"]["entry"]=="campaign_operations" and saved_intent["executed_by"]["principal"]=="preparer"
+        assert saved_intent["receipt"]==direct["receipt"] and len(saved_intent["attempts"])==1
+        assert saved_intent["attempts"][0]["approval_sha256"]==preview["approval"]
+        assert ok(native(approved,SECOND))["receipt"]==direct["receipt"]
+        assert inspect(dict(operation_id=oid))==saved_intent
+        drift=copy.deepcopy(approved);drift["draft"]["title"]="Conflicting exact ID"
+        assert not native(drift)["ok"]
+        sql(f"UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='{oid}'",CRM)
+        source_after_direct=source_digest()
+        assert ok(cli(dict(action="reconcile",operation_id=oid)))["intent"]["receipt"]==direct["receipt"]
+        assert source_digest()==source_after_direct
+        # A CRM write's approved preparation survives atomic receipt rollback.
+        legacy_record=dict(operation="registry",action="preview",kind="proposal",
+            record_id="compatible-rollback",operation_id=uuid.uuid4().hex,change="upsert",
+            record=dict(behaviors=["single"],min_elapsed_days_exclusive=1400,max_elapsed_days_inclusive=1401))
+        reviewed=ok(native(legacy_record))["preview"]["approval"]
+        approved_record=dict(legacy_record,action="execute",approval=reviewed)
+        record_id=legacy_record["operation_id"]
+        sql("CREATE TRIGGER fixture_compatible_receipt_fail BEFORE UPDATE ON growth_operation FOR EACH ROW "
+            "SET NEW.result=IF(NEW.result IS NOT NULL AND OLD.result IS NULL,'fixture_invalid_json',NEW.result)",CRM)
+        try:
+            assert not native(approved_record)["ok"]
+            failed=inspect(dict(operation_id=record_id))
+            assert failed["state"]=="failed" and failed["request"]==legacy_record,failed
+            assert not sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='compatible-rollback'",CRM).strip()
+        finally:sql("DROP TRIGGER fixture_compatible_receipt_fail",CRM)
+        resumed=ok(native(approved_record,SECOND))
+        assert resumed["state"]=="crm_committed" and sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='compatible-rollback'",CRM).strip()=="compatible-rollback"
+        assert ok(native(dict(operation="recover",operation_id=record_id)))==resumed
+        final_record=inspect(dict(operation_id=record_id))
+        assert len(final_record["attempts"])==2 and final_record["receipt"]==resumed["receipt"]
+        assert final_record["executed_by"]["principal"]=="executor"
+        print("COMPATIBLE_OPERATION_PASS existing full-payload execution shares durable journal, exact approval, no double authorization, cross-client inspection/reconciliation, atomic rollback and continuation",flush=True)
         page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]
         second=ok(operation(dict(action="list",limit=2,after_operation_id=page["next_after_operation_id"])))
         assert not {i["operation_id"] for i in page["items"]}&{i["operation_id"] for i in second["items"]}

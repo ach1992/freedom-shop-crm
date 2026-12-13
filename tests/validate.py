@@ -81,6 +81,7 @@ DOMAINS = {
     "tests/qualify_native_coordination.py": COORD,
     "tests/qualify_durable_operations.py": COORD,
     "src/durable_intents_native.php": COORD,
+    "src/operation_compatibility.php": COORD,
     "src/durable_intents.php": ALL,
     "src/durable_plans.php": ALL,
     "src/durable_plans_native.php": COORD,
