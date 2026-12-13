@@ -377,27 +377,48 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
         if ($action==='rollback'&&!growthUpdateCanRollback($root,growthConfig($configPath),$op))
             throw new RuntimeException('update_rollback_compatibility_unconfirmed');
         $dir=growthUpdateOperationDir($root,$id);
-        $op['launched_at']=gmdate('c');growthUpdateSaveOperation($root,$op);
+        $launch=bin2hex(random_bytes(16));
+        $started=$op['worker_started_at']??null;$phase=$op['phase'];
+        $op['launch_id']=$launch;$op['launched_at']=gmdate('c');
+        growthUpdateSaveOperation($root,$op);
     } finally {fclose($lock);}
-    $php=growthGeneratorPhp();
-    $log=$dir.'/worker.log';
-    if (growthUpdateFileAbsent($log)) {
-        $mask=umask(0077);
-        try {$file=@fopen($log,'xbe');}
-        finally {umask($mask);}
-        if (is_resource($file)) fclose($file);
-    }
-    $check=growthGateFile($dir,'worker.log');fclose($check);
-    $file=@fopen($log,'abe');
-    if (!$file) throw new RuntimeException('update_worker_log_unavailable');
     try {
-        $proc=@proc_open(['setsid','--fork',$php,'-d','opcache.enable_cli=0',$root.'/scripts/update.php',
-            $configPath,$action,$id],[0=>['pipe','r'],1=>$file,2=>$file],$pipes,$root,
-            ['PATH'=>getenv('PATH')?:'/usr/bin:/bin']);
-        if (!is_resource($proc)) throw new RuntimeException('update_worker_launch_failed');
-        fclose($pipes[0]);
-        if (proc_close($proc)!==0) throw new RuntimeException('update_worker_launch_failed');
-    } finally {fclose($file);}
+        if (!function_exists('proc_open')||!function_exists('proc_close'))
+            throw new RuntimeException('update_worker_process_unavailable');
+        $php=growthGeneratorPhp();
+        $log=$dir.'/worker.log';
+        if (growthUpdateFileAbsent($log)) {
+            $mask=umask(0077);
+            try {$file=@fopen($log,'xbe');}
+            finally {umask($mask);}
+            if (is_resource($file)) fclose($file);
+        }
+        $check=growthGateFile($dir,'worker.log');fclose($check);
+        $file=@fopen($log,'abe');
+        if (!$file) throw new RuntimeException('update_worker_log_unavailable');
+        try {
+            $proc=@proc_open(['setsid','--fork',$php,'-d','opcache.enable_cli=0',$root.'/scripts/update.php',
+                $configPath,$action,$id],[0=>['pipe','r'],1=>$file,2=>$file],$pipes,$root,
+                ['PATH'=>getenv('PATH')?:'/usr/bin:/bin']);
+            if (!is_resource($proc)) throw new RuntimeException('update_worker_launch_failed');
+            fclose($pipes[0]);
+            if (proc_close($proc)!==0) throw new RuntimeException('update_worker_launch_failed');
+        } finally {fclose($file);}
+    } catch(Throwable $e) {
+        // A failed launcher is an observed operation error, not a
+        // successful start. Never overwrite a concurrent worker's newer
+        // progress or another explicit launch attempt.
+        try {
+            $lock=growthUpdateLock($root);
+            try {
+                $current=growthUpdateOperation($root);
+                if (($current['id']??null)===$id&&($current['launch_id']??null)===$launch&&
+                    ($current['worker_started_at']??null)===$started&&($current['phase']??null)===$phase)
+                    growthUpdateSaveOperation($root,$current,null,growthError($e,'update_worker_launch'));
+            } finally {fclose($lock);}
+        } catch(Throwable) {} // Preserve the original actionable launch error.
+        throw $e;
+    }
 }
 
 /** Roll back only while the original update's admission marker still

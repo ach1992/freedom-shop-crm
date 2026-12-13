@@ -2,6 +2,7 @@
 fixture. Uses the same actual PHP-FPM and MariaDB as qualify_owner_web.
 No production config, browser dependency in product or public listener."""
 import os
+from contextlib import contextmanager
 import pathlib
 import ssl
 import subprocess
@@ -12,11 +13,8 @@ from urllib.parse import urlsplit
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 
 
-def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
-    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
-    if not runtime:
-        return
-    runtime=pathlib.Path(runtime).resolve()
+@contextmanager
+def owner_browser_bridge(work,env,app):
     key=work/"owner-browser.key"
     cert=work/"owner-browser.crt"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes",
@@ -65,20 +63,42 @@ def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
     server.socket=tls.wrap_socket(server.socket,server_side=True)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
-    intent=prepare(proposal())
     try:
-        child_env=dict(os.environ,PLAYWRIGHT_BROWSERS_PATH=str(runtime/"browsers"))
-        args=[str(runtime/"node/bin/node"),str(ROOT/"tests/fixtures/owner_browser.cjs"),
-              str(runtime/"node_modules/playwright"),f"https://127.0.0.1:{server.server_port}/owner.php",intent["operation_id"]]
-        result=subprocess.run(args,env=child_env,text=True,capture_output=True,timeout=90)
-        print(result.stdout,end="",flush=True)
-        if result.returncode:
-            raise RuntimeError(result.stderr[-5000:])
-        state=inspect(intent)
-        assert state["state"]=="crm_committed" and state["executed_by"]["transport"]=="web",state
-        assert len(state["attempts"])==1,state
-        print("OWNER_BROWSER_PASS actual Chromium HTTPS, keyboard navigation, scoped records, responsive reflow, exact commit and reload",flush=True)
+        yield f"https://127.0.0.1:{server.server_port}/owner.php"
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def run_browser_fixture(runtime,filename,base,*args):
+    runtime=pathlib.Path(runtime).resolve()
+    child_env=dict(os.environ,PLAYWRIGHT_BROWSERS_PATH=str(runtime/"browsers"))
+    command=[str(runtime/"node/bin/node"),str(ROOT/"tests/fixtures"/filename),
+             str(runtime/"node_modules/playwright"),base,*args]
+    result=subprocess.run(command,env=child_env,text=True,capture_output=True,timeout=90)
+    print(result.stdout,end="",flush=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr[-5000:])
+
+
+def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if not runtime:
+        return
+    with owner_browser_bridge(work,env,app) as base:
+        intent=prepare(proposal())
+        run_browser_fixture(runtime,"owner_browser.cjs",base,intent["operation_id"])
+        state=inspect(intent)
+        assert state["state"]=="crm_committed" and state["executed_by"]["transport"]=="web",state
+        assert len(state["attempts"])==1,state
+        print("OWNER_BROWSER_PASS actual Chromium HTTPS, keyboard navigation, scoped records, responsive reflow, exact commit and reload",flush=True)
+
+
+def qualify_update_browser(work,env,app,operation_id):
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if not runtime:
+        return False
+    with owner_browser_bridge(work,env,app) as base:
+        run_browser_fixture(runtime,"update_browser.cjs",base,operation_id)
+    return True

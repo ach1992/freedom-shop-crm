@@ -149,6 +149,29 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     reversed_id=oid
     oid,q=select(first);assert oid!=reversed_id and staged(q)==oid
     print("UPDATE_ENGINE_COMPATIBLE_RECOVERY_PASS discard unapplied, interrupted code-only reverse, retained rows, new selection",flush=True)
+    # Exercise actual host capability and file permissions before activation.
+    # A failed launcher must be visible after reload, not just in one response.
+    blocked=subprocess.run(["php","-d","disable_functions=proc_open",str(app/"scripts/update.php"),str(conf),"continue",oid],
+                           env=env,text=True,capture_output=True,timeout=30)
+    assert blocked.returncode==1 and json.loads(blocked.stdout)["error"]["code"]=="update_worker_process_unavailable"
+    assert command("status")["operation"]["error"]["code"]=="update_worker_process_unavailable"
+    assert not (gate/"activation.pending").exists()
+    bad=copy.deepcopy(config);bad["instances"]["fixture"]["native_root"]=str(work/"missing-update-native")
+    saved_config=conf.read_bytes();conf.write_text(json.dumps(bad))
+    try:
+        assert command("run",oid,ok=False)["error"]["code"]=="native_source_unavailable"
+        assert not (gate/"activation.pending").exists()
+    finally:conf.write_bytes(saved_config)
+    source_dir=app/"src";prior_mode=source_dir.stat().st_mode&0o777
+    source_dir.chmod(0o500)
+    try:
+        assert command("run",oid,ok=False)["error"]["code"]=="update_managed_parent_not_writable"
+        assert not (gate/"activation.pending").exists()
+        assert command("status")["installed"]["verified"]
+        assert (app/"src/api_contract.php").read_bytes()==base["src/api_contract.php"]
+    finally:source_dir.chmod(prior_mode)
+    assert state()["id"]==oid
+    print("UPDATE_ENGINE_HOST_FAILURE_PASS disabled proc_open, durable launch diagnostic, missing Native source, unwritable destination, no activation or data loss, same operation retry",flush=True)
     # Real detached launcher/worker using the already verified staged assets.
     # This avoids a network fixture override in the actual production CLI.
     command("continue",oid)
@@ -253,7 +276,10 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         assert "capability_not_authorized" in b
         assert state()["phase"]=="migrating"
         conf.write_bytes(config_bytes)
-        _,b=owner(fwork,dict(web_action="continue_update",csrf=token,update_id=oid),cookie)
+        from qualify_owner_browser import qualify_update_browser
+        browser_used=qualify_update_browser(fwork,env,app,oid)
+        if not browser_used:
+            _,b=owner(fwork,dict(web_action="continue_update",csrf=token,update_id=oid),cookie)
         op=wait_phase("awaiting_web","complete")
         assert not (gate/"activation.pending").exists()
         # A real authenticated Owner reload verifies the serving SAPI,
@@ -266,6 +292,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
             time.sleep(.05)
         assert request("openapi")["info"]["version"]=="9.2.0"
         op=state();assert op["phase"]=="complete" and op["web_verified"]["transport"]=="owner",op["phase"]
+        if browser_used: print("UPDATE_OWNER_BROWSER_PASS actual Chromium HTTPS, responsive pending recovery, new browser session, confirmed serving readback and no duplicate update",flush=True)
     assert command("status")["installed"]["version"]=="v0.5.0"
     assert command("status")["installed"]["verified"]
     assert not (app/"src/fixture_update_marker.php").exists()
