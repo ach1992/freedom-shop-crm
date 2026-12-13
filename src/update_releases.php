@@ -195,7 +195,9 @@ function growthReleaseFetch(int $id,string $dir,bool $archive=true): array {
     $sums=growthReleaseDownload($pin['assets']['sums'],$dir);
     $pin=growthReleaseChecksums($pin,(string)file_get_contents($sums));
     $manifestPath=growthReleaseDownload($pin['assets']['manifest'],$dir);
-    $manifest=growthReleaseVerifyManifest((string)file_get_contents($manifestPath),$pin);
+    $raw=file_get_contents($manifestPath);
+    if (!is_string($raw)) throw new RuntimeException('release_manifest_unavailable');
+    $manifest=growthReleaseVerifyManifest($raw,$pin);
     $zip=$archive?growthReleaseDownload($pin['assets']['archive'],$dir):null;
     // Re-read the official catalog identity after downloading. Tag/asset
     // replacement is a new release selection, not the same operation.
@@ -208,5 +210,5 @@ function growthReleaseFetch(int $id,string $dir,bool $archive=true): array {
     }
     foreach (['repository_id','release_id','version','commit','tree','published_at'] as $field)
         if ($actual[$field]!==$pin[$field]) throw new RuntimeException('release_identity_changed');
-    return ['release'=>$pin,'manifest'=>$manifest,'archive'=>$zip];
+    return ['release'=>$pin,'manifest'=>$manifest,'manifest_raw'=>$raw,'archive'=>$zip];
 }

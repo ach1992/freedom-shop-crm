@@ -10,19 +10,7 @@ require_once __DIR__.'/update_releases.php';
 function growthUpdateReadState(string $root,string $name): ?array {
     $dir=growthGateDirectory($root);
     if ($dir===null) return null;
-    $path=$dir.'/'.$name;clearstatcache(true,$path);
-    if (@lstat($path)===false) {
-        $entries=@scandir($dir);
-        if ($entries!==false&&!in_array($name,$entries,true)) return null;
-        throw new RuntimeException('update_state_unavailable');
-    }
-    $fp=growthGateFile($dir,$name);
-    try {
-        $raw=stream_get_contents($fp);
-        $value=is_string($raw)?json_decode($raw,true,512,JSON_THROW_ON_ERROR):null;
-        if (!is_array($value)) throw new RuntimeException('update_state_invalid');
-        return $value;
-    } finally {fclose($fp);}
+    return growthGateReadState($dir,$name);
 }
 function growthUpdateWriteState(string $dir,string $name,array $value): void {
     // Only trusted internal names; reject inconsistent existing metadata.
@@ -44,6 +32,48 @@ function growthUpdateWriteState(string $dir,string $name,array $value): void {
             growthGateSyncDirectory($dir);
         } finally {if (is_file($temp)) @unlink($temp);}
     } finally {umask($mask);}
+}
+/** Publish a new serving generation only after the exact target managed
+ * tree is present under exclusive drain. The durable update operation must
+ * allocate and retain this generation before calling. No global cache reset. */
+function growthUpdatePublishServing(string $root,array $before,array $after,string $generation): array {
+    if (($GLOBALS['growth_runtime_maintenance_root']??null)!==$root)
+        throw new RuntimeException('update_managed_drain_required');
+    if (!preg_match('/^[a-f0-9]{32}$/D',$generation)||!growthUpdateDigest($after['runtime_sha256']??null))
+        throw new RuntimeException('update_serving_generation_invalid');
+    if (!growthUpdateVerifyTree($root,$after)['verified'])
+        throw new RuntimeException('update_managed_verification_failed');
+    $dir=growthGateDirectory($root);
+    $members=array_values(array_filter(array_unique(array_merge(array_keys($before['members']),array_keys($after['members']))),
+        fn($name)=>str_ends_with($name,'.php')));
+    sort($members,SORT_STRING);
+    $state=['format_version'=>1,'generation'=>$generation,'runtime_sha256'=>$after['runtime_sha256'],'php_members'=>$members];
+    $previous=growthGateServingMetadata($dir);
+    if ($previous!==null&&$previous['generation']===$generation&&$previous!==$state)
+        throw new RuntimeException('update_serving_generation_conflict');
+    $name='serving-'.$generation.'.php';$marker=$dir.'/'.$name;
+    clearstatcache(true,$marker);
+    if (@lstat($marker)===false) {
+        $temp=tempnam($dir,'serving-temp-');
+        if ($temp===false||dirname($temp)!==$dir) throw new RuntimeException('update_serving_marker_failed');
+        try {
+            $fp=@fopen($temp,'wbe');
+            if (!$fp) throw new RuntimeException('update_serving_marker_failed');
+            try {
+                if (!chmod($temp,0600)||fwrite($fp,GROWTH_SERVING_SENTINEL)!==strlen(GROWTH_SERVING_SENTINEL)||
+                    !fflush($fp)||!fsync($fp)) throw new RuntimeException('update_serving_marker_failed');
+            } finally {fclose($fp);}
+            if (!rename($temp,$marker)) throw new RuntimeException('update_serving_marker_failed');
+            growthGateSyncDirectory($dir);
+        } finally {if (is_file($temp)) @unlink($temp);}
+    }
+    $fp=growthGateFile($dir,$name);
+    try {if (stream_get_contents($fp)!==GROWTH_SERVING_SENTINEL)
+        throw new RuntimeException('update_serving_marker_failed');}
+    finally {fclose($fp);}
+    if ($previous!==$state) growthUpdateWriteState($dir,'serving.json',$state);
+    if (growthGateServingMetadata($dir)!==$state) throw new RuntimeException('update_serving_state_unconfirmed');
+    return $state;
 }
 function growthUpdateTarget(array $config): string {
     $c=$config['analytics'];return hash('sha256',growthJson([$c['host'],$c['port']??null,$c['socket']??null,$c['database']]));
@@ -94,10 +124,13 @@ function growthUpdateInstalled(string $root,array $config): array {
 }
 function growthUpdateAssertAdoptionIdentity(string $root,array $config,string $sha,?array $release): ?array {
     $previous=growthUpdateReadState($root,'installed.json');
-    if ($previous!==null&&(($previous['manifest_sha256']??null)!==$sha||
-        ($previous['analytics_target']??null)!==growthUpdateTarget($config)||
-        ($previous['release']['release_id']??null)!==($release['release_id']??null)))
-        throw new RuntimeException('update_installation_already_adopted');
+    if ($previous!==null) {
+        $same=($previous['manifest_sha256']??null)===$sha&&
+            ($previous['analytics_target']??null)===growthUpdateTarget($config);
+        $promotion=($previous['provenance']??null)==='manual'&&$release!==null;
+        if (!$same||(!$promotion&&($previous['release']??null)!==$release))
+            throw new RuntimeException('update_installation_already_adopted');
+    }
     return $previous;
 }
 /** Explicit local bootstrap/adoption after the Owner has quiesced a
@@ -118,7 +151,9 @@ function growthUpdateAdopt(string $root,array $config,string $raw,string $sha,?a
         if ($previous!==null) {
             $installed=growthUpdateInstalled($root,$config);
             if (!$installed['verified']) throw new RuntimeException('update_installed_identity_unconfirmed');
-            return $installed;
+            if ($previous['provenance']==='official'||$release===null) return $installed;
+            // Explicit promotion only after official identity and the same
+            // installed bytes/schema are verified; never invent a release.
         }
         growthUpdateSchema($config,$m,true);
         $dir=growthGateDirectory($root);
@@ -129,6 +164,31 @@ function growthUpdateAdopt(string $root,array $config,string $raw,string $sha,?a
         if (!$installed['verified']) throw new RuntimeException('update_installed_identity_unconfirmed');
         return $installed;
     });
+}
+/** Resolve an explicitly selected public Stable release before entering
+ * the adoption gate. Installed bytes are independently checked, so there
+ * is no reason to download a duplicate archive for adoption. */
+function growthUpdateAdoptOfficial(string $root,array $config,int $id): array {
+    if (PHP_SAPI!=='cli') throw new RuntimeException('update_local_adoption_required');
+    $base=$root.'/config';
+    if (realpath($base)!==$base||!is_dir($base)) throw new RuntimeException('update_adoption_storage_unavailable');
+    $dir=$base.'/.crm-adoption-'.bin2hex(random_bytes(16));
+    if (!mkdir($dir,0700)) throw new RuntimeException('update_adoption_storage_unavailable');
+    try {
+        $fetched=growthReleaseFetch($id,$dir,false);
+        return growthUpdateAdopt($root,$config,$fetched['manifest_raw'],
+            $fetched['release']['assets']['manifest']['sha256'],$fetched['release']);
+    } finally {
+        // This exclusively created private directory belongs to this
+        // adoption attempt; only the fetched regular assets are disposable.
+        $names=scandir($dir);
+        if (is_array($names)) foreach ($names as $name) {
+            if ($name==='.'||$name==='..') continue;
+            $path=$dir.'/'.$name;$st=@lstat($path);
+            if ($st&&($st['mode']&0170000)===0100000&&$st['nlink']===1) @unlink($path);
+        }
+        @rmdir($dir);
+    }
 }
 function growthUpdateCheck(string $root,array $config): array {
     $installed=growthUpdateInstalled($root,$config);

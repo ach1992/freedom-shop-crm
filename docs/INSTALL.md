@@ -131,12 +131,26 @@ digest, not described as a published version. Do not adopt an older unverified
 runtime by supplying a manifest that does not match it. Replaying the same
 identity is safe; a conflicting identity is diagnosed without replacing it.
 
+For an exact manually installed gate-capable official Stable package, select
+its actual GitHub release ID from the official catalog:
+
+    php scripts/update.php config/config.json adopt-release RELEASE_ID
+
+This fetches and verifies the official manifest and checksum assets, then
+checks the installed bytes and schema under the same local adoption gate.
+An existing manual identity may be promoted only for the identical manifest
+and configured database; a conflicting official asset identity is rejected.
+Do not use adoption as an install or upgrade command.
+
 The official release/package verifier binds the public repository, release ID,
 tag commit/tree, asset IDs, sizes, checksums and exact manifest members. It
 streams validated archive members into private staging; arbitrary package URLs
-and blind extraction are not part of the contract. Managed activation, adoption
-of older non-gate installations, official released adoption, detached progress
-and recovery are still being implemented; Check is not an Update button.
+and blind extraction are not part of the contract. Internal managed-byte
+transition and serving-generation primitives support qualified recovery under
+the activation gate, but are not yet exposed as an update workflow. Actual
+end-to-end managed activation, adoption of older non-gate installations,
+detached progress, migration recovery and Owner Update/Continue are still
+being implemented; Check is not an Update button.
 
 ## Register and configure instances
 

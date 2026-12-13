@@ -4,6 +4,7 @@ declare(strict_types=1);
 /** Official package format and exact managed-member verification.
  * No activation, SQL, or remote execution occurs in this module. */
 require_once __DIR__.'/runtime.php';
+require_once __DIR__.'/runtime_gate.php';
 
 function growthUpdateVersion(mixed $v): bool {
     return is_string($v)&&preg_match('/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/D',$v)===1;
@@ -69,7 +70,16 @@ function growthUpdatePath(string $root,string $name,bool $create=false): string 
     $parts=explode('/',$name);$path=$root;
     foreach (array_slice($parts,0,-1) as $part) {
         $path.='/'.$part;clearstatcache(true,$path);$st=@lstat($path);
-        if ($st===false&&$create) {@mkdir($path,0700);clearstatcache(true,$path);$st=@lstat($path);}
+        if ($st===false) {
+            if (!$create) {
+                $entries=@scandir(dirname($path));
+                if ($entries===false||in_array($part,$entries,true))
+                    throw new RuntimeException('release_runtime_parent_invalid');
+                return $root.'/'.$name;
+            }
+            if (@mkdir($path,0700)) growthGateSyncDirectory(dirname($path));
+            clearstatcache(true,$path);$st=@lstat($path);
+        }
         if ($st===false||($st['mode']&0170000)!==0040000) throw new RuntimeException('release_runtime_parent_invalid');
     }
     $path.='/'.end($parts);clearstatcache(true,$path);$st=@lstat($path);

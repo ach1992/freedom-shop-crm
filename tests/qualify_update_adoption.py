@@ -62,4 +62,36 @@ def qualify_update_adoption(work,env,cfg,payload,sql):
     conf.write_bytes(original)
     assert command("status")["installed"]==adopted and unmanaged.read_text()=='{"fixture":true}'
     assert sql("SELECT COUNT(*) FROM growth_operation","durable_predecessor").strip()=="2"
-    print("UPDATE_ADOPTION_PASS exact managed archive, manual provenance, private identity, schema, same adoption replay, drift, changed database, preserved private files",flush=True)
+    # Exercise the official provenance path with an exact synthetic catalog
+    # row and the real checksum/manifest pinning implementation. This is
+    # not evidence of a published GitHub release or a live download.
+    names=[m["archive"]["name"],manifest.name,"SHA256SUMS"]
+    row=dict(id=321,tag_name=m["version"],draft=False,prerelease=False,
+        published_at="2026-01-01T00:00:00Z",assets=[
+            dict(id=100+i,name=n,state="uploaded",size=(assets/n).stat().st_size,
+                digest="sha256:"+hashlib.sha256((assets/n).read_bytes()).hexdigest())
+            for i,n in enumerate(names)])
+    q=dict(app=str(app),config=str(conf),manifest=str(manifest),sums=str(assets/"SHA256SUMS"),
+           commit=m["commit"],tree=m["tree"],row=row)
+    code="""$q=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+    require $q['app'].'/src/update_state.php';
+    try {
+        $raw=file_get_contents($q['manifest']);
+        $pin=growthReleaseChecksums(growthReleasePin($q['row'],$q['commit'],$q['tree']),file_get_contents($q['sums']));
+        $r=growthUpdateAdopt($q['app'],growthConfig($q['config']),$raw,hash('sha256',$raw),$pin);
+        echo growthJson(['ok'=>true,'installed'=>$r]);
+    } catch(Throwable $e) {echo growthJson(['ok'=>false,'error'=>$e->getMessage()]);}
+    """
+    def official(value):
+        result=subprocess.run(["php","-r",code],input=json.dumps(value),env=env,text=True,capture_output=True,check=True,timeout=40)
+        return json.loads(result.stdout)
+    promoted=official(q)["installed"]
+    assert promoted["verified"] and promoted["provenance"]=="official" and promoted["version"]==m["version"],promoted
+    assert promoted["release_id"]==row["id"] and command("status")["installed"]==promoted
+    assert official(q)["installed"]==promoted
+    other=copy.deepcopy(q);other["row"]["assets"][0]["id"]=999
+    assert official(other)=={"ok":False,"error":"update_installation_already_adopted"}
+    assert command("adopt",str(manifest),sha,ok=False)["error"]["code"]=="update_installation_already_adopted"
+    assert command("status")["installed"]==promoted and not (gate/"activation.pending").exists()
+    assert conf.read_bytes()==original and unmanaged.read_text()=='{"fixture":true}'
+    print("UPDATE_ADOPTION_PASS exact managed archive, manual and synthetic official provenance, immutable asset pin, private identity, schema, replay, drift, changed database, preserved private files",flush=True)
