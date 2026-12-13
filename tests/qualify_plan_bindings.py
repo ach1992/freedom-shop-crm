@@ -121,9 +121,19 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
         step(j,(reserve,"record_id"),(promotion,"record.rule_id"),(dispatch,"record.original_broadcast_id"),depends=(m,)),
     ])
     p=advance(p,True)
-    for q in (prop,reserve,save):
+    for q in (prop,reserve):
         assert intent(p,q)["state"]=="ready",inspect_step(p,q)
-        execute(intent(p,q),via_cli=q is save)
+        execute(intent(p,q))
+    # The two independent CRM writes changed actual planning evidence.
+    # The existing approval must not silently cover the older Native preview.
+    old=intent(p,save)
+    before=(source_digest(),peer_digest())
+    stale=execute(old,ok_expected=False)
+    assert stale["intent"]["state"]=="review_required" and stale["intent"]["last_error"]["code"]=="operation_preview_stale",stale
+    assert (source_digest(),peer_digest())==before
+    fresh=ok(operation(dict(action="preview",operation_id=old["operation_id"],revision=old["revision"])))["intent"]
+    assert fresh["state"]=="ready" and fresh["approval"]!=old["approval"] and fresh["request"]==old["request"],fresh
+    execute(fresh,via_cli=True)
     p=advance(p)
     assert intent(p,alloc)["request"]["proposal_id"]==prop["record_id"]
     assert intent(p,econ)["request"]["record"]["proposal_id"]==prop["record_id"]
@@ -135,16 +145,21 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
     corrupt_receipt(save,"JSON_SET(result,'$.revision',REPEAT('f',32))",
                     lambda:denied_binding(p,apply,"plan_reference_type_mismatch"))
     p=advance(p)
-    for q in (alloc,econ,apply):
+    for q in (alloc,econ):
         committed=execute(intent(p,q),via_cli=q is alloc)
-        assert committed["state"]==("native_committed" if q is apply else "crm_committed"),committed
+        assert committed["state"]=="crm_committed",committed
+    # Re-review the exact saved-draft intent after actual arm allocation.
+    old=intent(p,apply)
+    fresh=ok(operation(dict(action="preview",operation_id=old["operation_id"],revision=old["revision"])))["intent"]
+    assert fresh["state"]=="ready" and fresh["request"]==old["request"],fresh
+    assert execute(fresh)["state"]=="native_committed"
     assert receipt(alloc)["record"]["assigned"]=={"treatment":1,"control":1},receipt(alloc)
     sid=receipt(apply)["id"]
     p=advance(p,True)
     assert intent(p,promotion)["request"]["draft"]["config"]["segments"]==[sid]
     assert intent(p,dispatch)["request"]["draft"]["group"]=="seg_"+str(sid)
     assert intent(p,unbound)["request"]["record_id"]==alloc["campaign_id"]
-    for q in (unbound,promotion,dispatch):
+    for q in (promotion,dispatch,unbound):
         i=intent(p,q);assert i["state"]=="ready",i
         execute(i,via_cli=q is dispatch)
     pr,dr=receipt(promotion),receipt(dispatch)
