@@ -760,7 +760,7 @@ Use the hosting panel's database backup/restore or an authorized DBA's mariadb-d
 
 ## Qualification on Dev
 
-Use the existing trusted native checkout containing `database/current-schema.sql` and `tools/database_fixture.py`. PHP CLI with mysqli, MariaDB tools, PHP-FPM, cgi-fcgi, Git and Python standard library are sufficient; no Composer/npm installation or hosted runner is needed. The fixtures own disposable socket-only databases, never Production configuration.
+Use the existing trusted native checkout containing `database/current-schema.sql` and `tools/database_fixture.py`. PHP CLI with mysqli, MariaDB tools, PHP-FPM, Git, Python standard library and either cgi-fcgi or Nginx with curl/OpenSSL are sufficient; no Composer/npm installation or hosted runner is needed. The fixtures own disposable socket-only databases, never Production configuration. Use `CRM_FIXTURE_TRANSPORT=nginx` to exercise actual Nginx HTTP/TLS ingress through private Unix sockets, or allow automatic selection of an installed fixture transport; no host service configuration is changed.
 
 ### Reproduce the qualified baseline
 

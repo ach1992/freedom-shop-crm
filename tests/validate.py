@@ -123,6 +123,7 @@ DOMAINS = {
     "scripts/customer_queries.php": GROWTH,
     "tests/qualify_growth_customers.py": GROWTH,
     "tests/qualify_growth_api.py": ALL,
+    "tests/fixture_http.py": ALL,
     "tests/planning_fixture.py": ALL,
     "tests/native_fixture.py": ALL,
     "tests/qualify_native_migrated_reports.py": PILOT | COORD,

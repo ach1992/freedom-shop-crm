@@ -3,6 +3,7 @@ import copy
 import json
 import re
 import subprocess
+from fixture_http import fixture_request
 import uuid
 from urllib.parse import urlencode
 
@@ -21,9 +22,7 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
                   SERVER_NAME="fixture.local",SERVER_PORT="443" if https else "80",HTTPS="on" if https else "",
                   REMOTE_ADDR="127.0.0.1",CONTENT_LENGTH=str(len(payload)),CONTENT_TYPE="application/x-www-form-urlencoded")
         if cookie:args["HTTP_COOKIE"]=cookie
-        p=subprocess.run(["cgi-fcgi","-bind","-connect",str(work/"api.sock")],env=args,input=payload,
-                         capture_output=True,check=True,timeout=90)
-        raw=p.stdout.decode().replace("\r\n","\n")
+        raw=fixture_request(work/"api.sock",args,payload,timeout=90).decode().replace("\r\n","\n")
         head,body=raw.split("\n\n",1)
         headers=dict(line.split(": ",1) for line in head.splitlines() if ": " in line)
         assert int(headers.get("Status","200").split()[0])==status,(headers,body[-1800:])

@@ -14,6 +14,7 @@ import subprocess
 import time
 from urllib.parse import urlencode
 from planning_fixture import policy_command
+from fixture_http import fixture_ingress, fixture_request, transport
 from test_economics import capacity_projection_models, assert_projection_model
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -32,8 +33,9 @@ def configure_principal(config, token=TOKEN, name="fixture-client", capabilities
 def fpm(work, env, app, native_roots, disabled="", opcache=False):
     executable=shutil.which("php-fpm"+subprocess.check_output(
         ["php","-r",'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'],text=True)) or shutil.which("php-fpm")
-    if not executable or not shutil.which("cgi-fcgi"):
-        raise RuntimeError("API qualification requires existing PHP-FPM and cgi-fcgi")
+    if not executable:
+        raise RuntimeError("API qualification requires existing PHP-FPM")
+    transport()
     socket=work/"api.sock"
     sessions=work/"owner-sessions";sessions.mkdir(mode=0o700,exist_ok=True)
     config=work/"fpm.conf"
@@ -79,9 +81,7 @@ php_admin_value[session.save_path] = {sessions}
             if body is not None: args['CONTENT_TYPE']='application/json'
             if auth is not None: args["HTTP_AUTHORIZATION"]="Bearer "+auth
             started=time.monotonic()
-            p=subprocess.run(["cgi-fcgi","-bind","-connect",str(socket)],env=args,
-                             input=payload,capture_output=True,check=True,timeout=150)
-            raw=p.stdout.decode()
+            raw=fixture_request(socket,args,payload,timeout=150).decode()
             headers,body=raw.replace("\r\n","\n").split("\n\n",1)
             pairs=dict(line.split(": ",1) for line in headers.splitlines() if ": " in line)
             assert int(pairs.get("Status","200").split()[0])==status,(headers,body)
@@ -113,7 +113,8 @@ php_admin_value[session.save_path] = {sessions}
                         mariadb=snapshot(database) if database else None)
         call.metrics=[]
         call.resources=resources
-        yield call
+        with fixture_ingress(work,app,socket,env):
+            yield call
     finally:
         if proc.poll() is None: proc.terminate()
         try: proc.wait(timeout=8)

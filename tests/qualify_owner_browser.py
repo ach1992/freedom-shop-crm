@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import pathlib
 import ssl
 import subprocess
+from fixture_http import fixture_request
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -39,9 +40,7 @@ def owner_browser_bridge(work,env,app):
                       CONTENT_TYPE=self.headers.get("Content-Type","application/x-www-form-urlencoded"))
             if self.headers.get("Cookie"):
                 args["HTTP_COOKIE"]=self.headers["Cookie"]
-            proc=subprocess.run(["cgi-fcgi","-bind","-connect",str(work/"api.sock")],env=args,
-                                input=body,capture_output=True,check=True,timeout=90)
-            raw=proc.stdout
+            raw=fixture_request(work/"api.sock",args,body,timeout=90)
             if b"\r\n\r\n" in raw:
                 head,payload=raw.split(b"\r\n\r\n",1)
             else:

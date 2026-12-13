@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from fixture_http import fixture_request
 import time
 from urllib.parse import urlencode
 import zipfile
@@ -237,8 +238,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
                   SERVER_PORT="443",HTTPS="on",REMOTE_ADDR="127.0.0.1",
                   CONTENT_LENGTH=str(len(data)),CONTENT_TYPE="application/x-www-form-urlencoded")
         if cookie:args["HTTP_COOKIE"]=cookie
-        p=subprocess.run(["cgi-fcgi","-bind","-connect",str(work/"api.sock")],env=args,input=data,capture_output=True,check=True,timeout=30)
-        head,body=p.stdout.decode().replace("\r\n","\n").split("\n\n",1)
+        head,body=fixture_request(work/"api.sock",args,data,timeout=30).decode().replace("\r\n","\n").split("\n\n",1)
         headers=dict(line.split(": ",1) for line in head.splitlines() if ": " in line)
         assert int(headers.get("Status","200").split()[0])==expect,(head,body[-2000:])
         assert "fixture-only" not in body and "synthetic-api-token-only" not in body
