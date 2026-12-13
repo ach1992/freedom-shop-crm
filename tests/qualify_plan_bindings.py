@@ -16,6 +16,7 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
         assert result["ok"],result
         return result
     def oid():return uuid.uuid4().hex
+    def check_equal(actual,expected):assert actual==expected,(actual,expected)
     def draft(mode,**changes):
         d=ok(native(dict(operation="prepare",mode=mode)))["draft"]
         d.update(changes)
@@ -202,3 +203,90 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest):
     assert p2["state"]=="in_progress" and p2["completed_steps"]==2 and inspect_step(p2,wrong)["state"]=="review_required",p2
     assert peer_digest()==peer_before
     print("PLAN_RECEIPT_BINDINGS_PASS actual proposal/allocation/economics/reservation, draft save/apply, segment/promotion/dispatch, manual measurement/journey, scheduled rule/pause, identity faults, retained commits and independent branch",flush=True)
+    # Exercise every advertised Native transition using actual producer
+    # receipts, not merely the structural schema. Each mode has an
+    # independent plan and an ordinary exact-reviewed execution sequence.
+    covered={}
+    def lifecycle(mode,producer,verbs,verify):
+        bindings=[];previous=producer
+        for verb in verbs:
+            target="saved_key" if mode=="draft" else "id"
+            request=dict(operation="transition",action="preview",mode=mode,transition=verb,operation_id=oid())
+            request[target]=None
+            bindings.append((request,step(request,(producer,target),depends=(previous,))))
+            previous=request
+        plan=start_plan("Fixture lifecycle "+mode,[step(producer),*(x[1] for x in bindings)])
+        plan=advance(plan)
+        initial=execute(intent(plan,producer),via_cli=True)
+        for index,(request,_) in enumerate(bindings):
+            plan=advance(plan,index%2==0)
+            i=intent(plan,request);assert i["state"]=="ready",i
+            target="saved_key" if mode=="draft" else "id"
+            value=initial["receipt"]["working_key" if mode=="draft" else "id"]
+            assert i["request"][target]==value,i
+            result=execute(i,via_cli=index%2==1)
+            assert result["state"]=="native_committed" and result["receipt"]["kind"]=="transition",result
+            assert result["receipt"]["target"]==dict(mode=mode,transition=request["transition"],**{target:value}),result
+            assert result["receipt"]["native_commit_acknowledged"] is True
+            verify(value,request["transition"])
+            after=(source_digest(),peer_digest())
+            again=execute(i,via_cli=True)
+            assert again["receipt"]==result["receipt"] and len(again["attempts"])==1
+            assert (source_digest(),peer_digest())==after
+            covered.setdefault(mode,set()).add(request["transition"])
+        plan=observe(plan)
+        assert plan["state"]=="completed" and plan["completed_steps"]==len(verbs)+1,plan
+
+    def check_promotion(value,verb):
+        data=sql(f"SELECT is_active,ended_at IS NOT NULL,archived_at IS NOT NULL FROM discounts WHERE id={value}").strip().split()
+        expected={"pause":["0","0","0"],"enable":["1","0","0"],"end":["0","1","0"],"archive":["0","1","1"]}
+        assert data==expected[verb],(verb,data)
+    for mode in ("campaign","gift","topup"):
+        d=draft(mode,title="Fixture lifecycle "+mode,amount=100 if mode=="gift" else 10,
+                type="amount" if mode=="gift" else "percent",start=now-60,end=now+86400,schedule_changed=True)
+        if d["config"]==[]:d["config"]={}
+        d["config"]["segments"]=[sid]
+        if mode=="gift":d["code"]="PLAN_FIXTURE_LIFECYCLE_GIFT"
+        lifecycle(mode,preview(d),("pause","enable","end","archive"),check_promotion)
+    lifecycle("segment",preview(draft("segment",title="Fixture lifecycle independent segment",
+        definition={"kind":"users","ids":[74002]}),"apply"),("archive","restore"),
+        lambda value,verb:check_equal(sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={value}").strip(),
+                                     "1" if verb=="archive" else "0"))
+    d=copy.deepcopy(scheduled);d["title"]="Fixture lifecycle schedule"
+    lifecycle("broadcast",preview(d),("pause","resume","end","archive"),
+        lambda value,verb:check_equal(sql(f"SELECT state FROM broadcast_automations WHERE id={value}").strip(),
+                    {"pause":"paused","resume":"active","end":"ended","archive":"archived"}[verb]))
+    d=copy.deepcopy(b);d.update(title="Fixture lifecycle dispatch",group="seg_"+str(sid))
+    lifecycle("dispatch",preview(d),("cancel",),
+        lambda value,verb:check_equal(sql(f"SELECT state FROM send_list WHERE id={value}").strip(),"4"))
+    lifecycle("draft",preview(draft("segment",title="Fixture lifecycle saved draft",
+        definition={"kind":"users","ids":[74002]}),"save"),("discard",),
+        lambda value,verb:check_equal(sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{value}'").strip(),"discarded"))
+    actual=ok(native(dict(operation="capabilities")))["contract"]["native_transitions"]
+    assert covered=={k:set(v) for k,v in actual.items()},(covered,actual)
+    print("NATIVE_TRANSITION_LIFECYCLE_PASS "+json.dumps({k:sorted(v) for k,v in covered.items()},sort_keys=True),flush=True)
+
+    # Registry lifecycle uses the same durable journal. Remove only test
+    # records created above; release does not delete immutable arms.
+    before=(source_digest(),peer_digest())
+    def registry_change(kind,record_id,change):
+        q=dict(operation="registry",action="preview",kind=kind,record_id=record_id,change=change,operation_id=oid())
+        i=ok(operation(dict(action="prepare",request=q)))["intent"]
+        assert i["state"]=="ready",i
+        result=execute(i,via_cli=True)
+        assert result["state"]=="crm_committed" and result["receipt"]["change"]==change,result
+        assert result["receipt"]["record_id"]==record_id and result["receipt"]["kind"]==kind
+        rows=ok(native(dict(operation="registry",action="list",kind=kind,record_id=record_id)))["items"]
+        if change=="remove":assert not rows,rows
+        else:assert len(rows)==1 and rows[0]["protected"] is False,rows
+        return result
+    for kind,record in (("journey",reserve["record_id"]),("measurement",reserve["record_id"]),
+                        ("economics",econ["record_id"]),("proposal",prop["record_id"])):
+        registry_change(kind,record,"remove")
+    key=reserve["record_id"]
+    arms=sql("SELECT arm,user_id FROM growth_campaign_arm JOIN growth_campaign_reservation USING(campaign_key) WHERE campaign_id='"+key+"' ORDER BY arm,user_id",CRM)
+    registry_change("reservation",key,"release")
+    assert arms==sql("SELECT arm,user_id FROM growth_campaign_arm JOIN growth_campaign_reservation USING(campaign_key) WHERE campaign_id='"+key+"' ORDER BY arm,user_id",CRM)
+    assert before==(source_digest(),peer_digest())
+    assert observe(p)["state"]=="completed" and receipt(m)["record"]["rule_id"]==pr["id"]
+    print("CRM_REGISTRY_LIFECYCLE_PASS all remove/release forms, immutable arms and original completed receipt retained",flush=True)
