@@ -39,6 +39,10 @@ def qualify(native, scale=False, api=False, intelligence_only=False, customers_o
         sql("CREATE USER 'growth_writer'@'localhost' IDENTIFIED BY 'fixture-only'; "
             "GRANT SELECT,INSERT,UPDATE ON growth_fixture.growth_instance_state TO 'growth_writer'@'localhost'")
         sql("GRANT SELECT,INSERT,UPDATE ON growth_fixture.growth_review_state TO 'growth_writer'@'localhost'")
+        for table in ("growth_operation","growth_operation_attempt"):
+            sql(f"GRANT SELECT,INSERT,UPDATE ON growth_fixture.{table} TO 'growth_writer'@'localhost'")
+        sql("GRANT SELECT ON growth_fixture.growth_operation_plan_step TO 'growth_writer'@'localhost'")
+
         for table in ("growth_planning_state","growth_campaign_reservation","growth_campaign_arm",
                       "growth_planning_test_account","growth_planning_proposal"):
             sql(f"GRANT SELECT,INSERT,UPDATE,DELETE ON growth_fixture.{table} TO 'growth_writer'@'localhost'")

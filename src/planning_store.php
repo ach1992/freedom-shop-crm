@@ -83,16 +83,21 @@ function growthReservationArms(array $config,string $id,string $instance): stdCl
     } finally {$db->close();}
 }
 
-function growthReservationWriteLocked(mysqli $db,stdClass $r): void {
-    $id=$r->campaign_id;$key=hash('sha256',$id);$instance=$r->instance;
-    $end=$r->measurement_end??null;
+function growthReservationCheck(mysqli $db,stdClass $r): array {
     $arms=['treatment'=>$r->treatment,'control'=>$r->control];
     foreach ($arms as &$ids) sort($ids,SORT_NUMERIC);
     unset($ids);
-    $old=growthReservationRecord($db,$id);
+    $old=growthReservationRecord($db,$r->campaign_id);
+    if ($old!==null&&($old['instance']!==$r->instance||$old['arms']!==$arms))
+        throw new RuntimeException('planning_immutable_reservation_mismatch');
+    return [$old,$arms];
+}
+
+function growthReservationWriteLocked(mysqli $db,stdClass $r): void {
+    $id=$r->campaign_id;$key=hash('sha256',$id);$instance=$r->instance;
+    $end=$r->measurement_end??null;
+    [$old,$arms]=growthReservationCheck($db,$r);
     if ($old!==null) {
-        if ($old['instance']!==$instance||$old['arms']!==$arms)
-            throw new RuntimeException('planning_immutable_reservation_mismatch');
         growthPlanningExecute($db,'UPDATE growth_campaign_reservation SET measurement_end=?,is_protected=1 WHERE campaign_key=?','is',[$end,$key]);
     } else {
         growthPlanningExecute($db,'INSERT INTO growth_campaign_reservation(campaign_key,campaign_id,instance_key,measurement_end) VALUES(?,?,?,?)','sssi',[$key,$id,$instance,$end]);
@@ -115,13 +120,13 @@ function growthProposalWriteLocked(mysqli $db,stdClass $p): void {
 // the single state row; historical campaign arms are never replaced or
 // deleted. Explicitly omitting a campaign from a known set releases its
 // protection, not its immutable experiment record.
-function growthPlanningImport(array $config,mixed $document): array {
+function growthPlanningImport(array $config,mixed $document,?mysqli $transaction=null): array {
     growthValidatePlanningPolicy($config,$document);
     foreach ($config['instances'] as $key=>$instance)
         growthValidateInstance((string)$key,$instance,$config['analytics']);
-    $db=growthConnect($config['analytics']);
+    $db=$transaction??growthConnect($config['analytics']);$owned=$transaction===null;
     try {
-        $db->begin_transaction();
+        if ($owned) $db->begin_transaction();
         growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
         $sets=$document->reservations??null;$tests=$document->test_accounts??null;
         // Unknown remains unknown, rather than silently asserting empty
@@ -143,10 +148,10 @@ function growthPlanningImport(array $config,mixed $document): array {
             growthProposalWriteLocked($db,$p);
         growthPlanningExecute($db,'UPDATE growth_planning_state SET reservations_known=?,test_accounts_known=? WHERE id=1','ii',[(int)($sets!==null),(int)($tests!==null)]);
         $validated=growthValidatePlanningPolicy($config,growthPlanningReadDocument($db));
-        $db->commit();
+        if ($owned&&!$db->commit()) throw new RuntimeException('operation_commit_unconfirmed');
         return $validated['summary'];
     } catch (Throwable $e) {
-        try {$db->rollback();} catch (Throwable) {}
+        if ($owned) try {$db->rollback();} catch (Throwable) {}
         throw $e;
-    } finally {$db->close();}
+    } finally {if ($owned) $db->close();}
 }

@@ -24,9 +24,12 @@ function growthNativeInvoke(string $script,string $root,int $cutoff,string $repo
     try {
         // Separate processes keep native global functions isolated for each
         // installation. No private config or passwords enter their environment.
+        $descriptors=[0=>['pipe','r'],1=>['pipe','w'],2=>$stderr];
+        $lease=$GLOBALS['growth_runtime_lease']??null;$gateEnv=[];
+        if (is_resource($lease)) {$descriptors[3]=$lease;$gateEnv=['GROWTH_ACTIVATION_FD'=>'3'];}
         $process=proc_open([$php,'-d','display_errors=stderr',__DIR__.'/../scripts/'.$script,(string)$cutoff],
-            [0=>['pipe','r'],1=>['pipe','w'],2=>$stderr],$pipes,$root,
-            ['PATH'=>getenv('PATH')?:'/usr/bin:/bin','ACH_ANALYTICS_FORMAT'=>'queries','ACH_ANALYTICS_ASOF'=>(string)$cutoff,'ACH_ANALYTICS_REPORT'=>$report]+($cohortDays===null?[]:['ACH_ANALYTICS_COHORT_DAYS'=>implode(',',$cohortDays)]));
+            $descriptors,$pipes,$root,
+            ['PATH'=>getenv('PATH')?:'/usr/bin:/bin','ACH_ANALYTICS_FORMAT'=>'queries','ACH_ANALYTICS_ASOF'=>(string)$cutoff,'ACH_ANALYTICS_REPORT'=>$report]+$gateEnv+($cohortDays===null?[]:['ACH_ANALYTICS_COHORT_DAYS'=>implode(',',$cohortDays)]));
         if (!is_resource($process)) throw new RuntimeException('generator_start_failed');
         try {
             try {

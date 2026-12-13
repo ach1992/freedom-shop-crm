@@ -30,7 +30,7 @@ function growthConfig(string $path): array {
     if (array_key_exists('planning',$config))
         throw new RuntimeException('config_contains_planning_data');
     // Request scope exists only in trusted, in-memory application context.
-    unset($config['_authorized_instances'],$config['_principal_capabilities'],$config['_coordinate_instances']);
+    unset($config['_authorized_instances'],$config['_principal_capabilities'],$config['_coordinate_instances'],$config['_principal_name'],$config['_principal_transport']);
     return $config;
 }
 

@@ -1,0 +1,249 @@
+"""Exercise the actual optional Owner entry point on the owned FPM fixture."""
+import copy
+import json
+import re
+import subprocess
+from fixture_http import fixture_request
+import uuid
+from urllib.parse import urlencode
+
+
+def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,crm,api_request,scheduled):
+    original=copy.deepcopy(cfg)
+    def save(c):
+        config.write_text(json.dumps(c))
+    def web(route=None,form=None,cookie=None,https=True,status=200):
+        query=urlencode(route or {})
+        uri="/owner.php"+("?" + query if query else "")
+        payload=b"" if form is None else urlencode(form).encode()
+        args=dict(env,SCRIPT_FILENAME=str(app/"owner.php"),SCRIPT_NAME="/owner.php",
+                  DOCUMENT_ROOT=str(app),REQUEST_METHOD="GET" if form is None else "POST",
+                  QUERY_STRING=query,REQUEST_URI=uri,SERVER_PROTOCOL="HTTP/1.1",
+                  SERVER_NAME="fixture.local",SERVER_PORT="443" if https else "80",HTTPS="on" if https else "",
+                  REMOTE_ADDR="127.0.0.1",CONTENT_LENGTH=str(len(payload)),CONTENT_TYPE="application/x-www-form-urlencoded")
+        if cookie:args["HTTP_COOKIE"]=cookie
+        raw=fixture_request(work/"api.sock",args,payload,timeout=90).decode().replace("\r\n","\n")
+        head,body=raw.split("\n\n",1)
+        headers=dict(line.split(": ",1) for line in head.splitlines() if ": " in line)
+        assert int(headers.get("Status","200").split()[0])==status,(headers,body[-1800:])
+        assert headers.get("Cache-Control")=="private, no-store",headers
+        assert headers.get("Content-Type")=="text/html; charset=utf-8",headers
+        assert "fixture-only" not in raw and "synthetic-api-token-only" not in raw
+        return headers,body
+    def csrf(body):
+        return re.search(r'name="csrf" value="([a-f0-9]{64})"',body).group(1)
+    def proposal():
+        return dict(operation="registry",action="preview",kind="proposal",
+                    record_id="owner-fixture-"+uuid.uuid4().hex,operation_id=uuid.uuid4().hex,change="upsert",
+                    record=dict(behaviors=["single"],min_elapsed_days_exclusive=1700,max_elapsed_days_inclusive=1701))
+    before=(source_digest(),peer_digest())
+    try:
+        assert "owner_web_not_configured" in web(status=503)[1]
+        password="synthetic-owner-password"
+        h=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);",password],text=True)
+        cfg["owner_web"]=dict(username="fixture-owner",password_hash=h,capabilities=["read","maintain","coordinate"],
+                              instances={"fixture":{"actor":9002,"primary":9001}},public_url="https://fixture.local/owner.php")
+        save(cfg)
+        assert "owner_https_required" in web(https=False,status=503)[1]
+        q=proposal()
+        intent=prepare(q)
+        oid=intent["operation_id"]
+        assert intent["state"]=="ready",intent
+        route=dict(view="operation",instance="fixture",operation_id=oid)
+        headers,body=web(route)
+        assert "Sign in" in body and oid in body and "Requested change" not in body
+        initial_cookie=headers["Set-Cookie"].split(";",1)[0]
+        assert all(x in headers["Set-Cookie"].lower() for x in ("secure","httponly","samesite=lax"))
+        login=dict(web_action="login",csrf=csrf(body),username="fixture-owner",password=password)
+        assert "owner_csrf_invalid" in web(route,dict(login,csrf="wrong"),initial_cookie,status=403)[1]
+        assert "authentication_required" in web(route,dict(login,password="wrong"),initial_cookie,status=401)[1]
+        headers,_=web(route,login,initial_cookie,status=303)
+        assert headers["Location"]=="owner.php?"+urlencode(route)
+        cookie=headers["Set-Cookie"].split(";",1)[0]
+        assert cookie!=initial_cookie
+        assert "Sign in" in web(route,cookie=initial_cookie)[1]
+        _,body=web(route,cookie=cookie)
+        assert "Requested change" in body and "Execute reviewed operation" in body and q["record_id"] in body,body[-1800:]
+        token=csrf(body)
+        assert inspect(intent)["state"]=="ready"
+        _,body=web(dict(view="inbox",instance="fixture",search=q["record_id"],state="ready"),cookie=cookie)
+        assert q["record_id"] in body,body[-1800:]
+        form=dict(web_action="operation_action",action="execute",csrf=token,operation_id=oid,
+                  revision=intent["revision"],approval=intent["approval"])
+        assert "owner_csrf_invalid" in web(route,dict(form,csrf="wrong"),cookie,status=403)[1]
+        assert inspect(intent)["state"]=="ready"
+        cfg["owner_web"]["capabilities"]=["read"];save(cfg)
+        assert "capability_not_authorized" in web(route,form,cookie)[1]
+        assert inspect(intent)["state"]=="ready"
+        cfg["owner_web"]["capabilities"]=["read","maintain","coordinate"];save(cfg)
+        assert "instance_not_authorized" in web(dict(route,instance="peer"),cookie=cookie)[1]
+        _,body=web(route,form,cookie)
+        result=inspect(intent)
+        assert result["state"]=="crm_committed" and result["executed_by"]["transport"]=="web",result
+        assert result["executed_by"]["principal"]=="fixture-owner"
+        assert "CRM committed" in body,body[-1800:]
+        web(route,form,cookie)
+        assert len(inspect(intent)["attempts"])==1
+        # Import does not execute and discards external header credentials.
+        console=dict(view="console")
+        _,body=web(console,dict(web_action="import_request",csrf=token,
+              import_= "ignored")|{"import":"curl -H 'Authorization: Bearer synthetic-import-secret' 'https://fixture.local/api.php?command=status&instance=fixture'"},cookie)
+        assert "synthetic-import-secret" not in body and "Result" not in body
+        _,body=web(console,dict(web_action="run_request",csrf=token,command="status",method="GET",instance="fixture"),cookie)
+        assert "Response JSON" in body and "Request processed" in body,body[-1800:]
+        q2=proposal()
+        _,body=web(console,dict(web_action="run_request",csrf=token,command="campaign_operations",method="POST",
+                                 instance="fixture",body=json.dumps(q2)),cookie)
+        assert "Open operation" in body,body[-1800:]
+        r=operation(dict(action="inspect",operation_id=q2["operation_id"]))
+        assert r["ok"] and r["intent"]["state"]=="ready",r
+        # Canonical references use the configured HTTPS base, not the
+        # request host. Opening them is read-only.
+        assert r["web_url"]=="https://fixture.local/owner.php?view=operation&instance=fixture&operation_id="+q2["operation_id"],r
+        assert r["web_url"] in web(dict(view="operation",instance="fixture",operation_id=q2["operation_id"]),cookie=cookie)[1].replace("&amp;","&")
+        # A stale reviewed intent still has a durable identity. Its failed
+        # result must preserve the same authorized Owner recovery reference.
+        newer=copy.deepcopy(q2)
+        newer["operation_id"]=uuid.uuid4().hex
+        newer["record"]["max_elapsed_days_inclusive"]=1702
+        current=prepare(newer)
+        assert operation(dict(action="execute",operation_id=current["operation_id"],revision=current["revision"],approval=current["approval"]))["ok"]
+        old=r["intent"]
+        failed=operation(dict(action="execute",operation_id=old["operation_id"],revision=old["revision"],approval=old["approval"]))
+        assert not failed["ok"] and failed["intent"]["state"]=="review_required",failed
+        assert failed["intent"]["last_error"]["code"]=="operation_preview_stale" and failed["intent"]["receipt"] is None,failed
+        assert failed["web_url"]==r["web_url"],failed
+        assert inspect(old)==failed["intent"]
+        assert "Review required" in web(dict(view="operation",instance="fixture",operation_id=old["operation_id"]),cookie=cookie)[1]
+        missing=operation(dict(action="inspect",operation_id=uuid.uuid4().hex))
+        assert not missing["ok"] and "web_url" not in missing,missing
+        print("OWNER_RECOVERY_REFERENCE_PASS scoped failed intent retains canonical handoff; missing intent has none",flush=True)
+        pending=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Owner fixture pending plan",
+                     steps=[dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Choose a proposal")])
+        plan=operation(pending)
+        assert plan["ok"] and plan["plan"]["state"]=="in_progress",plan
+        assert plan["web_url"].endswith("plan_id="+pending["plan_id"]),plan
+        query=dict(view="inbox",kind="plans",instance="fixture",search="Owner fixture",state="in_progress")
+        _,body=web(query,cookie=cookie)
+        assert pending["title"] in body and '0 / 1' in body and 'name="mode"' not in body,body[-2500:]
+        assert "No matching records" in web(dict(query,state="completed"),cookie=cookie)[1]
+        assert "No matching records" in web(dict(view="history",kind="plans",instance="fixture",search="Owner fixture"),cookie=cookie)[1]
+        plan_route=dict(view="plan",instance="fixture",plan_id=pending["plan_id"],return_view="inbox",return_kind="plans",return_search="Owner fixture",return_state="in_progress")
+        _,body=web(plan_route,cookie=cookie)
+        assert "Choose a proposal" in body and "Back to plans" in body and "search=Owner%20fixture" in body
+        supplied=proposal();supplied["operation_id"]=pending["steps"][0]["operation_id"]
+        _,body=web(plan_route,dict(web_action="plan_action",csrf=token,action="plan_supply",plan_id=pending["plan_id"],revision=plan["plan"]["revision"],operation_id=supplied["operation_id"],request=json.dumps(supplied),bindings="[]"),cookie)
+        p=operation(dict(action="plan_inspect",plan_id=pending["plan_id"]))["plan"]
+        assert p["steps"][0]["state"]=="available",p
+        _,body=web(plan_route,dict(web_action="plan_action",csrf=token,action="plan_continue",plan_id=pending["plan_id"],revision=p["revision"]),cookie)
+        p=operation(dict(action="plan_inspect",plan_id=pending["plan_id"]))["plan"]
+        assert p["steps"][0]["state"]=="ready" and "Open operation" in body,p
+        step=p["steps"][0]["intent"]
+        web(dict(view="operation",instance="fixture",operation_id=step["operation_id"]),
+            dict(web_action="operation_action",csrf=token,action="execute",operation_id=step["operation_id"],revision=step["revision"],approval=step["approval"]),cookie)
+        _,body=web(dict(view="history",kind="plans",instance="fixture",search="Owner fixture"),cookie=cookie)
+        assert pending["title"] in body and "1 / 1" in body,body[-2000:]
+        # A real dependent Owner operation must present the same available
+        # actions as admission. Lose only its upstream CRM receipt in this
+        # owned fixture; restore it and execute the originally reviewed step.
+        upstream=proposal()
+        downstream=dict(operation="registry",action="preview",kind="economics",
+                        operation_id=uuid.uuid4().hex,record_id="owner-binding-"+uuid.uuid4().hex,
+                        change="upsert",record=dict(route="standard",proposal_id=None))
+        deps=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Dependency fixture",
+                  steps=[dict(operation_id=upstream["operation_id"],request=upstream),
+                         dict(operation_id=downstream["operation_id"],request=downstream,
+                              depends_on=[upstream["operation_id"]],bindings=[{"from":upstream["operation_id"],"target":"record.proposal_id"}])])
+        p=operation(deps)["plan"]
+        p=operation(dict(action="plan_continue",plan_id=p["plan_id"],revision=p["revision"]))["plan"]
+        a=p["steps"][0]["intent"]
+        assert operation(dict(action="execute",operation_id=a["operation_id"],revision=a["revision"],approval=a["approval"]))["ok"]
+        p=operation(dict(action="plan_continue",plan_id=p["plan_id"],revision=p["revision"]))["plan"]
+        b=p["steps"][1]["intent"]
+        assert b["state"]=="ready" and b["request"]["record"]["proposal_id"]==upstream["record_id"],b
+        route_b=dict(view="operation",instance="fixture",operation_id=b["operation_id"])
+        execute_b=dict(web_action="operation_action",action="execute",csrf=token,operation_id=b["operation_id"],
+                       revision=b["revision"],approval=b["approval"])
+        assert "Execute reviewed operation" in web(route_b,cookie=cookie)[1]
+        aid=a["operation_id"]
+        raw=sql(f"SELECT HEX(result) FROM growth_operation WHERE operation_id='{aid}'",crm).strip()
+        sql(f"UPDATE growth_operation SET result=NULL WHERE operation_id='{aid}'",crm)
+        try:
+            body=web(route_b,cookie=cookie)[1]
+            assert 'Plan dependency: plan_dependency_unconfirmed' in body and 'name="action" value="execute"' not in body,body[-3000:]
+            assert "plan_dependency_unconfirmed" in web(route_b,execute_b,cookie)[1]
+            assert inspect(b)["state"]=="ready" and inspect(b)["receipt"] is None
+        finally:sql(f"UPDATE growth_operation SET result=UNHEX('{raw}') WHERE operation_id='{aid}'",crm)
+        assert "Execute reviewed operation" in web(route_b,cookie=cookie)[1]
+        web(route_b,execute_b,cookie)
+        assert inspect(b)["state"]=="crm_committed"
+        assert inspect(b)["executed_by"]["transport"]=="web"
+        assert operation(dict(action="plan_inspect",plan_id=p["plan_id"]))["plan"]["state"]=="completed"
+        print("OWNER_PLAN_DEPENDENCY_PASS actual Owner FPM action parity, missing receipt, preserved intent and same reviewed continuation",flush=True)
+        # Guided preparation keeps the exact invalid form on error, then
+        # corrects it without changing the stable plan reference.
+        guided=dict(view="catalog",command="operations",subaction="plan_prepare")
+        gid=uuid.uuid4().hex
+        guided_form={"web_action":"run_guided","csrf":token,"instance":"fixture","method":"POST",
+                     "typed[action]":'"plan_prepare"',"typed[plan_id]":gid,"typed[title]":"Guided retained title","typed[steps]":"[invalid"}
+        _,body=web(guided,guided_form,cookie)
+        assert "invalid_json" in body and gid in body and "Guided retained title" in body and "[invalid" in body,body[-3000:]
+        guided_form["typed[steps]"]=json.dumps([dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Decide")])
+        _,body=web(guided,guided_form,cookie)
+        assert "Open plan" in body and operation(dict(action="plan_inspect",plan_id=gid))["ok"],body[-3000:]
+        def read_result(body):
+            from html import unescape
+            value=re.search(r'<summary>Response JSON</summary><pre>(.*?)</pre>',body,re.S)
+            assert value,body[-2000:]
+            return json.loads(unescape(value.group(1)))
+        def guided_request(command,subaction,method,fields,variant=None):
+            route_g=dict(view="catalog",command=command)
+            if subaction is not None:route_g["subaction"]=subaction
+            if variant is not None:route_g["variant"]=str(variant)
+            form_g={"web_action":"run_guided","csrf":token,"instance":"fixture","method":method}
+            form_g.update({"typed["+k+"]":v for k,v in fields.items()})
+            return read_result(web(route_g,form_g,cookie)[1])
+        result=guided_request("capabilities",None,"GET",{"index":"true"},0)
+        assert result["ok"] and "operations" in result["commands"],result
+        result=guided_request("operations","inspect","GET",{"action":'"inspect"',"operation_id":b["operation_id"]})
+        assert result["ok"] and result["intent"]==inspect(b),result
+        result=guided_request("campaign_operations","registry","POST",
+                              {"operation":'"registry"',"action":'"list"',"kind":'"proposal"',"record_id":upstream["record_id"]},0)
+        assert result["ok"] and len(result["items"])==1 and result["items"][0]["id"]==upstream["record_id"],result
+        new_guided=proposal()
+        result=guided_request("campaign_operations","registry","POST",
+                              {"operation":'"registry"',"action":'"preview"',"kind":'"proposal"',"change":'"upsert"',
+                               "record_id":new_guided["record_id"],"operation_id":new_guided["operation_id"],
+                               "record":json.dumps(new_guided["record"])},1)
+        assert result["ok"] and result["intent"]["state"]=="ready" and result["intent"]["request"]==new_guided,result
+        assert not sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='"+new_guided["record_id"]+"'",crm).strip()
+        result=guided_request("customers",None,"GET",{"limit":"1","offset":"0","filters":'{}'})
+        assert result["ok"],result
+        print("OWNER_GUIDED_SUBMISSION_PASS actual schema-driven discovery, typed read, registry list, durable preview and customer query",flush=True)
+        from qualify_catalog_submissions import qualify_catalog_submissions
+        qualify_catalog_submissions(web,cookie,token,api_request,scheduled,prepare,operation)
+        # Import standalone typed preview and query JSON with explicit
+        # context; no persisted operation until the actual Run action.
+        new=proposal()
+        _,body=web(console,dict(web_action="import_request",csrf=token,instance="fixture",**{"import":json.dumps(new)}),cookie)
+        assert new["operation_id"] in body and "Result</h2>" not in body
+        assert not operation(dict(action="inspect",operation_id=new["operation_id"]))["ok"]
+        _,body=web(console,dict(web_action="import_request",csrf=token,command="capabilities",method="GET",**{"import":'{"index":true}'}),cookie)
+        assert 'index' in body and 'Result</h2>' not in body
+        _,body=web(console,dict(web_action="import_request",csrf=token,**{"import":"curl -XPOST --header='Authorization: Bearer synthetic-import-secret' --json='"+json.dumps(new)+"' --url=https://fixture.local/api.php?command=campaign_operations&instance=fixture"}),cookie)
+        # URL must be quoted in shell-form syntax; unquoted ampersands
+        # are not supported in a single CRM request.
+        assert "owner_import_unsupported_curl" in body
+        _,body=web(console,dict(web_action="import_request",csrf=token,**{"import":"curl -XPOST --header='Authorization: Bearer synthetic-import-secret' --json='"+json.dumps(new)+"' --url='https://fixture.local/api.php?command=campaign_operations&instance=fixture'"}),cookie)
+        assert new["operation_id"] in body and "synthetic-import-secret" not in body,body[-2000:]
+        assert "Capability Catalog" in web(dict(view="catalog"),cookie=cookie)[1]
+        assert "Settings" in web(dict(view="settings"),cookie=cookie)[1]
+        assert before==(source_digest(),peer_digest())
+        web(dict(view="settings"),dict(web_action="logout",csrf=token),cookie,status=303)
+        assert "Sign in" in web(route,cookie=cookie)[1]
+        from qualify_owner_browser import qualify_owner_browser
+        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        assert before==(source_digest(),peer_digest())
+        print("OWNER_WEB_PASS actual FPM session, HTTPS, CSRF, deep link, current authority, scoped search, exact execution/replay, import, durable console, plan filtering/supply/continue, retained guided input",flush=True)
+    finally:
+        cfg.clear();cfg.update(original);save(cfg)

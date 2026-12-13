@@ -46,7 +46,7 @@ function growthCrmDigest(array $q): string {
 // source identity. Legacy unbound reservations are explicitly unknown.
 function growthRegistryReservationSource(mysqli $db,array $ctx,string $id): bool {
     $stmt=growthStatement($db,"SELECT DISTINCT source_id FROM growth_operation
-        WHERE domain='crm' AND mode='reservation' AND record_key=? AND instance_key=? AND operation_action='upsert'",
+        WHERE domain='crm' AND mode='reservation' AND record_key=? AND instance_key=? AND operation_action='upsert' AND result IS NOT NULL",
         'ss',[hash('sha256',$id),$ctx['instance']]);
     try {$sources=array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC),'source_id');} finally {$stmt->close();}
     $stmt=growthStatement($db,'SELECT m.source_id FROM growth_campaign_measurement m JOIN growth_campaign_reservation r USING(campaign_key) WHERE m.campaign_key=? AND r.instance_key=?','ss',[hash('sha256',$id),$ctx['instance']]);
@@ -162,11 +162,20 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
     $id=$original['operation_id'];$digest=growthCrmDigest($original);$execute=$original['action']==='execute';
     return growthOpLease($crm,$id,function()use($crm,$source,$ctx,$original,$owner,$id,$digest,$execute) {
         $previous=growthOpRecord($crm,$id);
+        if ($previous===null) {
+            growthPlanCheckNewOperation($crm,$ctx,$id);
+            if ($execute) throw new RuntimeException('operation_intent_unconfirmed');
+        }
+        $prepared=$previous!==null&&growthIntentPending($previous);
         if ($previous!==null) {
             growthOpRecordOwner($previous,$ctx,$owner);
-            if (!$execute||$previous['domain']!=='crm'||!hash_equals($previous['request_sha256'],$digest)||
-                !hash_equals($previous['approval_sha256'],$original['approval'])) throw new DomainException('operation_identity_conflict');
-            return growthCrmRecordResult($previous);
+            growthIntentRequireContext($ctx,$previous,$execute);
+            if ($previous['domain']!=='crm'||!hash_equals($previous['request_sha256'],$digest)||
+                ($execute&&!hash_equals($previous['approval_sha256'],$original['approval']))) throw new DomainException('operation_identity_conflict');
+            if (!$prepared) {
+                if (!$execute) throw new DomainException('operation_identity_conflict');
+                return growthCrmRecordResult($previous);
+            }
         }
         $allocation=null;$q=$original;
         if ($original['operation']==='allocation') {
@@ -208,11 +217,10 @@ function growthCrmRecordRun(mysqli $crm,mysqli $source,array $ctx,array $origina
                 }
             } elseif (growthOpCanonical($readback)!==growthOpCanonical($normalized['record']))
                 throw new RuntimeException('registry_readback_mismatch');
-            growthPlanningExecute($crm,'INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
-                domain,record_key,mode,operation_action,result_kind,request_sha256,approval_sha256,preview_evidence,result,completed_at)
-                VALUES(?,?,?,?,?,\'crm\',?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))','sssiissssssss',
-                [$id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,hash('sha256',$q['record_id']),$q['kind'],$q['change'],$q['kind'],
-                    $digest,$approval,growthJson(['before_sha256'=>hash('sha256',growthJson($old)),'allocation'=>$stable]),growthJson($receipt)]);
+            $s=growthStatement($crm,"UPDATE growth_operation SET preview_evidence=?,result=?,completed_at=UTC_TIMESTAMP(6),intent_state='admitted'
+                WHERE operation_id=? AND result IS NULL AND intent_state='ready'",'sss',[
+                growthJson(['before_sha256'=>hash('sha256',growthJson($old)),'allocation'=>$stable]),growthJson($receipt),$id]);
+            try {if ($s->affected_rows!==1) throw new RuntimeException('operation_intent_unconfirmed');} finally {$s->close();}
             return ['ok'=>true,'state'=>'crm_committed','operation_id'=>$id,'receipt'=>$receipt,'retry_available'=>false];
         },!$execute);
     });

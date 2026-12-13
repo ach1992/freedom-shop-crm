@@ -79,7 +79,10 @@ def qualify_ordinary_reports(work,env,native,db,crm_db,sql,crm_sql,start,operati
     sql("INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES(824,801,1)")
     assert crm_sql("SELECT COUNT(*) FROM growth_campaign_measurement").strip()=="0"
     assert crm_sql("SELECT COUNT(*) FROM growth_campaign_journey").strip()=="0"
-    assert crm_sql("SELECT COUNT(*) FROM growth_operation").strip()=="0"
+    # Registry setup now records trusted-local import receipts. No Native
+    # coordinated operation has been registered; the complete database dump
+    # below still proves the read-only calls change neither journal nor data.
+    assert crm_sql("SELECT COUNT(*) FROM growth_operation WHERE actor_id IS NOT NULL").strip()=="0"
     app=work/"ordinary-api";app.mkdir()
     shutil.copy2(ROOT/"api.php",app/"api.php")
     for folder in ("src","scripts"): shutil.copytree(ROOT/folder,app/folder)

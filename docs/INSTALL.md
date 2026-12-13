@@ -1,6 +1,6 @@
 # Install and operate Freedom Shop CRM
 
-Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI and an optional authenticated JSON API. A web control panel and self-service Stable updater are planned, not part of this baseline.
+Freedom Shop CRM is a PHP and MariaDB companion application for compatible Freedom Shop installations. The current product exposes a CLI, an optional authenticated JSON API and an optional Owner web panel using the same dispatcher. Durable typed operations, versioned CRM-only migrations, offline release packaging, official Stable discovery and current-runtime manual adoption are available. The installed identity and Stable discovery section describes the gate-capable managed updater and recovery workflow. The one-time externally drained legacy bootstrap uses the same verified managed-file and CRM migration rules. First public Stable publication and representative deployed-host acceptance remain separate gates.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ Select a reviewed revision. From the product Git checkout create the runtime arc
 
 The archive contains application files, examples, schema and license; it does not contain tests, real configuration, business data, Git history or a Native installation. Select a private, appropriately owned application directory, extract the archive there, and set permissions suitable for the CLI and optional PHP-FPM account. Do not deploy a repository checkout or a database dump under an accessible document root. For AGPL redistribution, retain the license and make the corresponding source available under the applicable license terms.
 
-The current HTTP entry points are `api.php` and `openapi.php` only. Keep all other files private; preferably expose only those entry points with server configuration. For an application mounted at `/crm/`, an illustrative Nginx layout must protect the internal directory prefixes from any generic PHP location, for example:
+The current HTTP entry points are `api.php`, `openapi.php` and optional `owner.php` only. Keep all other files private; preferably expose only those entry points with server configuration. For an application mounted at `/crm/`, an illustrative Nginx layout must protect the internal directory prefixes from any generic PHP location, for example:
 
     location ^~ /crm/config/ { return 404; }
     location ^~ /crm/database/ { return 404; }
@@ -28,6 +28,39 @@ The current HTTP entry points are `api.php` and `openapi.php` only. Keep all oth
     location ^~ /crm/scripts/ { return 404; }
 
 Adapt these rules to your actual mount and server; block any other private files or artifacts as well. Test the web-server configuration and readback before enabling HTTP. Do not expose real config, backups or diagnostics.
+
+### Optional Owner web session
+
+The web entry point is disabled unless `owner_web` is configured. In the private
+configuration, replace its null value with an object containing:
+
+- `username`: the installation Owner login name.
+- `password_hash`: a locally generated PHP `password_hash(..., PASSWORD_DEFAULT)` value (not the password). Generate it using a private terminal; never store or send the password in a log or chat.
+- `capabilities` and `instances`: the same explicit capability and actor/primary binding shape as API principals below. This is a separate login, not a Bearer token or an implicit elevated Native actor.
+- Optional `public_url`: the actual HTTPS URL of `owner.php`, without query or fragment. When configured, a response containing an authorized persisted operation or plan provides `web_url` for handoff, including an unsuccessful operation outcome that needs review or recovery. A response without an authorized persisted record has no handoff link.
+
+Serve only the entry point over HTTPS, with the trusted web server setting PHP's
+HTTPS indication. Configure PHP session storage as private and writable by the
+application account. The web session checks current configured authority per
+request. Existing Bearer clients do not require Owner web setup. The panel uses
+the shared dispatcher for Inbox, History, operation/plan details, Capability
+Catalog, API Console and Settings. Imported JSON, CRM URL or supported cURL
+requests are parsed as data; imports do not execute, external headers and
+credentials are discarded. The cURL subset includes separate or attached `-X`, `-H`, `-u`,
+`--url` and inline JSON `--data`/`--json` arguments. Bare typed mutation
+requests and query objects may be imported with explicit command/method/instance
+context. The Inbox and History preserve the current filters on return from
+a record; Plan progress counts confirmed receipts, not merely prepared steps. No shell command
+or external request is executed. A mutation preview in the console prepares a
+durable operation. Execute only the exact reviewed revision and approval.
+
+The shared FPM qualification can also exercise an actual Chromium browser against
+a disposable loopback HTTPS fixture. On a development host with an existing Node,
+Playwright and Chromium test runtime in the documented Agent-style directory
+layout, set `CRM_BROWSER_RUNTIME` to that directory when running
+`python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
+This optional browser test adds no application dependency.
+The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
 
 ### Initialize the independent database
 
@@ -46,6 +79,189 @@ From the application root, run under the actual authorized service account:
     php scripts/growth.php config/config.json segments alpha
 
 On a new CRM schema, status initially reports unrefreshed/unavailable. A successful refresh publishes the verified aggregate snapshot; inspect `ok`, each instance's attempt and result, source cutoff, source fingerprint and coverage. Use test installations for first qualification. Scheduling and real commercial operations are separate authorized decisions.
+
+### CRM-only migration and runtime maintenance
+
+From a reviewed candidate or approved release, inspect the existing independent CRM schema using:
+
+    php scripts/migrate.php config/config.json status
+
+The runner verifies actual schema definitions and recorded migration digests. It can recognize a fresh schema, resume partially applied additive DDL and record completion only after postconditions pass. Use the local apply command only after separate installation/upgrade authorization, a private verified CRM backup, correct schema-scoped privileges and a quiesced initial adoption:
+
+    php scripts/migrate.php config/config.json apply
+
+The migration runner does not change any Native database or grant privileges. Existing grants may need a separately approved CRM-only adjustment for applicable DDL and journal tables. Do not apply schema.sql over a historical installation as a substitute for migration. Preserve config and historical journal records. First gate initialization requires draining old, nonparticipating runtime processes and stopping affected ingress/CRM jobs until adoption is verified.
+
+The installation-local config/.crm-runtime directory is private and must be excluded from managed file replacement and HTTP access. Once initialized, the current API/CLI entrypoints use shared admission leases, inherited by Native children; maintenance takes an exclusive lease after draining current participants. PHP-FPM and CLI must use a compatible authorized filesystem account and the Linux inherited-descriptor contract must qualify on the target host. A pending marker retains failed maintenance identity for exact resume, not automatic reopening. Reconcile actual migration status and repeat the same approved maintenance operation; never remove the gate or pending marker to force traffic through a failed migration. The gate does not fence arbitrary external writers or old unadopted code. Normal HTTP and CLI entrypoints are small admission wrappers; their replaceable implementation files are private under src/entry and are loaded only after admission. Keep these wrappers and the gate compatible across managed activation. The managed updater publishes an exact serving generation; admitting PHP processes invalidate changed managed cache entries and verify that generation before loading replaceable code. Actual authenticated HTTP readback is recorded separately from CLI verification. Gate/loader changes require a qualified boundary transition.
+
+### Build release assets (development/maintainer)
+
+For an exact trusted reviewed Git revision, use the shared committed runtime allowlist:
+
+    python3 scripts/build_release.py --version v0.1.0 --revision HEAD --output /tmp/crm-release-build
+
+The version above is illustrative. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Actual release identity and installed verification remain separate work.
+
+### Installed identity and Stable discovery
+
+The installed-update foundation is available through the trusted local CLI:
+
+    php scripts/update.php config/config.json status
+    php scripts/update.php config/config.json check
+
+The status reads actual managed file hashes and CRM schema state after adoption.
+Check additionally reads the official public repository's Stable catalog. It
+does not install anything, execute an arbitrary URL, or require an API token.
+The Owner Settings page uses the same read-only check.
+
+For a manually installed copy of the exact current gate-capable runtime ZIP,
+retain the reviewed offline build manifest and its independently verified
+SHA-256. Quiesce the existing CRM ingress and writers for one-time adoption
+of a previously unadopted runtime. Verify the actual CRM schema is initialized
+and any required separately authorized migration has completed, then run:
+
+    php scripts/update.php config/config.json adopt /private/path/to/manifest.json MANIFEST_SHA256
+
+Adoption checks actual managed bytes, current migration definitions, the
+independent CRM schema and configured database identity before and under the
+existing maintenance gate. It records the verified migration ledger and a
+private installation identity. A manual build is identified by its commit and
+digest, not described as a published version. Do not adopt an older unverified
+runtime by supplying a manifest that does not match it. Replaying the same
+identity is safe; a conflicting identity is diagnosed without replacing it.
+
+For an exact manually installed gate-capable official Stable package, select
+its actual GitHub release ID from the official catalog:
+
+    php scripts/update.php config/config.json adopt-release RELEASE_ID
+
+This fetches and verifies the official manifest and checksum assets, then
+checks the installed bytes and schema under the same local adoption gate.
+An existing manual identity may be promoted only for the identical manifest
+and configured database; a conflicting official asset identity is rejected.
+Do not use adoption as an install or upgrade command.
+
+The official release/package verifier binds the public repository, release ID,
+tag commit/tree, asset IDs, sizes, checksums and exact manifest members. It
+streams validated archive members into private staging; arbitrary package URLs
+and blind extraction are not part of the contract.
+
+### Managed update and recovery
+
+For an adopted gate-capable installation, select an actual newer official
+Stable release. In Settings, an Owner with the existing maintain capability
+can check, review the pinned release, select Update, observe its progress,
+and continue the same operation after interruption. Trusted CLI uses the
+same engine:
+
+    php scripts/update.php config/config.json start RELEASE_ID
+    php scripts/update.php config/config.json status
+    php scripts/update.php config/config.json continue OPERATION_ID
+    php scripts/update.php config/config.json run OPERATION_ID
+    php scripts/update.php config/config.json rollback OPERATION_ID
+
+Start and continue launch a detached worker (Linux setsid); run executes
+the same worker in the foreground. The operation ID, not a new release
+selection, identifies interrupted work. A verified prior runtime snapshot
+keeps authenticated recovery available during writer drain. Download,
+validation and preparation precede activation. The target runtime checks
+its own migration definitions and Native compatibility; actual new CRM
+schema migrations require a private logical CRM recovery point
+(mariadb-dump). Code-only updates do not create a database dump.
+CLI and PHP-FPM need compatible filesystem ownership, PHP CLI, the existing
+PHP extensions (including curl and zip for release retrieval), and the
+protected installation-local config/.crm-runtime directory.
+
+Complete means the installed identity and actual schema have been verified.
+When an HTTP interface is deployed, awaiting_web also requires a successful
+authenticated Owner Settings or API status request under the new serving
+generation. Declare the actual API deployment in the private root-level
+`http_api_served` setting: `true` for an enabled HTTP API, `false` for a
+CLI-only API-principal configuration. An absent or null value preserves the
+conservative legacy inference from configured Bearer principals. This setting
+describes the serving-verification requirement, not API access control; configure
+actual HTTP ingress independently. A configured Owner web session always requires
+HTTP readback. CLI-only installations can keep their Bearer principals and
+complete with verified CLI identity. Do not claim HTTP readback when none occurred.
+
+Native source compatibility is checked before writer drain and refreshed at
+activation, migration/replacement and interrupted continuation boundaries; an
+unchanged configuration file alone is not proof that Native is still available.
+Correct an actual missing prerequisite and continue the same operation, retaining
+its recovery identity. Do not infer completion from worker launch or file
+replacement. No automatic shared-service restart is performed.
+
+Rollback discards an unapplied operation when the previous installed tree and
+schema still verify, or recovers previous managed code while the same pending
+maintenance marker fences writers and the prior schema remains compatible.
+It never automatically restores a database over business records or reverses
+an incompatible migration. For an incompatible migration, continue the
+pinned operation; any separate database recovery requires an explicitly
+assessed and authorized recovery plan. Keep private schema recovery points
+and their associated receipts protected.
+
+Routine activation currently requires byte-compatible stable admission and
+control entrypoints; an incompatible boundary transition must be qualified
+separately, not bypassed or assumed to work. The workflow has been exercised
+against synthetic official release identities on disposable databases and
+PHP-FPM; this is not a published Stable release or production hosting
+acceptance. A pre-gate legacy installation requires the one-time local bootstrap below.
+It is not a routine updater or an HTTP/remote installation action.
+
+### One-time bootstrap of a verified pre-gate installation
+
+An existing manual installation without the stable gate cannot be drained
+by code it does not yet run. Obtain the separately authorized CRM-only
+maintenance window. Stop admission to its HTTP endpoints, pause its CRM
+scheduled jobs and drain existing PHP/CLI work and inherited children. Keep
+these closed until the new runtime is verified. In particular, a legacy
+entrypoint can remain cached with OPcache timestamp validation disabled:
+use a cold isolated serving process (and no stale disk cache for the old
+paths) or an independently qualified targeted host procedure. Do not restart
+shared services or change neighboring installations as a default.
+
+From the trusted maintainer checkout, generate the private predecessor
+descriptor from the exact independently verified prior runtime revision:
+
+    python3 scripts/build_release.py --predecessor --revision PREVIOUS_COMMIT --output /private/predecessor.json
+
+Retain its independently verified manifest SHA-256. This identifies the
+expected managed files, not an observed installed version. Build/obtain
+the reviewed target runtime ZIP and its manifest/checksum using the release
+procedure above. Verify the trusted target asset digests before executing
+any target code and extract it to a separate private directory outside the
+installed root. Run the following from that target package as the actual
+authorized CRM filesystem account:
+
+    php /private/target/scripts/bootstrap.php INSTALL_ROOT CONFIG_PATH /private/predecessor.json PREDECESSOR_SHA256 /private/target.manifest.json TARGET_SHA256 /private/target.zip
+
+The command verifies actual predecessor and target managed bytes, Native
+source compatibility, and independent CRM schema. It retains the verified
+previous managed bytes and a private CRM-only recovery point when schema
+migration is needed, records a persistent bootstrap identity, applies the
+target migration, replaces only managed files, publishes the new serving
+generation and adopts the exact target as a **manual** identity. It does not
+invent a published version, create a public installer, stop host processes,
+modify private configuration, or change Native data/grants. If an official
+release supplied the target, promote the identical installed identity with
+adopt-release after verification.
+
+If interrupted, keep ingress and legacy writers stopped, retain the exact
+target package and both descriptors, inspect the private bootstrap.json
+journal and repeat the same command. It reuses the original recovery point
+and reconciles actual migration/managed file state; do not remove a pending
+marker or restore stale business data automatically. The recovery point
+and predecessor snapshot remain under config/.crm-runtime/bootstrap.
+Verified success discards temporary staging. For an incompatible schema
+failure, recover forward or use a separately assessed local recovery plan.
+Do not run bootstrap against an already adopted installation as a downgrade.
+
+After successful activation, check installed status and an actual authenticated
+CLI/API status/OpenAPI request with the intended runtime identity, and verify
+the intended Owner session/Settings and private-path denial where enabled.
+Only then resume the previously authorized CRM schedule and ingress.
+Local bootstrap activation is not itself proof of a cold serving process
+or a successful production cutover.
 
 ## Register and configure instances
 
@@ -72,7 +288,7 @@ The same application dispatcher serves CLI and HTTPS; no extra service, database
 
 Store the original token in your authorized HTTP client or Gateway credential configuration. The single private root-level `api_principals` map contains named principals, each with `token_sha256` (the lowercase SHA-256 digest), `capabilities` and explicit `instances` bindings. See config/config.example.json. The principal name is an installation label, not a caller-supplied identity. The Gateway Bearer credential is the original token, not its digest or a value prefixed with Bearer. Configure the existing Gateway Generic REST target and HTTPS base URL; no additional target or mandatory second token is needed.
 
-Capabilities are explicit: `read` reads analytical and ordinary Native campaign data; `maintain` permits refresh/review of CRM-owned state; `coordinate` permits the supported preparation and explicitly authorized coordination workflow, subject to current Native authority for the selected instance. An instance binding can be an empty object for reads/maintenance or contain the trusted Native `actor` and `primary` numeric identities for coordination. A single authorized principal with all three capabilities and applicable actor mappings supports the complete workflow. Other principals can have narrower capability and instance scope; an unmapped instance cannot coordinate. Discovery describes the available contract and configured access, not actual permission to launch. With no configured principal, HTTP authentication is unavailable. Trusted local CLI administration remains available for analytical/maintenance commands using protected filesystem access; supplying `GROWTH_API_TOKEN` applies the same principal scope as HTTP, and campaign_operations requires that token.
+Capabilities are explicit: `read` reads analytical and ordinary Native campaign data; `maintain` permits refresh/review of CRM-owned state; `coordinate` permits the supported preparation and explicitly authorized coordination workflow, subject to current Native authority for the selected instance. An instance binding can be an empty object for reads/maintenance or contain the trusted Native `actor` and `primary` numeric identities for coordination. A single authorized principal with all three capabilities and applicable actor mappings supports the complete workflow. Other principals can have narrower capability and instance scope; an unmapped instance cannot coordinate. Discovery describes the available contract and configured access, not actual permission to launch. With no configured principal, HTTP authentication is unavailable. Bearer principals also support authenticated CLI; set `http_api_served` to describe the actual HTTP deployment for managed update verification, not to disable or enable authentication. Trusted local CLI administration remains available for analytical/maintenance commands using protected filesystem access; supplying `GROWTH_API_TOKEN` applies the same principal scope as HTTP, and campaign_operations and operations require that token.
 
 Rotate by replacing the digest and corresponding client credential. Do not place tokens in URLs or Git. Verify that HTTPS reaches PHP-FPM with the Authorization header, missing or invalid tokens are denied, and internal files are inaccessible.
 
@@ -104,10 +320,67 @@ Rotate by replacing the digest and corresponding client credential. Do not place
 | GET | api.php?command=capabilities | Exact registered commands, parameters, schemas, credentials, configured instances and operation dependencies |
 | GET | openapi.php (also api.php?command=openapi) | OpenAPI 3.0.3 transport contract and command inventory |
 | POST | api.php?command=campaign_operations&instance=alpha | Native list/detail/report, selection and explicitly authorized coordination using the same principal |
+| GET / POST | api.php?command=operations&instance=alpha | Scoped durable intents and typed plan lifecycle |
 
-Append `&instance=alpha` (or any configured instance key) to select just that instance. `customer`, `commercial_quote`, `audience_preview` and every `campaign_operations` POST (including its capabilities operation) require an explicit instance. `purchased_volume` and `decision_intelligence` also require an explicit instance for exact-customer or caller-supplied economic inputs. For other instance-scoped analytical commands, omit instance to operate on all authorized instances; global GET capabilities/openapi discovery needs no instance. GET api.php defaults to status. Authenticate with `Authorization: Bearer <token>`. POST refresh and review take no body. Valid executed commands return HTTP 200 with the same versioned JSON envelope as the CLI, including `ok:false` and individual instance errors on partial failure. Invalid authentication returns 401, unknown command/instance 400, insufficient capability or instance access 403, wrong method 405 and unavailable API/refresh capability 503. Check both HTTP status and JSON ok; a successful HTTP response is not evidence every requested refresh succeeded. Responses are private and not cacheable. No SQL, shell command, source path or database credential is supplied by an HTTP caller. The shared-principal campaign_operations POST is documented in the Native coordination section.
+Append `&instance=alpha` (or any configured instance key) to select just that instance. `customer`, `commercial_quote`, `audience_preview`, every `campaign_operations` POST (including its capabilities operation), and `operations` require an explicit instance. `purchased_volume` and `decision_intelligence` also require an explicit instance for exact-customer or caller-supplied economic inputs. For other instance-scoped analytical commands, omit instance to operate on all authorized instances; global GET capabilities/openapi discovery needs no instance. GET api.php defaults to status. Authenticate with `Authorization: Bearer <token>`. POST refresh and review take no body. Valid executed commands return HTTP 200 with the same versioned JSON envelope as the CLI, including `ok:false` and individual instance errors on partial failure. Invalid authentication returns 401, unknown command/instance 400, insufficient capability or instance access 403, wrong method 405 and unavailable API/refresh capability 503. Check both HTTP status and JSON ok; a successful HTTP response is not evidence every requested refresh succeeded. Responses are private and not cacheable. No SQL, shell command, source path or database credential is supplied by an HTTP caller. The shared-principal campaign_operations POST is documented in the Native coordination section.
 
 PHP-FPM reads stored snapshots, the measurement registry, catalogue and capability metadata without child processes. GET openapi returns the raw OpenAPI document (CLI wraps it in document); all other commands retain the normal result envelope. For direct HTTP refresh/review, live planning, opportunities, outcomes, intelligence, experiment_review, customers, customer, campaign_journey, purchased_volume, analytics, commercial_quote, audience_preview or decision_intelligence, and all campaign_operations operations except capabilities, PHP-FPM needs proc_open/proc_close and the matching PHP CLI executable; native compiler children are invoked with a trusted installation path; stdin is closed except for explicitly authorized private inputs such as the current-offer/group projection, purchased-volume reader and the shared-principal Native coordination Native read/coordination request. In aaPanel PHP 8.5 Settings > Disabled functions, remove proc_open if needed, then restart PHP-FPM only with Owner authorization. This affects every site using that shared pool. Keep the existing site open_basedir protection; the app does not need /dev/null or a wider file-access setting. If refresh/planning/opportunities/outcomes/intelligence/experiment_review/customers/customer/campaign_journey/purchased_volume/analytics/commercial_quote/audience_preview/decision_intelligence cannot run in the web SAPI, status/review_status/lifecycle/segments/measurements/catalogue/capabilities/openapi remain available; campaign_operations capabilities also remains available for an explicit authorized instance without child processes. Other campaign_operations operations require the child process; a process failure is returned in their JSON envelope (HTTP 200 with ok=false and diagnostic), not a successful report. Use CLI over Gateway SSH for the live operations with GROWTH_API_TOKEN set privately for campaign_operations. No extra mandatory PHP configuration or process service. Respect the actual PHP-FPM/request/client timeout; when a transport response is lost, reconcile status/cutoff before retrying, or use CLI for longer runs. Test authenticated reads and one approved refresh on the real deployed origin before declaring operational API delivery.
+
+## Durable operations (API and CLI)
+
+API and CLI use the same command dispatcher, input validation and current principal/instance scope. Trusted-local non-coordination CLI commands retain their existing local authority. HTTP keeps its method and status conventions; CLI selects the registered method and action automatically. The authenticated Owner console uses the same dispatcher.
+
+Discover the exact contract through capabilities with query={"command":"operations"}. The new command is the persisted business-intent lifecycle, not the existing Native draft retrieval named campaign_operations.prepare. It requires the existing coordinate capability and the current Native actor binding for the selected instance. Another configured principal may continue an operation only with the same verified source and actual Native actor ownership; changing the principal label does not grant authority. When a genuinely different Native actor needs to act, use an independently authorized typed input and a fresh operation ID, then re-preview under that actor. The original actor can cancel its own known-unapplied intent first; do not replace or cancel an uncertain/admitted effect by creating another one. Read current shared Native objects through their authorized detail/prepare contract where applicable. Actor-private saved drafts, old approvals and receipts are not transferable.
+
+Prepare wraps one existing typed mutation preview (Native working definition, transition, CRM registry change or allocation). Generate a fresh random 32-lowercase-hex operation_id for a distinct intent. The following is synthetic:
+
+    {"action":"prepare","request":{"operation":"registry","action":"preview","operation_id":"0123456789abcdef0123456789abcdef","kind":"proposal","record_id":"example","change":"upsert","record":{"behaviors":["single"]}}}
+
+For HTTP, POST that JSON to api.php?command=operations&instance=alpha. For CLI, pipe the identical JSON on stdin to:
+
+    php scripts/growth.php config/config.json operations alpha
+
+Supply the existing GROWTH_API_TOKEN privately. Inspect the returned intent.state, preview, revision and approval. Preparation persists the exact input before preview; a missing or invalid preview leaves a prepared record with diagnostic evidence, not an executable operation. Repeated prepare with the same ID and digest returns the existing intent; a different request for the same ID conflicts. Use a new ID for a distinct business intent.
+
+- GET with a URL-encoded JSON query {"action":"inspect","operation_id":"<id>"} returns the exact authorized record. GET query={"action":"list"} returns a compact cursor-paged inbox; follow next_after_operation_id with after_operation_id.
+- POST action=preview with operation_id and current revision recomputes preview evidence. POST action=cancel with those fields cancels an unadmitted intent.
+- Only after explicit authorization of a ready intent, POST action=execute with operation_id, exact revision and approval returned by the reviewed preview. The server revalidates actual Native/CRM state and reuses the existing domain owner. Ready is not launch authority. The same revision and approval acknowledge an already committed receipt without executing again.
+- After interruption, inspect; reconcile by POST action=reconcile and operation_id to recover actual receipt evidence. Unconfirmed admission is uncertain, not proof of failure. Explicit retry is available only for the existing receipt-recoverable Native apply/activate contract, with the original revision and approval. An uncertain transition or saved draft is not automatically replayable.
+- Check state, receipt, first_readback, last_error, attempts and available_actions. Native commit does not imply payment, delivery or Telegram ACK. The journal keeps typed intent, preview and attempt evidence privately, including completed records; include the operation and attempt tables in CRM-only backups.
+
+Existing direct campaign_operations clients retain read-only preview, exact approved execution and their receipt/recovery response shape. A new approved full-payload write validates the supplied approval, persists the exact typed intent in the same journal, and uses the shared execution lifecycle without another human approval. Inspect its operation_id through operations; a compatible caller can continue the same exact request after interruption. Explicitly prepared or plan-reserved IDs still use operations. Older journal rows without a retained intent retain historical receipt/recovery semantics; no missing payload is fabricated. The optional Owner web session uses the same dispatcher and journal; see the Owner web session and installed identity sections for current controls.
+
+### Typed multi-step plans
+
+Plans use the same operations command, current verified actor and source binding. Supply a fresh 32-hex plan_id, title, and an ordered steps array. Each step has its own fresh operation_id and a request (the existing typed mutation preview, including the matching operation_id) or null with a nonempty missing_input. Optional depends_on lists earlier step operation IDs, and optional bindings are objects with from (an ID in depends_on) and target (an explicit null field in the preview). Plan Prepare reserves IDs and stores the definition before effects. It does not create Native records or approve anything.
+
+For example, after a new segment step whose operation_id is S (replace S and T with actual random 32-hex IDs), a dependent transition step can be represented as:
+
+    {"operation_id":"T","depends_on":["S"],"request":{"operation":"transition","action":"preview","operation_id":"T","mode":"segment","transition":"archive","id":null},"bindings":[{"from":"S","target":"id"}]}
+
+The binding target is typed by the actual request: transition id (matching Native mode; broadcast requires rule receipt, dispatch requires dispatch receipt) or draft saved_key; working definition saved_key and saved_revision; promotion draft.config.segments.N (zero-based slot) or broadcast draft.group from a confirmed segment; allocation proposal_id and economics record.proposal_id from a confirmed proposal upsert; measurement/journey record_id from confirmed reservation upsert, record.rule_id from the confirmed **campaign promotion** receipt (not the broadcast rule), measurement record.automation_id from the broadcast automation receipt, measurement record.broadcast_id and journey record.original_broadcast_id from confirmed dispatch receipts. Draft bindings must match the working mode and recorded key/revision; CRM output IDs must match the committed source and record identity. The existing operation input and Native/CRM domain validators remain authoritative. A wrong receipt type is review-required, never a guessed ID. Inspect retains the actual operation and its receipt even when an earlier binding becomes unavailable. A pending operation reports dependency_error and does not offer execute/retry while the same admission check would refuse them; refresh after reconciliation. A committed receipt is not erased by loss of a dependency. A plan does not execute scripts, arbitrary URLs, queries or callbacks.
+
+- POST action=plan_prepare with plan_id, title and steps. Exact original Prepare replay returns the current plan even after supplying missing input; conflicting definition or step identity is rejected.
+- GET query={"action":"plan_inspect","plan_id":"<id>"} and GET query={"action":"plan_list"} are read-only. Follow next_after_plan_id with after_plan_id for paging.
+- POST action=plan_continue with plan_id and current revision materializes eligible steps using ordinary durable Prepare. It does not execute any step, repeat completed steps, or automatically retry uncertain effects. A failed or uncertain dependency blocks its dependent steps, not independent ones.
+- POST action=plan_supply with plan_id, revision, operation_id, request and optional bindings fills a previously missing request; dependencies and step identity remain fixed. Replay of the same supplied input acknowledges the stored revision.
+- Execute, re-preview, cancel or reconcile materialized steps through their existing operation ID and exact lifecycle contracts. Current dependency receipts are checked before execution. Keep stable IDs for lost-response recovery and use explicit review for any unresolved references, stale facts or missing decisions.
+
+For a scheduled experiment, a committed automation rule does not establish an admitted dispatch. Keep the measurement or journey step explicitly missing its input until the Native rule report returns the actual occurrence for the intended slot and template. Supply the observed dispatch and template IDs using plan_supply at the current revision; bind commercial rule_id, automation_id and reservation record_id from their respective confirmed receipts. The existing measurement validator checks the exact Native occurrence, start, template and frozen scope. Never substitute the automation or template ID for the dispatch, or infer delivery from the schedule receipt.
+
+The plan metadata and reserved step references are CRM-only migration 0002_durable_plan. Apply the versioned migration under the existing maintenance gate before activation. Back up the full CRM schema including the plan, step, operation and attempt tables; never modify or migrate a Native installation as part of this CRM update.
+
+### Trusted-local registry maintenance
+
+The existing planning_policy.php, economic_scenarios.php, campaign_measurements.php and campaign_journeys.php import commands now use the shared operation journal. Their validated store owners, local authority, aggregate response summaries and status/export behavior are preserved. Each import returns an operation_id; to recover after a lost response, generate and retain an explicit fresh 32-hex ID and add --operation-id=ID after the private input path. Replay the same exact authorized input and ID to acknowledge an existing receipt, not to repeat its effects.
+
+For separately prepared local imports, pass a private JSON document via stdin to:
+
+    php scripts/maintenance.php config/config.json
+
+Use action=prepare, operation_id, kind (planning, economics, measurement or journey), and document (the same existing typed import object). Preparation and preview do not change registry data. Inspect with action=inspect and operation_id; list with action=list, optional limit and after_operation_id. Preview/cancel require operation_id and revision; execute requires operation_id, revision and approval. Reconcile uses operation_id. Use the actual returned revision/approval and authorize the exact preview before executing. If the relevant registry or configured source binding changed, do not silently execute an old preview. Re-preview and review its current evidence. After interruption reconcile before deciding to execute again. Registry changes and receipt commit together; the same operation lease establishes whether an interrupted local transaction committed.
+
+This is a trusted-local CLI contract only, not a Bearer/API or Native actor grant. Local records have no Native actor or instance ownership. Migration 0003_local_intent allows NULL actor fields in the CRM operation journal; existing Native actor bindings and earlier migrations remain unchanged. Apply via the versioned CRM-only runner under the maintenance gate. A restricted CRM account performing imports needs existing registry privileges plus SELECT/INSERT/UPDATE on growth_operation and growth_operation_attempt, and SELECT on growth_operation_plan_step. No grant is changed automatically. Existing refresh/review snapshot jobs do not need interactive approval or these import privileges merely to refresh. Retain the complete journal in private CRM backups. Local inspect includes the supplied typed private document; protect it and its output as operational data. Legacy import stdout remains an aggregate summary with the stable ID, not a document export.
 
 ## 6. Customer intelligence and paid-winback planning
 
@@ -463,7 +736,7 @@ Broadcast working definitions reuse the Native content fields (type, text, text_
 
 ### Reconciliation and reports
 
-For working-definition operations, `state=native_committed` means a Native durable receipt was found and its ID reconciled. For lifecycle transitions it means the Native commit was acknowledged and recorded in the CRM journal. Neither means customers paid, a scheduler has run or Telegram acknowledged delivery. The CRM ledger stores only source/actor/operation identity, exact request and approval hashes, current pre-admission scope/fingerprints and attempt metadata, Native working key/revision and receipt, and the first successful post-commit readback. `pre_admission` is the snapshot recomputed and durably recorded before each authorized source attempt, not a reconstruction of the earlier operator preview. Its `attempt_number` counts persisted pre-admission attempts (not successful Native calls), and `observed_at` identifies the observation time. After reconciliation finds no receipt, a retry of the same Intent with the original approval revalidated replaces the unconfirmed attempt observation before Native apply; previously reconciled receipt evidence is never replaced. Prior unsuccessful observation payloads are not retained as a separate history. `first_readback` is immutable recorded observation, and `readback` is current; a subsequent native edit/compaction can legitimately change the latter. Dispatch readback separates original frozen recipient count/digest from current outcomes, with null identity evidence after compaction. No raw recipient list or message/finance history is mirrored to CRM. The exact unresolved approved working-definition request is retained privately only until its Native receipt is confirmed, then cleared. This permits explicit same-intent recovery across sessions; the history response never includes this payload. History exposes compact target metadata (Native ID/title/group or transition target) and working key/revision, not the message body or recipient list. Unconfirmed recover/execute responses include the retained pre-admission evidence; older records without target metadata report null.
+For working-definition operations, `state=native_committed` means a Native durable receipt was found and its ID reconciled. For lifecycle transitions it means the Native commit was acknowledged and recorded in the CRM journal. Neither means customers paid, a scheduler has run or Telegram acknowledged delivery. The CRM ledger stores only source/actor/operation identity, exact request and approval hashes, current pre-admission scope/fingerprints and attempt metadata, Native working key/revision and receipt, and the first successful post-commit readback. `pre_admission` is the snapshot recomputed and durably recorded before each authorized source attempt, not a reconstruction of the earlier operator preview. Its `attempt_number` counts persisted pre-admission attempts (not successful Native calls), and `observed_at` identifies the observation time. After reconciliation finds no receipt, a retry of the same Intent with the original approval revalidated replaces the unconfirmed attempt observation before Native apply; previously reconciled receipt evidence is never replaced. Material attempt outcomes are retained separately from the current admission evidence; full observation payloads are not duplicated in each attempt. `first_readback` is immutable recorded observation, and `readback` is current; a subsequent native edit/compaction can legitimately change the latter. Dispatch readback separates original frozen recipient count/digest from current outcomes, with null identity evidence after compaction. No raw recipient list or message/finance history is mirrored to CRM. The temporary pending Native request is cleared on confirmed receipt. New direct and explicit durable operations retain their typed intent and material attempt evidence privately in the same journal; older historical rows may lack this evidence. No raw recipient snapshot is copied merely for history. This permits explicit same-intent recovery across sessions; the history response never includes this payload. History exposes compact target metadata (Native ID/title/group or transition target) and working key/revision, not the message body or recipient list. Unconfirmed recover/execute responses include the retained pre-admission evidence; older records without target metadata report null.
 
 If a response is lost, call recover with the original operation_id. If the receipt is not yet confirmed, inspect history/recover. For a retained apply/activate request with retry_available=true, explicitly invoke retry with the same operation_id; the normal execution owner first reconciles Native, then revalidates the original exact approval/input. No automatically authorized retry, altered payload or new operation ID. The per-Intent lock prevents simultaneous CRM execution; Native transaction/receipt is authoritative after lost acknowledgement. Completed intents never dispatch again, even if current readback is missing or fails; check state and diagnostics. An unconfirmed saved draft may have subsequently been discarded/edited in Native: never silently recreate that draft; inspect the current Native draft state and use a newly reviewed intent only if necessary. A changed definition/revision/policy/approval needs a new reviewed intent. Independent source and analytics commits are not a distributed transaction. Do not repeat an ambiguous dispatch with a new operation_id.
 
@@ -471,11 +744,11 @@ The Native approval binds the audience definition and named group revisions, not
 
 Ordinary campaigns require no CRM measurement binding. Discover them with list, inspect exact Native identity with detail, then report with {"operation":"report","kind":"promotion","id":123} using the Native retained reporting owner; optional since/until, route, server, plan and audience follow its actual filter semantics. Wallet modes retain Native principal, bonus, pending/unknown and filter semantics. For dispatch use kind=dispatch and Native admitted ID, including current delivery/attribution facts; for scheduled rule use kind=rule and its ID (optional after for occurrence paging). Read the Native occurrence IDs and individual dispatch reports rather than summing overlapping conversions as unique customers. Missing or compacted history and unavailable attribution windows remain distinct from measured zero. Existing campaign_journey/outcomes/experiment_review remain the owners of registered fixed-arm measurement; operation records do not register or reassign a campaign automatically.
 
-Include the independent operation table in the private analytics backup, together with the existing planning/measurement/economic/journey state. Restore to the approved independent schema and reconcile existing Native receipts; do not run the original campaign again. Never restore or alter a Native source to reconstruct CRM acknowledgement.
+Include the independent operation and operation attempt tables in the private analytics backup, together with the existing planning/measurement/economic/journey state. Restore to the approved independent schema and reconcile existing Native receipts; do not run the original campaign again. Never restore or alter a Native source to reconstruct CRM acknowledgement.
 
 ### API-first operator workflow
 
-The capability document is generated from the same command inventory used by the HTTP and CLI dispatchers. Fetch authenticated GET `api.php?command=capabilities` and GET `openapi.php` (the existing `api.php?command=openapi` returns the identical document). The dedicated query-free URL is suitable for Gateway's HTTPS description registration; it invokes the same authenticated GET command regardless of query inputs. The document describes the existing multiplexed transport, not invented per-command URL routes. The operation contract includes compact workflow instructions and the typed segment_selection_definition for the returned selection handle. Registry, allocation and transition operation schemas expose disjoint oneOf forms for list/preview/execute, with required target/record fields and execution approval. Detailed command-specific schemas are under `x-ach-crm-commands` and in the capability result. The contract is version 3.4.0: current Native audience and commercial reads, with no obsolete service-sample pricing contract. Use capabilities query={"index":true} for compact discovery, or query={"command":"campaign_operations","operation":"report"} for a focused operation contract. Inspect access.capabilities, access.instances and access.coordinate_instances before acting. On separately authorized delivery, configure Gateway's OpenAPI source as HTTPS URL, Description URL as `https://crm.example.invalid/crm/openapi.php` (illustrative URL), and Document authentication as Reuse API credentials. Keep the existing API base and Bearer token. Verify actual discovery and requests through the same authorized principal; the document is generated on demand and requires no separate upload. OpenAPI publication is not itself a new authorization. The current gateway may still expose only the existing generic REST request tool until configured.
+The capability document is generated from the same command inventory used by the HTTP and CLI dispatchers. Fetch authenticated GET `api.php?command=capabilities` and GET `openapi.php` (the existing `api.php?command=openapi` returns the identical document). The dedicated query-free URL is suitable for Gateway's HTTPS description registration; it invokes the same authenticated GET command regardless of query inputs. The document describes the existing multiplexed transport, not invented per-command URL routes. The operation contract includes compact workflow instructions and the typed segment_selection_definition for the returned selection handle. Registry, allocation and transition operation schemas expose disjoint oneOf forms for list/preview/execute, with required target/record fields and execution approval. Detailed command-specific schemas are under `x-ach-crm-commands` and in the capability result. The contract is version 3.5.0: durable typed operation preparation and recovery alongside the existing Native audience, commercial and coordination contracts. Use capabilities query={"index":true} for compact discovery, or query={"command":"campaign_operations","operation":"report"} for a focused operation contract. Inspect access.capabilities, access.instances and access.coordinate_instances before acting. On separately authorized delivery, configure Gateway's OpenAPI source as HTTPS URL, Description URL as `https://crm.example.invalid/crm/openapi.php` (illustrative URL), and Document authentication as Reuse API credentials. Keep the existing API base and Bearer token. Verify actual discovery and requests through the same authorized principal; the document is generated on demand and requires no separate upload. OpenAPI publication is not itself a new authorization. The current gateway may still expose only the existing generic REST request tool until configured.
 
 Use GET catalogue with optional query object containing plan_id, server_id, category_id, active, limit, offset. A row is current stored Native catalogue evidence (including raw active flags, duration seconds, volume bytes, Toman, server/category titles where retained). It is not a customer-specific payable price, eligibility, unlimited-volume inference or provider status. Use the existing Native promotion preview for explicitly supplied illustrative terms; actual live checkout/capture evidence must come from the Native owners.
 
@@ -496,13 +769,13 @@ Production activation requires separate authorization for operation credential m
 
 After manual qualification and authorization, add an optional Cron task at the chosen operator cadence; execute the exact successful manual refresh command (all or a selected instance). Capture exit code and JSON in the private Cron log; inspect failures and source age. No separate daemon, queue, campaign scheduler or automatic send. Set freshness expectation to suit cadence and observed duration if useful. Select cadence based on commercial need and source load; no mandatory interval.
 
-For an upgrade within the current clean architecture, preserve the private bootstrap config when extracting new runtime files and always install the complete current non-secret config and all input examples. Do not maintain a legacy inline policy reader. If an older installation predates database-backed policy, qualify its explicit policy import and migration before adoption. Stop only this analytics Cron if it was enabled; take an authorized private backup of the analytics schema and private config, retain the previous reviewed code revision, and apply only documented analytics migrations. Never change the bot databases as part of the CRM schema upgrade. Run status and affected endpoint checks; refresh only if needed and separately authorized. A code-only upgrade with unchanged schema/state does not require a refresh. Verify identity/inventory and resume only the approved schedule. Roll back code and matching analytics state if necessary; use the appropriate private config/credentials and source revision. Do not rerun campaigns.
+Use the installed identity, managed update and recovery contract documented above for an adopted runtime; do not extract replacement files over a running installation. For a pre-gate predecessor, use the documented one-time legacy bootstrap after externally verified quiescence and compatible schema validation. If a historical installation predates database-backed policy, qualify its explicit policy import and migration before adoption. Preserve private configuration, independently verified managed bytes and the required CRM-only recovery point. A code-only update with unchanged schema/state does not require an aggregate refresh or database backup solely for that update. Run the documented readback and affected endpoint checks, refresh only if needed and authorized, and resume only the approved schedule. Recover by compatible managed reversal or forward recovery as appropriate; restoring a backup over newer CRM records is never an automatic rollback. Never rerun commercial effects to recover an update.
 
 Use the hosting panel's database backup/restore or an authorized DBA's mariadb-dump --single-transaction of **only the analytics database**. Keep backup and config private and do not include source DB dumps. On recovery, restore the schema to an authorized independent database, recreate/verify the selected schema-scoped grants, restore private config with correct endpoints and run status before refresh. Last-good remains visibly dated; manual refresh rebuilds current aggregates. Operational planning/economic records, Native-operation reconciliation evidence and immutable historical arms are not derivable from a refresh, so retain the analytics-only database backup or reconstruct explicitly from verified immutable source evidence. baseline refresh test restores a disposable analytics-only dump to another independent schema, checks exact retained result and then refreshes. It does not qualify production backups or a production restoration.
 
 ## Qualification on Dev
 
-Use the existing trusted native checkout containing `database/current-schema.sql` and `tools/database_fixture.py`. PHP CLI with mysqli, MariaDB tools, PHP-FPM, cgi-fcgi, Git and Python standard library are sufficient; no Composer/npm installation or hosted runner is needed. The fixtures own disposable socket-only databases, never Production configuration.
+Use the existing trusted native checkout containing `database/current-schema.sql` and `tools/database_fixture.py`. PHP CLI with mysqli, MariaDB tools, PHP-FPM, Git, Python standard library and either cgi-fcgi or Nginx with curl/OpenSSL are sufficient; no Composer/npm installation or hosted runner is needed. The fixtures own disposable socket-only databases, never Production configuration. Use `CRM_FIXTURE_TRANSPORT=nginx` to exercise actual Nginx HTTP/TLS ingress through private Unix sockets, or allow automatic selection of an installed fixture transport; no host service configuration is changed.
 
 ### Reproduce the qualified baseline
 

@@ -19,7 +19,7 @@ class OperationContractTests(unittest.TestCase):
             try {growthOperationInput(json_encode($q,JSON_THROW_ON_ERROR));$results[]=true;}
             catch(Throwable $e) {$results[]=$e->getMessage();}
         }
-        echo growthJson(['operations'=>growthApiOperationSchemas(),
+        echo growthJson(['operations'=>growthApiOperationSchemas(),'intents'=>growthApiIntentSchemas(),
             'transitions'=>GROWTH_TRANSITION_ACTIONS,'kinds'=>GROWTH_REGISTRY_KINDS,
             'analytics'=>growthApiCommands()['analytics'],
             'commercial'=>array_intersect_key(growthApiCommands(),array_flip(['commercial_quote','audience_preview'])),
@@ -84,7 +84,7 @@ class OperationContractTests(unittest.TestCase):
             case(dict(q,operation_id=OID),False)
         result=invoke([q for q,_ in cases])
         self.assertEqual(result["operations"],contract["operations"])
-        self.assertEqual(result["openapi"],[*contract["operations"].values(),contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
+        self.assertEqual(result["openapi"],[*contract["operations"].values(),*[contract["intents"][a] for a in ("prepare","preview","execute","cancel","reconcile","retry","plan_prepare","plan_continue","plan_supply")],contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
         self.assertIn("analytics",result["post_commands"])
         self.assertEqual(result["analytics"]["authorization"],"read")
         self.assertEqual(result["analytics"]["alternate_methods"],["POST"])
@@ -93,6 +93,191 @@ class OperationContractTests(unittest.TestCase):
             with self.subTest(q=q):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
+
+    def test_owner_catalog_covers_registered_shapes(self):
+        # Discover routes from the authoritative registry, not a copied
+        # command list. This is rendering/field coverage, not effect execution.
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['alpha'=>['name'=>'Fixture Alpha'],'peer'=>['name'=>'Other Fixture']]];
+        $principal=['name'=>'fixture','capabilities'=>['read','maintain','coordinate'],
+            'instances'=>['alpha'=>['actor'=>1,'primary'=>1]]];
+        $commands=growthApiCommands();
+        $routes=0;$guided=0;$advanced=0;$errors=[];
+        $csrf=str_repeat('a',64);
+        foreach($commands as $name=>$descriptor) {
+            $base=['view'=>'catalog','command'=>$name];
+            $cases=[[$base,null]];
+            if(isset($descriptor['operations'])) {
+                foreach($descriptor['operations'] as $op=>$schema) {
+                    $route=$base+['subaction'=>$op];
+                    if(isset($schema['oneOf']))
+                        foreach($schema['oneOf'] as $index=>$shape)
+                            $cases[]=[$route+['variant'=>(string)$index],$shape];
+                    else $cases[]=[$route,$schema];
+                }
+            } else {
+                $schema=$descriptor['parameters']['query']['json_schema']??null;
+                if(isset($schema['oneOf']))
+                    foreach($schema['oneOf'] as $index=>$shape)
+                        $cases[]=[$base+['variant'=>(string)$index],$shape];
+                elseif($schema!==null) $cases[0]=[$base,$schema];
+            }
+            foreach($cases as [$route,$expected]) {
+                $routes++;
+                $html=growthOwnerCatalog($config,$principal,$route,$csrf,null);
+                if(!str_contains($html,'Run request')||
+                    str_contains($html,'<option value="peer"'))
+                    $errors[]=[$route,'console_or_scope'];
+                $actual=growthOwnerGuidedSchema($route);
+                if(isset($expected['properties'])&&$actual!==$expected)
+                    $errors[]=[$route,'schema_mismatch'];
+                if($actual===null) {$advanced++;continue;}
+                $guided++;
+                if(!str_contains($html,'Run guided request'))
+                    $errors[]=[$route,'guided_form_missing'];
+                foreach((array)$actual['properties'] as $key=>$field)
+                    if(!str_contains($html,'name="typed['.growthOwnerEscape($key).']"'))
+                        $errors[]=[$route,'field_missing',$key];
+            }
+        }
+        echo growthJson(['commands'=>count($commands),'routes'=>$routes,
+            'guided'=>$guided,'advanced'=>$advanced,'errors'=>$errors]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["errors"],[],r)
+        self.assertGreaterEqual(r["routes"],r["commands"])
+        self.assertGreater(r["guided"],0)
+        self.assertEqual(r["routes"],r["guided"]+r["advanced"])
+        print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
+
+    def test_owner_response_preserves_typed_json(self):
+        # The Owner presentation layer must preserve actual JSON objects
+        # and lists, including empty dimension maps and technical evidence.
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['fixture'=>['name'=>'Fixture']]];
+        $principal=['name'=>'fixture','capabilities'=>['read'],'instances'=>['fixture'=>[]]];
+        $route=['view'=>'catalog','command'=>'openapi'];
+        $post=['web_action'=>'run_request','command'=>'openapi','method'=>'GET'];
+        [,$owner]=growthOwnerWebAction($config,$principal,$route,$post);
+        $api=growthDispatchRequest($config,$principal,'openapi',null,'GET')['body'];
+        $row=['dimensions'=>(object)[],'metrics'=>['count'=>0],'flags'=>[]];
+        $result=['ok'=>true,'instance'=>'fixture','intent'=>(object)[
+            'operation_id'=>str_repeat('a',32),'request'=>(object)['record'=>(object)[]]],
+            'page'=>['rows'=>[$row],'rows_sha256'=>hash('sha256',growthJson([$row]))]];
+        $error=['ok'=>false,'intent'=>(object)['last_error'=>(object)['code'=>'test_error','stage'=>'test']]];
+        echo growthJson(['owner'=>$owner,'api'=>$api,'result'=>$result,
+            'html'=>growthOwnerResult($result),'error'=>growthOwnerError($error)]);
+        """
+        from html import unescape
+        import re,hashlib
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["owner"],r["api"])
+        text=re.search(r'<summary>Response JSON</summary><pre>(.*?)</pre>',r["html"],re.S)
+        self.assertIsNotNone(text)
+        displayed=json.loads(unescape(text.group(1)))
+        self.assertEqual(displayed,r["result"])
+        self.assertEqual(displayed["page"]["rows"][0]["dimensions"],{})
+        self.assertEqual(displayed["page"]["rows"][0]["flags"],[])
+        self.assertEqual(displayed["page"]["rows_sha256"],hashlib.sha256(json.dumps(displayed["page"]["rows"],separators=(",",":")).encode()).hexdigest())
+        self.assertIn("Open operation",r["html"])
+        self.assertEqual(r["error"],"test_error (test)")
+
+    def test_typed_plan_contract(self):
+        php=r"""
+        require 'src/application.php';
+        $in=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);
+        $results=[];
+        foreach ($in as $q) {
+            try {$r=growthIntentInput(growthJson($q));$results[]=['method'=>growthIntentMethod($r),'request'=>$r];}
+            catch(Throwable $e) {$results[]=['error'=>$e->getMessage()];}
+        }
+        echo growthJson($results);
+        """
+        a,b,c=("a"*32,"b"*32,"c"*32)
+        request=dict(operation="preview",operation_id=a,action="apply",draft={"mode":"segment"})
+        dependent=dict(operation="transition",operation_id=b,action="preview",mode="segment",transition="archive",id=None)
+        steps=[dict(operation_id=a,request=request),dict(operation_id=b,request=dependent,depends_on=[a],
+                bindings=[{"from":a,"target":"id"}]),dict(operation_id=c,request=None,missing_input="Choose terms")]
+        plan=dict(action="plan_prepare",plan_id="d"*32,title="Example",steps=steps)
+        import copy
+        cases=[plan,dict(action="plan_inspect",plan_id=plan["plan_id"]),dict(action="plan_list"),
+            dict(action="plan_continue",plan_id=plan["plan_id"],revision=APPROVAL)]
+        for mutate in (
+            lambda q:q["steps"][1]["bindings"][0].update(target="operation_id"),
+            lambda q:q["steps"][1]["bindings"][0].update(from_="e"*32),
+            lambda q:q["steps"][1].update(depends_on=[c]),
+            lambda q:q["steps"][1]["request"].update(id=5),
+            lambda q:q["steps"][1]["request"].update(operation_id=a),
+            lambda q:q["steps"][2].pop("missing_input"),
+            lambda q:q["steps"][0]["request"].update(operation="execute",approval=APPROVAL),
+            lambda q:q["steps"][0].update(operation_id=b)):
+            invalid=copy.deepcopy(plan);mutate(invalid);cases.append(invalid)
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(cases),
+            text=True,capture_output=True,check=True).stdout)
+        self.assertEqual([r["method"] for r in result[:4]],["POST","GET","GET","POST"])
+        self.assertTrue(all("error" in r for r in result[4:]),result)
+
+    def test_shared_dispatch_transport_and_scope(self):
+        php=r"""
+        require 'src/dispatch.php';
+        $config=['instances'=>['alpha'=>['name'=>'Alpha'],'beta'=>['name'=>'Beta']]];
+        $reader=['name'=>'reader','capabilities'=>['read'],'instances'=>['alpha'=>[]]];
+        $actor=['name'=>'actor','capabilities'=>['read','coordinate'],
+            'instances'=>['alpha'=>['actor'=>1,'primary'=>1]]];
+        $call=static function(?array $p,$command,$instance,$method,$params=[],$body=null,$transport='api')use($config) {
+            try {return growthDispatchRequest($config,$p,$command,$instance,$method,$params,$body,$transport);}
+            catch (GrowthDispatchFailure $e) {return ['status'=>$e->status,'code'=>$e->getMessage(),'allow'=>$e->allow];}
+        };
+        $q=['query'=>'{"index":true}'];
+        echo growthJson([
+            'api'=>$call($reader,'capabilities',null,'GET',$q),
+            'cli'=>$call($reader,'capabilities',null,null,$q,null,'cli'),
+            'web'=>$call($reader,'capabilities',null,'GET',$q,null,'web'),
+            'local'=>$call(null,'capabilities',null,null,$q,null,'cli'),
+            'unauth_api'=>$call(null,'capabilities',null,'GET',$q),
+            'unauth_web'=>$call(null,'capabilities',null,'GET',$q,null,'web'),
+            'unauth_cli_coordinate'=>$call(null,'operations','alpha',null,[],'{"action":"list"}','cli'),
+            'forbidden_instance'=>$call($reader,'status','beta','GET'),
+            'forbidden_maintain'=>$call($reader,'refresh','alpha','POST'),
+            'forbidden_coordinate'=>$call($reader,'operations','alpha','GET',['query'=>'{"action":"list"}']),
+            'bad_method'=>$call($reader,'status','alpha','POST'),
+            'bad_intent_method'=>$call($actor,'operations','alpha','POST',[],'{"action":"list"}'),
+            'ambiguous_intent'=>$call($actor,'operations','alpha','POST',['query'=>'{}'],'{"action":"list"}'),
+            'invalid_cli_intent'=>$call($actor,'operations','alpha',null,[],'{}','cli'),
+            'ambiguous_analytics'=>$call($reader,'analytics','alpha','POST',['query'=>'{}'],'{}'),
+            'operation_discovery_api'=>$call($reader,'campaign_operations','alpha','POST',[],'{"operation":"capabilities"}'),
+            'operation_discovery_cli'=>$call($reader,'campaign_operations','alpha',null,[],'{"operation":"capabilities"}','cli'),
+            'openapi'=>$call($reader,'openapi',null,'GET')
+        ]);
+        """
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(result["api"],result["cli"])
+        self.assertEqual(result["api"],result["web"])
+        self.assertEqual(set(result["api"]["body"]["instances"]),{"alpha"})
+        self.assertEqual(set(result["local"]["body"]["instances"]),{"alpha","beta"})
+        self.assertEqual(result["operation_discovery_api"],result["operation_discovery_cli"])
+        self.assertEqual(result["openapi"]["body"]["document"]["openapi"],"3.0.3")
+        for key,code,status in [
+            ("unauth_api","authentication_required",401),
+            ("unauth_web","authentication_required",401),
+            ("unauth_cli_coordinate","authentication_required",401),
+            ("forbidden_instance","instance_not_authorized",403),
+            ("forbidden_maintain","capability_not_authorized",403),
+            ("forbidden_coordinate","capability_not_authorized",403),
+            ("bad_method","method_not_allowed",405),
+            ("bad_intent_method","method_not_allowed",405),
+            ("ambiguous_intent","intent_ambiguous_query",400),
+            ("ambiguous_analytics","analytics_ambiguous_query",400)
+        ]:
+            self.assertEqual((result[key]["code"],result[key]["status"]),(code,status),key)
+        self.assertEqual(result["bad_method"]["allow"],["GET"])
+        self.assertEqual(result["bad_intent_method"]["allow"],["GET"])
+        self.assertEqual(result["invalid_cli_intent"]["body"]["error"]["code"],"intent_action_unknown")
 
 
 if __name__=="__main__":

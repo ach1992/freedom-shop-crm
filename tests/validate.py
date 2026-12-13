@@ -8,8 +8,6 @@ The plan uses the current worktree; exact acceptance requires a clean commit.
 import argparse
 import ast
 import base64
-import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -20,12 +18,17 @@ import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-UNITS = {"api_contract", "allocation", "economics", "intelligence", "pilot_outcomes", "planning_policy", "journeys", "purchased_volume", "analytics"}
+sys.path.insert(0, str(ROOT/"scripts"))
+from runtime_package import git, runtime_members, member_digest, archive_contents
+UNITS = {"api_contract", "allocation", "economics", "intelligence", "pilot_outcomes", "planning_policy", "journeys", "purchased_volume", "analytics", "release_package", "update_package"}
 GROWTH = {"growth", "unit:allocation", "unit:economics", "unit:planning_policy", "unit:purchased_volume", "unit:analytics"}
 INTEL = {"intelligence", "unit:intelligence"}
 PILOT = {"pilot", "unit:pilot_outcomes", "unit:intelligence", "unit:planning_policy", "unit:journeys"}
 COORD = {"coordination"}
-ALL = GROWTH | INTEL | PILOT | COORD | {"package", "selector", "unit:api_contract"}
+# The updater is exercised end-to-end by the coordination fixture, including
+# package adoption, legacy bootstrap, schema migration and serving recovery.
+UPDATE = COORD | {"unit:release_package", "unit:update_package"}
+ALL = GROWTH | INTEL | PILOT | COORD | {"package", "selector", "unit:api_contract", "unit:release_package", "unit:update_package"}
 # Full growth shares the cohort assertions, but the focused entry point
 # has its own initialization/early return and its own fixture environment.
 FOCUSED_SETUP_INPUTS = {
@@ -37,7 +40,7 @@ FOCUSED_SETUP_INPUTS = {
 # In particular the common compiler, config, storage and HTTP/CLI dispatch
 # have transitive consumers. Unknown/new code gets broad qualification.
 DOMAINS = {
-    **{p: ALL for p in ("api.php", "openapi.php", "scripts/growth.php", "src/application.php",
+    **{p: ALL for p in ("api.php", "openapi.php", "scripts/growth.php", "src/application.php", "src/dispatch.php",
         "src/runtime.php", "src/principals.php", "src/lifecycle.php", "src/native_source.php",
         "src/planning_store.php", "scripts/generate_lifecycle_review_sql.php",
         "scripts/native_query_bundle.php", "database/schema.sql")},
@@ -79,6 +82,36 @@ DOMAINS = {
     "src/audience_scope.php": GROWTH | PILOT | COORD,
     "tests/fixtures/native_coordination.php": COORD,
     "tests/qualify_native_coordination.py": COORD,
+    "tests/qualify_durable_operations.py": COORD,
+    "tests/qualify_plan_bindings.py": COORD,
+    "src/durable_intents_native.php": COORD,
+    "src/operation_compatibility.php": COORD,
+    "src/operation_journal.php": ALL,
+    "src/local_maintenance.php": ALL,
+    "owner.php": ALL,
+    "src/owner_session.php": ALL,
+    "src/owner_console.php": ALL,
+    "src/owner_web.php": ALL,
+    "src/owner_web.css": COORD,
+    "tests/qualify_owner_web.py": COORD,
+    "tests/qualify_catalog_submissions.py": COORD,
+    "tests/qualify_owner_browser.py": COORD,
+    "tests/fixtures/owner_browser.cjs": COORD,
+    "scripts/maintenance.php": ALL,
+    "src/durable_intents.php": ALL,
+    "src/durable_plans.php": ALL,
+    "src/durable_plans_native.php": COORD,
+    "src/schema_migrations.php": ALL,
+    "src/runtime_gate.php": ALL,
+    **{p: UPDATE for p in (
+        "scripts/bootstrap.php", "scripts/update.php", "src/update_bootstrap.php",
+        "src/update_operation.php", "src/update_package.php", "src/update_releases.php",
+        "src/update_state.php", "src/update_target.php", "src/update_files.php")},
+    **{p: COORD for p in (
+        "tests/qualify_update_adoption.py", "tests/qualify_legacy_bootstrap.py",
+        "tests/qualify_update_operation.py", "tests/fixtures/update_browser.cjs")},
+    "tests/test_update_package.py": {"unit:update_package"},
+    "scripts/migrate.php": ALL,
     "src/decision.php": ALL,
     "src/decision_native.php": GROWTH,
     "src/review.php": GROWTH,
@@ -91,6 +124,7 @@ DOMAINS = {
     "scripts/customer_queries.php": GROWTH,
     "tests/qualify_growth_customers.py": GROWTH,
     "tests/qualify_growth_api.py": ALL,
+    "tests/fixture_http.py": ALL,
     "tests/planning_fixture.py": ALL,
     "tests/native_fixture.py": ALL,
     "tests/qualify_native_migrated_reports.py": PILOT | COORD,
@@ -104,10 +138,10 @@ DOMAINS = {
     "tests/test_validation.py": {"selector"},
     "tests/test_api_contract.py": {"unit:api_contract"},
     "scripts/runtime-files.txt": {"package", "selector"},
+    "scripts/runtime_package.py": {"package", "selector", "unit:release_package"},
+    "scripts/build_release.py": UPDATE | {"package"},
+    "tests/test_release_package.py": {"unit:release_package"},
 }
-
-def git(*args, root=ROOT):
-    return subprocess.check_output(["git", "-C", str(root), *args])
 
 def changed(base, root=ROOT):
     # Deletions and both rename sides matter. Include untracked non-ignored files.
@@ -196,59 +230,6 @@ def select(changes, *, equivalent=(), dependency_changed=False, full=False, scal
         lint.add("*")
     return {"checks": sorted(selected), "lint": sorted(lint), "reasons": reasons,
             "native_dependency_changed": dependency_changed, "scale": scale}
-
-def runtime_members(paths, files):
-    # One allowlist for deployment and validation; coverage comes from the
-    # intended inventory, not from the archive (which may omit files).
-    if not paths or len(paths) != len(set(paths)) or any(not p or Path(p).is_absolute() or ".." in Path(p).parts for p in paths):
-        raise ValueError("invalid runtime manifest")
-    actual = set()
-    for p in paths:
-        matches = {f for f in files if f == p or f.startswith(p+"/")}
-        if not matches:
-            raise ValueError("missing runtime path: "+p)
-        if actual & matches:
-            raise ValueError("overlapping runtime paths")
-        actual |= matches
-    expected = {f for f in files if f in ("api.php", "openapi.php", "database/schema.sql", "LICENSE") or
-                f.startswith("src/") or (f.startswith("scripts/") and f.endswith(".php")) or
-                (f.startswith("config/") and f.endswith(".example.json"))}
-    if expected != actual:
-        raise ValueError("runtime manifest coverage mismatch")
-    # This is the existing packaging contract, not an application constraint.
-    # Reconcile it with the manifest when adding new reviewed runtime assets.
-    if any(f.startswith(("data/", "reports/", "tests/", "strategy/", "docs/", ".git/"))
-           or f == "config/config.json" or f == "scripts/runtime-files.txt"
-           or f.endswith(".py") for f in actual):
-        raise ValueError("non-runtime package member")
-    return actual
-
-def member_digest(members):
-    return hashlib.sha256("".join(hashlib.sha256(v).hexdigest()+"  "+f+"\n"
-                                  for f,v in sorted(members.items())).encode()).hexdigest()
-
-def archive_contents(revision, root=ROOT):
-    """Verify the actual documented ZIP against the committed runtime blobs."""
-    paths = git("show", revision+":scripts/runtime-files.txt", root=root).decode().splitlines()
-    entries = {}
-    for entry in git("ls-tree", "-r", "-z", revision, root=root).split(b"\0"):
-        if entry:
-            metadata, path = entry.split(b"\t", 1)
-            entries[os.fsdecode(path)] = metadata.split()
-    expected = runtime_members(paths, entries)
-    if any(entries[f][0] not in (b"100644", b"100755") or entries[f][1] != b"blob" for f in expected):
-        raise ValueError("runtime archive requires regular file blobs")
-    intended = {f: git("show", revision+":"+f, root=root) for f in expected}
-    # Same Git archive operation as INSTALL.md, including archive attributes.
-    with zipfile.ZipFile(io.BytesIO(git("archive", "--format=zip", revision, *paths, root=root))) as archive:
-        names = [info.filename for info in archive.infolist() if not info.is_dir()]
-        if len(names) != len(set(names)) or set(names) != expected:
-            raise ValueError("runtime archive membership mismatch: missing="+repr(sorted(expected-set(names)))+
-                             ", unexpected="+repr(sorted(set(names)-expected)))
-        members = {f: archive.read(f) for f in names}
-    if members != intended or member_digest(members) != member_digest(intended):
-        raise ValueError("runtime archive content mismatch: "+repr(sorted(f for f in expected if members[f]!=intended[f])))
-    return members
 
 def validate_examples(root, members):
     for f, data in members.items():

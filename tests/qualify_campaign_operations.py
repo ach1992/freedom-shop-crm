@@ -828,11 +828,14 @@ def qualify_operational_boundaries(http,sql,source_digest,peer_digest,peer_schem
         assert not denied["ok"] and denied["error"]["code"]=="operation_identity_conflict",denied
 
     sources_before=(source_digest(),peer_digest())
+    # These scope-only proposals must not overlap the later 777-day durable
+    # allocation fixture. Keep the real overlap protection active.
     records={}
     for instance in ("fixture","peer"):
         rid="fixture-boundary-"+instance
         q,r=apply(dict(operation="registry",action="preview",kind="proposal",change="upsert",
-                       record_id=rid,operation_id=uuid.uuid4().hex,record={"behaviors":["single"]}),instance=instance)
+                       record_id=rid,operation_id=uuid.uuid4().hex,record={"behaviors":["single"],
+                       "min_elapsed_days_exclusive":0,"max_elapsed_days_inclusive":1}),instance=instance)
         assert r["state"]=="crm_committed"
         assert ok(call(dict(operation="recover",operation_id=q["operation_id"]),instance=instance))==r
         records[instance]=(rid,q)

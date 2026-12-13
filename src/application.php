@@ -15,6 +15,8 @@ require_once __DIR__.'/decision.php';
 require_once __DIR__.'/review.php';
 
 require_once __DIR__.'/campaign_operations.php';
+require_once __DIR__.'/durable_intents.php';
+require_once __DIR__.'/durable_plans.php';
 
 require_once __DIR__.'/catalogue.php';
 require_once __DIR__.'/analytics.php';
@@ -24,7 +26,7 @@ require_once __DIR__.'/api_contract.php';
 function growthRun(array $config,string $command,?string $selected=null,?int $days=null,?string $campaign=null,?array $cohortDays=null,mixed $customerQuery=null): array {
     $stage='config';
     try {
-        if (!isset(growthApiCommands()[$command])||$command==='campaign_operations')
+        if (!isset(growthApiCommands()[$command])||in_array($command,['campaign_operations','operations'],true))
             throw new RuntimeException('unknown_command');
         if ($selected!==null && !array_key_exists($selected,growthVisibleInstances($config)))
             throw new RuntimeException('unknown_instance');

@@ -9,3 +9,5 @@ __pycache__/
 .env
 *.sql.gz
 *.zip
+
+/config/.crm-runtime/

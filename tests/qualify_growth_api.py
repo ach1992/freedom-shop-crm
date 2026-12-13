@@ -14,6 +14,7 @@ import subprocess
 import time
 from urllib.parse import urlencode
 from planning_fixture import policy_command
+from fixture_http import fixture_ingress, fixture_request, transport
 from test_economics import capacity_projection_models, assert_projection_model
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,12 +30,14 @@ def configure_principal(config, token=TOKEN, name="fixture-client", capabilities
 
 
 @contextmanager
-def fpm(work, env, app, native_roots, disabled=""):
+def fpm(work, env, app, native_roots, disabled="", opcache=False):
     executable=shutil.which("php-fpm"+subprocess.check_output(
         ["php","-r",'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;'],text=True)) or shutil.which("php-fpm")
-    if not executable or not shutil.which("cgi-fcgi"):
-        raise RuntimeError("API qualification requires existing PHP-FPM and cgi-fcgi")
+    if not executable:
+        raise RuntimeError("API qualification requires existing PHP-FPM")
+    transport()
     socket=work/"api.sock"
+    sessions=work/"owner-sessions";sessions.mkdir(mode=0o700,exist_ok=True)
     config=work/"fpm.conf"
     config.write_text(f"""[global]
 error_log = {work}/fpm.log
@@ -47,7 +50,10 @@ pm.max_children = 1
 php_admin_value[open_basedir] = {app}:{":".join(native_roots)}:/tmp/
 php_admin_value[disable_functions] = {disabled}
 php_admin_flag[display_errors] = off
+php_admin_value[session.save_path] = {sessions}
 """)
+    if opcache:
+        with config.open("a") as f:f.write("php_admin_value[opcache.enable] = 1\nphp_admin_value[opcache.validate_timestamps] = 0\nphp_admin_value[opcache.file_update_protection] = 0\n")
     proc=subprocess.Popen([executable,"-F","-y",str(config)],env=env,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
@@ -75,9 +81,7 @@ php_admin_flag[display_errors] = off
             if body is not None: args['CONTENT_TYPE']='application/json'
             if auth is not None: args["HTTP_AUTHORIZATION"]="Bearer "+auth
             started=time.monotonic()
-            p=subprocess.run(["cgi-fcgi","-bind","-connect",str(socket)],env=args,
-                             input=payload,capture_output=True,check=True,timeout=150)
-            raw=p.stdout.decode()
+            raw=fixture_request(socket,args,payload,timeout=150).decode()
             headers,body=raw.replace("\r\n","\n").split("\n\n",1)
             pairs=dict(line.split(": ",1) for line in headers.splitlines() if ": " in line)
             assert int(pairs.get("Status","200").split()[0])==status,(headers,body)
@@ -109,7 +113,8 @@ php_admin_flag[display_errors] = off
                         mariadb=snapshot(database) if database else None)
         call.metrics=[]
         call.resources=resources
-        yield call
+        with fixture_ingress(work,app,socket,env):
+            yield call
     finally:
         if proc.poll() is None: proc.terminate()
         try: proc.wait(timeout=8)
