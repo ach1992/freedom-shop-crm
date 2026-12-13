@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
+
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 ini_set('display_errors','0');
 require_once __DIR__.'/../src/runtime.php';

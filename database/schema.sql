@@ -143,13 +143,46 @@ CREATE TABLE IF NOT EXISTS growth_operation (
     result_kind VARCHAR(24) CHARACTER SET ascii NOT NULL,
     native_token CHAR(24) CHARACTER SET ascii COLLATE ascii_bin NULL,
     request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    approval_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    approval_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     preview_evidence JSON NOT NULL,
     request_payload JSON NULL, -- exact pending approved request; cleared on confirmed receipt
     first_readback JSON NULL,
     created_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
     completed_at DATETIME(6) NULL,
     result JSON NULL,
+    -- Explicit durable intent; NULL state identifies a historical/direct receipt.
+    intent_state ENUM('prepared','ready','admitted','review_required','failed','cancelled') NULL,
+    intent_revision CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    intent_payload JSON NULL,
+    intent_preview JSON NULL,
+    intent_error JSON NULL,
+    prepared_by JSON NULL,
+    executed_by JSON NULL,
+    intent_updated_at DATETIME(6) NULL,
     KEY growth_operation_history(instance_key,source_id,actor_id,actor_row_id,created_at,operation_id),
     KEY growth_operation_record(domain,mode,record_key,instance_key)
+) ENGINE=InnoDB;
+
+-- Confirmed structural migration progress. Only the independent CRM schema
+-- is eligible; fresh installations record applied migrations on qualification.
+CREATE TABLE IF NOT EXISTS growth_schema_migration (
+    migration_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    migration_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    started_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    completed_at DATETIME(6) NULL
+) ENGINE=InnoDB;
+
+-- Material execution/reconciliation attempts, not duplicate intent payloads.
+CREATE TABLE IF NOT EXISTS growth_operation_attempt (
+    attempt_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    operation_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    action ENUM('execute','retry','reconcile') NOT NULL,
+    intent_revision CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    approval_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    actor JSON NOT NULL,
+    started_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+    finished_at DATETIME(6) NULL,
+    outcome JSON NULL,
+    KEY growth_operation_attempt_history(operation_id,attempt_id),
+    FOREIGN KEY (operation_id) REFERENCES growth_operation(operation_id)
 ) ENGINE=InnoDB;

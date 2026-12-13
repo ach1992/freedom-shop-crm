@@ -265,6 +265,7 @@ function growthApiCommands(): array {
         'interpretation'=>'Observed membership, unknown membership and observed deliverability are distinct. Protected arms and tests are evidence, not automatic exclusion. No launch or group creation.'];
     $commands['audience_preview']['native_condition_reference']='https://github.com/ach1992/freedom-shop/blob/main/docs/SALES-PROMOTIONS.md#build-reusable-audiences';
     $commands['campaign_operations']=growthApiOperations();
+    $commands['operations']=growthApiIntents();
     return $commands;
 }
 function growthApiMethods(array $command): array {
@@ -424,6 +425,45 @@ function growthApiOperations(): array {
         ],'native_transitions'=>GROWTH_TRANSITION_ACTIONS,
         'unsupported_native_dependencies'=>['coupon_toggle_owns_separate_transaction','verified_copy_capture_requires_native_context']];
 }
+function growthApiIntentSchemas(): array {
+    $id=['type'=>'string','pattern'=>'^[a-f0-9]{32}$'];
+    $revision=['type'=>'string','pattern'=>'^[a-f0-9]{64}$'];
+    $schemas=growthApiOperationSchemas();
+    $preview=[$schemas['preview']];
+    foreach (['transition','registry','allocation'] as $name) {
+        foreach ($schemas[$name]['oneOf'] as $schema)
+            if (($schema['properties']->action['enum']??[])===['preview']) $preview[]=$schema;
+    }
+    $schema=static fn($action,$fields,$required)=>growthApiObject(['action'=>growthApiEnum([$action])]+$fields,['action',...$required]);
+    return [
+        'prepare'=>$schema('prepare',['request'=>['oneOf'=>$preview]],['request']),
+        'inspect'=>$schema('inspect',['operation_id'=>$id],['operation_id']),
+        'list'=>$schema('list',['after_operation_id'=>$id,'limit'=>growthApiInteger(1)],[]),
+        'preview'=>$schema('preview',['operation_id'=>$id,'revision'=>$revision],['operation_id','revision']),
+        'execute'=>$schema('execute',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval']),
+        'cancel'=>$schema('cancel',['operation_id'=>$id,'revision'=>$revision],['operation_id','revision']),
+        'reconcile'=>$schema('reconcile',['operation_id'=>$id],['operation_id']),
+        'retry'=>$schema('retry',['operation_id'=>$id,'revision'=>$revision,'approval'=>$revision],['operation_id','revision','approval'])
+    ];
+}
+function growthApiIntents(): array {
+    $schemas=growthApiIntentSchemas();
+    return ['method'=>'POST','alternate_methods'=>['GET'],'path'=>'/api.php','authorization'=>'coordinate','requires_native_process'=>true,
+        'description'=>'Durable business intent lifecycle. Prepare persists a complete existing typed mutation preview before effects; execute only its exact reviewed revision and approval. Same current Native actor and instance authority as existing coordination.',
+        'parameters'=>['command'=>['required'=>true,'schema'=>growthApiEnum(['operations'])],
+            'instance'=>['required'=>true,'schema'=>['type'=>'string']],
+            'query'=>['required'=>false,'schema'=>['type'=>'string'],'json_schema'=>['oneOf'=>[$schemas['inspect'],$schemas['list']]]]],
+        'operations'=>$schemas,'operation_methods'=>array_map(static fn($action)=>in_array($action,['inspect','list'],true)?'GET':'POST',
+            array_combine(array_keys($schemas),array_keys($schemas))),
+        'operation_authorization'=>array_fill_keys(array_keys($schemas),['default'=>'coordinate']),
+        'workflow'=>[
+            'prepare'=>'Use a fresh 32-hex operation_id inside request. Submit the existing campaign_operations preview, transition preview, registry preview or allocation preview shape. Re-submit same Prepare after lost acknowledgement to recover the same intent.',
+            'inspect'=>'GET query={"action":"inspect","operation_id":"..."} is read-only. A prepared or ready state is not authorization or a Native mutation.',
+            'execute'=>'POST action=execute, operation_id, revision and approval from the exact ready intent after explicit authorization. No re-entry of the payload. Revalidate current Native facts and actor before effects. A committed receipt is not downstream delivery.',
+            'recover'=>'Reconcile a possibly admitted intent before an explicitly authorized retry. Prepared/ready/review_required can re-preview or cancel; admitted cannot cancel. Uncertain transitions and saved drafts are not blindly retried.',
+            'history'=>'GET list is instance/actor scoped, keyset paged with next_after_operation_id. Older records remain visible with only actually retained evidence.']
+    ];
+}
 function growthApiAccess(array $config): array {
     return ['mode'=>isset($config['_principal_capabilities'])?'bearer':'trusted_local',
         'capabilities'=>$config['_principal_capabilities']??['read','maintain'],
@@ -456,8 +496,8 @@ function growthApiCapabilityInput(mixed $raw): ?array {
         return $q;
     }
     if (array_intersect(array_keys($q),['index','dataset','mode','metrics'])) throw new RuntimeException('capability_query_invalid');
-    if (array_key_exists('operation',$q)&&($q['command']!=='campaign_operations'||
-        !is_string($q['operation'])||!isset(growthApiCommands()['campaign_operations']['operations'][$q['operation']])))
+    if (array_key_exists('operation',$q)&&(!in_array($q['command'],['campaign_operations','operations'],true)||
+        !is_string($q['operation'])||!isset(growthApiCommands()[$q['command']]['operations'][$q['operation']])))
         throw new RuntimeException('capability_query_invalid');
     return $q;
 }
@@ -481,6 +521,7 @@ function growthApiCapabilities(array $config,mixed $raw=null): array {
             $op=$focus['operation'];$c=&$commands[$name];
             $c['operations']=[$op=>$c['operations'][$op]];
             $c['operation_authorization']=[$op=>$c['operation_authorization'][$op]];
+            if (isset($c['operation_methods'])) $c['operation_methods']=[$op=>$c['operation_methods'][$op]];
             if ($op!=='registry') unset($c['registry_records']);
             if (!in_array($op,['select','prepare','preview','execute','registry'],true))
                 unset($c['selection_handle'],$c['segment_selection_definition']);
@@ -519,10 +560,10 @@ function growthApiOpenApi(): array {
                 '400'=>['description'=>'Invalid command or parameters'],'401'=>['description'=>'Authentication required'],
                 '403'=>['description'=>'Instance or capability not authorized'],'405'=>['description'=>'Wrong method'],'503'=>['description'=>'Unavailable capability or configuration']]];
         if ($method==='POST') $op['requestBody']=['required'=>false,'description'=>'No body for refresh/review. analytics, commercial_quote and audience_preview accept their query objects and use read authorization. campaign_operations requires an instance and one typed object; only coordination requires a mapped Native actor.',
-            'content'=>['application/json'=>['schema'=>['oneOf'=>[...array_values($commands['campaign_operations']['operations']),...array_map(static fn($name)=>$commands[$name]['parameters']['query']['json_schema'],['analytics','commercial_quote','audience_preview'])]]]]];
+            'content'=>['application/json'=>['schema'=>['oneOf'=>[...array_values($commands['campaign_operations']['operations']),...array_values(array_intersect_key($commands['operations']['operations'],array_flip(['prepare','preview','execute','cancel','reconcile','retry']))),...array_map(static fn($name)=>$commands[$name]['parameters']['query']['json_schema'],['analytics','commercial_quote','audience_preview'])]]]]];
         $paths['/api.php'][strtolower($method)]=$op;
     }
-    return ['openapi'=>'3.0.3','info'=>['title'=>'AChBot CRM','version'=>'3.4.0','description'=>'Private instance-scoped analytical and explicitly authorized campaign operations.'],
+    return ['openapi'=>'3.0.3','info'=>['title'=>'AChBot CRM','version'=>'3.5.0','description'=>'Private instance-scoped analytical and explicitly authorized campaign operations.'],
         'servers'=>[['url'=>'.']],'paths'=>$paths,'components'=>['securitySchemes'=>['bearerAuth'=>['type'=>'http','scheme'=>'bearer']]],
         'x-ach-crm-commands'=>$commands];
 }

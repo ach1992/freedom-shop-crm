@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
 // Read-only analytical SQL generator. Run from the deployed bot directory.
 // Input: fixed source cutoff epoch. No config/credentials, no write or live provider call.
 if (getenv('ACH_ANALYTICS_FORMAT')==='queries') {

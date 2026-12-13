@@ -15,7 +15,7 @@ from native_fixture import optional_insert_fields
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def qualify(native):
+def qualify(native, durable_only=False):
     native = pathlib.Path(native).resolve()
     assert (native / "tools/database_fixture.py").is_file()
     sys.path.insert(0, str(native / "tools"))
@@ -53,10 +53,10 @@ def qualify(native):
         def connection(schema):
             return dict(host="localhost", database=schema, user="coord_fixture",
                         password="fixture-only", socket=str(work / "mysql.sock"))
-        def schema_digest(schema):
+        def schema_digest(schema, data_only=False):
             dump = subprocess.check_output(["mariadb-dump", "--no-defaults", "--skip-dump-date", "--skip-comments",
                                           "--protocol=SOCKET", "--socket=" + str(work / "mysql.sock"),
-                                          "-uroot", schema], env=env, timeout=30)
+                                          "-uroot", * (["--no-create-info","--skip-triggers"] if data_only else []), schema], env=env, timeout=30)
             return hashlib.sha256(dump).hexdigest()
         initial = schema_digest(other)
         # Outcome adapter also uses installed baseInfo for Native evidence.
@@ -92,9 +92,13 @@ def qualify(native):
         assert schema_digest(other)==initial
         peer=installation("native-peer",other)
         payload["crm"]["instances"]["peer"]=dict(name="Peer fixture",native_root=str(peer),source=connection(other))
-        qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result)
-        print("P12_NATIVE_CAPABILITIES_PASS")
+        if not durable_only:
+            qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result)
+            print("P12_NATIVE_CAPABILITIES_PASS")
+        from qualify_durable_operations import qualify_durable
+        qualify_durable(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),result,
+                        lambda:schema_digest(db, data_only=True))
 
 
 if __name__ == "__main__":
-    qualify(sys.argv[1])
+    qualify(sys.argv[1], "--durable-only" in sys.argv[2:])

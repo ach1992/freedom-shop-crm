@@ -157,26 +157,29 @@ function growthOperationInput(mixed $raw): array {
     return $q;
 }
 
-function growthOperationRun(array $config,?string $selected,array $q,?array $actor): array {
+function growthOperationRun(array $config,?string $selected,array $q,?array $actor,bool $durable=false): array {
+    $command=$durable?'operations':'campaign_operations';
     $stage='operation_input';
     try {
-        if ($q['operation']==='capabilities')
+        if (!$durable&&$q['operation']==='capabilities')
             return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,'ok'=>true,
                 'contract'=>growthApiOperations(),'access'=>growthApiAccess($config)];
         $instance=$config['instances'][$selected];
         growthValidateInstance($selected,$instance,$config['analytics']);
         $stage='operation_native';
         // Never send the API credential or other principals' mappings to the native child.
-        $nativeOnly=in_array($q['operation'],['list','detail','report'],true)&&growthOperationCapability($q)==='read';
+        $nativeOnly=!$durable&&in_array($q['operation'],['list','detail','report'],true)&&growthOperationCapability($q)==='read';
         $result=growthNativeInvoke('native_campaign_operations.php',$instance['native_root'],time(),
             privateInput:['instance'=>$selected,'registration'=>$instance,'analytics'=>$nativeOnly?null:$config['analytics'],
-                'instances'=>in_array($q['operation'],['select','registry','allocation','retry'],true)||($q['draft']['definition']['kind']??null)==='crm_selection'?
+                'instances'=>($durable?in_array($q['action'],['prepare','preview','execute','retry'],true):
+                    (in_array($q['operation'],['select','registry','allocation','retry'],true)||($q['draft']['definition']['kind']??null)==='crm_selection'))?
                     $config['instances']:array_map(static fn($i)=>['name'=>$i['name']??''],$config['instances']),
-                '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q],preserveResultObjects:true);
+                '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q,
+                'durable'=>$durable,'principal'=>['name'=>$config['_principal_name']??null,'transport'=>PHP_SAPI==='cli'?'cli':'api']],preserveResultObjects:true);
         if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
-        return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;
+        return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,'source_id'=>growthSourceId($instance)]+$result;
     } catch (Throwable $e) {
-        return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,
+        return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'instance'=>$selected,
             'ok'=>false,'error'=>growthError($e,$stage)];
     }
 }

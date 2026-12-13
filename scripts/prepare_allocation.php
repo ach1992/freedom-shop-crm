@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
+
 require_once __DIR__.'/../src/application.php';
 require_once __DIR__.'/../src/allocation.php';
 ini_set('display_errors','0');

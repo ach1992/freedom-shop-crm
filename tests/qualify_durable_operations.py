@@ -1,0 +1,314 @@
+"""Durable typed intent and migration qualification in the owned Native fixture."""
+import copy
+import json
+import pathlib
+import shutil
+import subprocess
+import uuid
+import time
+from concurrent.futures import ThreadPoolExecutor
+from qualify_growth_api import fpm, configure_principal, TOKEN
+from native_fixture import optional_insert_fields
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+CRM="growth_coord_fixture"
+BASE="25d5c60fae2dbd9436538eaeaec999db1f16a380"
+SECOND="fixture-handoff-client"
+DENIED="fixture-different-actor"
+READ="fixture-durable-reader"
+
+def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
+    # Exact historical source schema, not a reconstruction from new DDL.
+    before=source_digest(),peer_digest()
+    historical=subprocess.check_output(["git","show",BASE+":database/schema.sql"],cwd=ROOT)
+    cli=["mariadb","--no-defaults","--protocol=SOCKET","--socket="+str(work/"mysql.sock"),"-uroot"]
+    sql("CREATE DATABASE durable_predecessor CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; "
+        "CREATE DATABASE durable_fresh CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; "
+        "GRANT ALL ON durable_predecessor.* TO 'coord_fixture'@'localhost'; "
+        "GRANT ALL ON durable_fresh.* TO 'coord_fixture'@'localhost'",CRM)
+    subprocess.run(cli+["durable_predecessor"],input=historical,env=env,check=True,capture_output=True)
+    subprocess.run(cli+["durable_fresh"],input=(ROOT/"database/schema.sql").read_bytes(),env=env,check=True,capture_output=True)
+    # Retain a completed and a historically unresolved row with original data.
+    for idx,complete in enumerate((True,False),1):
+        oid=str(idx)*32
+        result="'{\"kind\":\"segment\",\"id\":7}'" if complete else "NULL"
+        finished="UTC_TIMESTAMP(6)" if complete else "NULL"
+        sql(f"""INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
+            mode,operation_action,result_kind,request_sha256,approval_sha256,preview_evidence,request_payload,result,completed_at)
+            VALUES('{oid}','fixture',REPEAT('a',64),9002,1,'segment','apply','segment',REPEAT('b',64),REPEAT('c',64),
+            '{{"observed_at":123}}','{{"operation":"execute"}}',{result},{finished})""","durable_predecessor")
+    # sql_command uses --skip-column-names in some Native revisions; use explicit
+    # stable fields instead of relying on client header configuration.
+    old_columns="operation_id,instance_key,source_id,actor_id,actor_row_id,domain,mode,operation_action,result_kind,request_sha256,approval_sha256,preview_evidence,request_payload,result,created_at,completed_at"
+    retained=sql(f"SELECT {old_columns} FROM growth_operation ORDER BY operation_id","durable_predecessor")
+    cfg=copy.deepcopy(payload["crm"])
+    runtime=work/"migration-runtime";runtime.mkdir()
+    shutil.copytree(ROOT/"src",runtime/"src")
+    (runtime/"scripts").mkdir();shutil.copy2(ROOT/"scripts/migrate.php",runtime/"scripts/migrate.php")
+    (runtime/"config").mkdir(mode=0o700)
+    config=runtime/"config/config.json"
+    def command(schema,action,ok=True):
+        cfg["analytics"]["database"]=schema
+        config.write_text(json.dumps(cfg));config.chmod(0o600)
+        p=subprocess.run(["php",str(runtime/"scripts/migrate.php"),str(config),action],env=env,capture_output=True,text=True,timeout=45)
+        result=json.loads(p.stdout)
+        assert (p.returncode==0)==ok and result["ok"]==ok,(result,p.stderr)
+        return result
+    initial=command("durable_predecessor","status")["migrations"]["0001_durable_intent"]
+    assert initial["state"]=="pending" and initial["pending_attempt_table"]
+    # Simulate interrupted additive DDL before the ledger marks completion.
+    sql("ALTER TABLE growth_operation MODIFY approval_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL; "
+        "ALTER TABLE growth_operation ADD COLUMN intent_state ENUM('prepared','ready','admitted','review_required','failed','cancelled') NULL","durable_predecessor")
+    partial=command("durable_predecessor","status")["migrations"]["0001_durable_intent"]
+    assert len(partial["pending_columns"])==len(initial["pending_columns"])-2
+    applied=command("durable_predecessor","apply")
+    assert applied["migrations"]["0001_durable_intent"]["state"]=="applied",applied
+    assert command("durable_predecessor","apply")==applied
+    assert retained==sql(f"SELECT {old_columns} FROM growth_operation ORDER BY operation_id","durable_predecessor")
+    assert sql("SELECT COUNT(*) FROM growth_operation WHERE intent_state IS NULL","durable_predecessor").strip()=="2"
+    fresh=command("durable_fresh","apply")["migrations"]["0001_durable_intent"]
+    assert fresh["state"]=="applied" and fresh["sha256"]==applied["migrations"]["0001_durable_intent"]["sha256"]
+    # Compare actual canonical DDL including JSON checks, key ordering and FK.
+    for table in ("growth_operation","growth_operation_attempt","growth_schema_migration"):
+        a=sql("SHOW CREATE TABLE "+table,"durable_predecessor")
+        b=sql("SHOW CREATE TABLE "+table,"durable_fresh")
+        assert a==b,(table,a,b)
+    assert not command(payload["source"]["database"],"apply",False)["ok"]
+    assert before==(source_digest(),peer_digest())
+    print("DURABLE_MIGRATION_PASS exact predecessor rows, partial DDL, repeated apply, fresh parity, CRM-only source isolation",flush=True)
+
+def qualify_gate(app,env,request,config):
+    # The actual shared entrypoint lease is inherited by Native children.
+    # All synthetic processes and markers live in the disposable app.
+    code=r"""
+    require $argv[1].'/src/runtime_gate.php';
+    $identity=['kind'=>'fixture_maintenance','target'=>'synthetic'];
+    try {growthGateMaintenance($argv[1],$identity,function()use($argv) {
+        if ($argv[2]==='fail') throw new RuntimeException('fixture_gate_failure');
+        echo 'MAINTENANCE_EXECUTED'.PHP_EOL;
+    });}
+    catch(Throwable $e) {echo $e->getMessage().PHP_EOL;exit(1);}
+    """
+    def maintenance(mode="ok"):
+        return subprocess.run(["php","-r",code,str(app),mode],env=env,capture_output=True,text=True,timeout=30)
+    # Already initialized before the FPM test starts.
+    hold=r"""
+    require $argv[1].'/src/runtime_gate.php';
+    growthGateAdmit($argv[1]);
+    $lease=$GLOBALS['growth_runtime_lease'];
+    $child='require $argv[1]."/src/runtime_gate.php"; growthGateAdmit($argv[1]); echo "READY\n"; fflush(STDOUT); fgets(STDIN);';
+    $proc=proc_open([PHP_BINARY,'-r',$child,$argv[1]],[0=>['pipe','r'],1=>['pipe','w'],2=>['file','/dev/null','a'],3=>$lease],
+        $pipes,null,['GROWTH_ACTIVATION_FD'=>'3']);
+    if (trim(fgets($pipes[1]))!=='READY') exit(4);
+    fclose($lease);unset($GLOBALS['growth_runtime_lease']);
+    echo 'CHILD_HOLDS_LEASE'.PHP_EOL;fflush(STDOUT);
+    fgets(STDIN);
+    fwrite($pipes[0],"release\n");fclose($pipes[0]);fclose($pipes[1]);
+    exit(proc_close($proc));
+    """
+    holding=subprocess.Popen(["php","-r",hold,str(app)],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    worker=None
+    try:
+        assert holding.stdout.readline().strip()=="CHILD_HOLDS_LEASE"
+        worker=subprocess.Popen(["php","-r",code,str(app),"ok"],env=env,stdout=subprocess.PIPE,text=True)
+        marker=app/"config/.crm-runtime/activation.pending"
+        for _ in range(100):
+            if marker.exists():break
+            time.sleep(.02)
+        else:raise AssertionError("maintenance marker missing")
+        assert worker.poll() is None
+        denied=request("status","fixture",auth=TOKEN,status=503)
+        assert denied["error"]["code"]=="runtime_maintenance_in_progress",denied
+        p=subprocess.run(["php",str(app/"scripts/planning_policy.php"),str(config),"status"],env=env,
+                         capture_output=True,text=True,timeout=15)
+        assert p.returncode!=0 and json.loads(p.stdout)["error"]["code"]=="runtime_maintenance_in_progress"
+        assert worker.poll() is None
+        holding.stdin.write("release\n");holding.stdin.flush()
+        assert holding.wait(timeout=10)==0
+        assert worker.wait(timeout=10)==0 and "MAINTENANCE_EXECUTED" in worker.stdout.read()
+        assert not marker.exists()
+        assert request("status","fixture",auth=TOKEN)["ok"]
+        failure=maintenance("fail")
+        assert failure.returncode==1 and marker.exists()
+        assert request("status","fixture",auth=TOKEN,status=503)["error"]["code"]=="runtime_maintenance_in_progress"
+        assert maintenance().returncode==0 and not marker.exists()
+        assert request("status","fixture",auth=TOKEN)["ok"]
+    finally:
+        if holding.poll() is None:
+            try:holding.stdin.write("release\n");holding.stdin.flush();holding.wait(timeout=5)
+            except Exception:holding.kill();holding.wait()
+        if worker is not None and worker.poll() is None:worker.terminate();worker.wait(timeout=10)
+    print("CRM_RUNTIME_GATE_PASS actual child-held lease, FPM and local writer admission, exclusive drain, retained failure and recovery",flush=True)
+
+def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result,source_rows_digest):
+    qualify_migration(work,env,payload,sql,source_digest,peer_digest)
+    app=work/"durable-app";app.mkdir()
+    shutil.copy2(ROOT/"api.php",app/"api.php")
+    shutil.copytree(ROOT/"src",app/"src");shutil.copytree(ROOT/"scripts",app/"scripts")
+    (app/"config").mkdir(mode=0o700)
+    cfg=copy.deepcopy(payload["crm"])
+    bindings={"fixture":{"actor":9002,"primary":9001},"peer":{"actor":9002,"primary":9001}}
+    configure_principal(cfg,TOKEN,"preparer",("read","maintain","coordinate"),bindings)
+    configure_principal(cfg,SECOND,"executor",("read","coordinate"),{"fixture":bindings["fixture"]})
+    configure_principal(cfg,DENIED,"different",("read","coordinate"),{"fixture":{"actor":9001,"primary":9001}})
+    configure_principal(cfg,READ,"observer",("read",),{"fixture":{}})
+    config=app/"config/config.json";config.write_text(json.dumps(cfg));config.chmod(0o600)
+    init=r"require $argv[1].'/src/runtime_gate.php'; growthGateMaintenance($argv[1],['kind'=>'fixture_init'],fn()=>true);"
+    subprocess.run(["php","-r",init,str(app)],env=env,check=True,capture_output=True)
+    def ok(r):assert r["ok"],r;return r
+    def cli(q,token=SECOND,instance="fixture"):
+        p=subprocess.run(["php",str(app/"scripts/growth.php"),str(config),"operations",instance],input=json.dumps(q),
+            text=True,capture_output=True,env=dict(env,GROWTH_API_TOKEN=token),timeout=90)
+        r=json.loads(p.stdout)
+        assert (p.returncode==0)==r["ok"],(r,p.stderr)
+        assert TOKEN not in p.stdout and SECOND not in p.stdout
+        return r
+    with fpm(work,env,app,[i["native_root"] for i in cfg["instances"].values()]) as request:
+        qualify_gate(app,env,request,config)
+        def native(q,token=TOKEN):
+            return request("campaign_operations","fixture",method="POST",auth=token,body=q)
+        def operation(q,token=TOKEN,instance="fixture",status=200,method=None):
+            m=method or ("GET" if q["action"] in ("inspect","list") else "POST")
+            return request("operations",instance,method=m,auth=token,status=status,
+                extra_query={"query":json.dumps(q)} if m=="GET" else None,body=q if m=="POST" else None)
+        def prepare(q):
+            return ok(operation({"action":"prepare","request":q}))["intent"]
+        def execute_fields(intent,action="execute"):
+            return dict(action=action,operation_id=intent["operation_id"],revision=intent["revision"],approval=intent["approval"])
+        def inspect(intent):
+            return ok(operation(dict(action="inspect",operation_id=intent["operation_id"])))["intent"]
+        def segment(title):
+            draft=ok(native(dict(operation="prepare",mode="segment")))["draft"]
+            draft.update(title=title,definition={"kind":"users","ids":[1001]})
+            return dict(operation="preview",action="apply",operation_id=uuid.uuid4().hex,draft=draft)
+        caps=ok(request("capabilities",auth=TOKEN,extra_query={"query":json.dumps({"command":"operations"})}))["commands"]["operations"]
+        assert caps["operation_methods"]["inspect"]=="GET" and caps["operation_methods"]["execute"]=="POST"
+        before=source_digest(),peer_digest()
+        q=segment("Fixture durable segment")
+        i=prepare(q);assert i["state"]=="ready" and i["request"]==q and i["receipt"] is None,i
+        assert before==(source_digest(),peer_digest())
+        assert i==prepare(q)==inspect(i)
+        assert i==ok(cli(dict(action="inspect",operation_id=i["operation_id"])))["intent"]
+        conflict=copy.deepcopy(q);conflict["draft"]["title"]="Different"
+        assert not operation(dict(action="prepare",request=conflict))["ok"]
+        assert not operation(dict(action="inspect",operation_id=i["operation_id"]),token=DENIED)["ok"]
+        assert operation(dict(action="inspect",operation_id=i["operation_id"]),token=READ,status=403)["error"]["code"]=="capability_not_authorized"
+        assert not operation(dict(action="inspect",operation_id=i["operation_id"]),instance="peer")["ok"]
+        execute=execute_fields(i)
+        assert not operation(dict(execute,revision="0"*64))["ok"]
+        assert not operation(dict(execute,approval="0"*64))["ok"]
+        assert operation(execute,method="GET",status=405)["error"]["code"]=="method_not_allowed"
+        assert not native(dict(q,operation="execute",approval=i["approval"]))["ok"]
+        assert before==(source_digest(),peer_digest())
+        # Two independent clients sharing actual Native actor: one commit.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:cli(execute),range(2)))
+        assert any(r["ok"] for r in results),results
+        final=inspect(i);assert final["state"]=="native_committed" and final["receipt"]["id"],final
+        assert final["prepared_by"]["principal"]=="preparer" and final["executed_by"]["principal"]=="executor"
+        assert final["executed_by"]["transport"]=="cli" and len(final["attempts"])==1,final
+        after=source_digest()
+        assert ok(operation(execute))["intent"]["receipt"]==final["receipt"] and source_digest()==after
+        # Lost CRM receipt acknowledgement with an actual Native durable receipt.
+        sql(f"UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='{i['operation_id']}'",CRM)
+        assert inspect(i)["state"]=="uncertain"
+        assert not operation(execute)["ok"]
+        recovered=ok(operation(dict(action="reconcile",operation_id=i["operation_id"])))["intent"]
+        assert recovered["receipt"]==final["receipt"] and source_digest()==after
+        # Explicit cancellation cannot become executable through either path.
+        c=prepare(segment("Fixture cancelled segment"))
+        cancelled=ok(operation(dict(action="cancel",operation_id=c["operation_id"],revision=c["revision"])))["intent"]
+        assert cancelled["state"]=="cancelled"
+        assert not operation(execute_fields(c))["ok"] and source_digest()==after
+        # CRM-owned record writes and receipt are atomic with the same journal row.
+        reg=dict(operation="registry",action="preview",kind="proposal",record_id="durable-proposal",
+                 operation_id=uuid.uuid4().hex,change="upsert",
+                 record=dict(behaviors=["single"],min_elapsed_days_exclusive=776,max_elapsed_days_inclusive=778))
+        ri=prepare(reg);assert ri["state"]=="ready",ri
+        assert not sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='durable-proposal'",CRM).strip()
+        done=ok(operation(execute_fields(ri)))["intent"];assert done["state"]=="crm_committed",done
+        assert sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='durable-proposal'",CRM).strip()=="durable-proposal"
+        # A failed local journal receipt must roll back the domain record too.
+        broken=copy.deepcopy(reg);broken.update(record_id="durable-rollback",operation_id=uuid.uuid4().hex)
+        # A separate rollback proposal must not overlap the allocation fixture.
+        broken["record"].update(min_elapsed_days_exclusive=800,max_elapsed_days_inclusive=801)
+        bi=prepare(broken)
+        sql("CREATE TRIGGER fixture_durable_receipt_fail BEFORE UPDATE ON growth_operation FOR EACH ROW "
+            "SET NEW.result=IF(NEW.result IS NOT NULL AND OLD.result IS NULL,'fixture_invalid_json',NEW.result)",CRM)
+        try:
+            fail=operation(execute_fields(bi))
+            assert not fail["ok"] and fail["intent"]["state"]=="failed",fail
+            assert not sql("SELECT proposal_id FROM growth_planning_proposal WHERE proposal_id='durable-rollback'",CRM).strip()
+        finally:sql("DROP TRIGGER fixture_durable_receipt_fail",CRM)
+        refreshed=ok(operation(dict(action="preview",operation_id=bi["operation_id"],revision=bi["revision"])))["intent"]
+        assert refreshed["state"]=="ready"
+        assert ok(operation(execute_fields(refreshed)))["intent"]["state"]=="crm_committed"
+        # Real typed allocation uses the existing source-owned selection and
+        # immutable reservation writer, never a second assignment engine.
+        now=int(time.time())
+        uc,uv=optional_insert_fields(sql,"users",refcode="'0'")
+        for uid in (73001,73002):
+            sql(f"INSERT INTO users(userid,name,username,date,first_start,marketing_consent,marketing_revision,marketing_changed_at{uc}) "
+                f"VALUES ({uid},'Fixture durable','fixture','{now-900*86400}','sent',1,1,UTC_TIMESTAMP(6){uv})")
+            sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) "
+                f"VALUES ('durable-alloc-{uid}',{uid},'BUY_SUB',7,2,100,{now-777*86400},'approved')")
+        alloc=dict(operation="allocation",action="preview",operation_id=uuid.uuid4().hex,
+            proposal_id="durable-proposal",campaign_id="durable-allocation",seed="synthetic",
+            treatment_basis_points=5000,measurement_end=now+86400)
+        sources=source_digest(),peer_digest()
+        ai=prepare(alloc);assert ai["state"]=="ready",ai
+        assert not sql("SELECT campaign_id FROM growth_campaign_reservation WHERE campaign_id='durable-allocation'",CRM).strip()
+        a=ok(operation(execute_fields(ai)))["intent"]
+        assert a["state"]=="crm_committed" and a["receipt"]["record"]["assigned"]=={"treatment":1,"control":1},a
+        assert sources==(source_digest(),peer_digest())
+        # Save is a Native draft, not launch; an uncertain discarded save
+        # must not be recreated by retry.
+        save=segment("Fixture durable save");save["action"]="save"
+        si=prepare(save);sr=ok(operation(execute_fields(si)))["intent"]
+        assert sr["receipt"]["kind"]=="draft",sr
+        assert "retry" not in sr["available_actions"]
+        # Native receipt failure after the journal admission is uncertain;
+        # only an explicit retry of the exact original authorized intent may
+        # use the existing receipt-first Native execution path.
+        rr=prepare(segment("Fixture durable retry"))
+        before_retry=source_rows_digest()
+        sql("CREATE TRIGGER fixture_durable_native_fail BEFORE UPDATE ON promotion_admin_drafts FOR EACH ROW "
+            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture_native_rollback'")
+        try:
+            failed_retry=operation(execute_fields(rr))
+            assert not failed_retry["ok"] and failed_retry["intent"]["state"]=="uncertain",failed_retry
+            assert "retry" in failed_retry["intent"]["available_actions"],failed_retry
+            # The fixture itself changes trigger DDL; rolled-back inserts may
+            # advance AUTO_INCREMENT. Require identical full source row data.
+            assert source_rows_digest()==before_retry
+        finally:sql("DROP TRIGGER fixture_durable_native_fail")
+        read=operation(dict(action="reconcile",operation_id=rr["operation_id"]))
+        assert not read["ok"] and read["intent"]["state"]=="uncertain"
+        recovered=ok(cli(execute_fields(rr,"retry")))["intent"]
+        assert recovered["state"]=="native_committed" and len(recovered["attempts"])==3,recovered
+        assert recovered["executed_by"]["principal"]=="preparer"
+        # Stale actual target after prepare: no silent change or replay.
+        existing=ok(native(dict(operation="prepare",mode="segment",id=final["receipt"]["id"])))["draft"]
+        existing["title"]="Fixture stale edit"
+        stale=prepare(dict(operation="preview",action="apply",operation_id=uuid.uuid4().hex,draft=existing))
+        # Use a different valid intent to change the same Native target.
+        newer=copy.deepcopy(existing);newer["title"]="Fixture current edit"
+        current=prepare(dict(operation="preview",action="apply",operation_id=uuid.uuid4().hex,draft=newer))
+        ok(operation(execute_fields(current)))
+        changed=source_digest()
+        failed=operation(execute_fields(stale));assert not failed["ok"],failed
+        assert failed["intent"]["state"] in ("review_required","failed") and changed==source_digest()
+        # Native transition has no inferred receipt when commit is unconfirmed.
+        t=prepare(dict(operation="transition",action="preview",operation_id=uuid.uuid4().hex,
+            mode="segment",transition="archive",id=final["receipt"]["id"]))
+        assert t["state"]=="ready",t
+        tr=ok(operation(execute_fields(t)))["intent"];assert tr["state"]=="native_committed",tr
+        sql(f"UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='{t['operation_id']}'",CRM)
+        unknown=operation(dict(action="reconcile",operation_id=t["operation_id"]))
+        assert not unknown["ok"] and unknown["intent"]["state"]=="uncertain" and "retry" not in unknown["intent"]["available_actions"],unknown
+        assert not operation(execute_fields(t,"retry"))["ok"]
+        page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]
+        second=ok(operation(dict(action="list",limit=2,after_operation_id=page["next_after_operation_id"])))
+        assert not {i["operation_id"] for i in page["items"]}&{i["operation_id"] for i in second["items"]}
+        assert before[1]==peer_digest()
+        print("DURABLE_OPERATION_PASS actual FPM/CLI handoff, prepare no source effects, exact revision, concurrent replay, scoped identity, cancel, CRM atomic receipt, stale intent, Native uncertainty, pagination",flush=True)

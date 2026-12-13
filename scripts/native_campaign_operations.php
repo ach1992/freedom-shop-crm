@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
+
 
 // Isolated Native process: credentials and the typed request arrive only
 // via stdin from the trusted CRM application. No Telegram/provider calls.
@@ -7,6 +10,7 @@ require_once __DIR__.'/../src/application.php';
 require_once __DIR__.'/../src/campaign_scope_native.php';
 require_once __DIR__.'/../src/selection.php';
 require_once __DIR__.'/native_query_bundle.php';
+require_once __DIR__.'/../src/durable_intents_native.php';
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 
 function growthOpError(Throwable $e,string $stage): array {
@@ -378,16 +382,19 @@ function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,i
     // holding a cross-database transaction or a global scheduler lock.
     return growthOpLease($crm,$id,function()use($crm,$db,$ctx,$q,$owner,$now,$id) {
         $row=growthOpRecord($crm,$id);
+        $prepared=$row!==null&&growthIntentPending($row);
         if ($row!==null) {
             growthOpRecordOwner($row,$ctx,$owner);
+            growthIntentRequireContext($ctx,$row,true);
             if ($row['domain']!=='native'||$row['result_kind']==='transition'||!hash_equals($row['request_sha256'],growthOpRequestDigest($q))||
                 !hash_equals($row['approval_sha256'],$q['approval']))
                 throw new DomainException('operation_identity_conflict');
-            $reconciled=growthOpReconcile($crm,$db,$ctx,$row,$now);
-            if ($reconciled['state']==='native_committed') return $reconciled;
-            // An unconfirmed saved draft may have subsequently been discarded
-            // in Native. Never recreate it on an uncertain retry.
-            if ($row['operation_action']==='save') return $reconciled;
+            if (!$prepared) {
+                $reconciled=growthOpReconcile($crm,$db,$ctx,$row,$now);
+                if ($reconciled['state']==='native_committed') return $reconciled;
+                // An unconfirmed saved draft may have been discarded.
+                if ($row['operation_action']==='save') return $reconciled;
+            }
         }
         $spec=growthOpWorking($ctx,$q,$owner);
         $policy=growthPlanningPolicy($ctx);
@@ -398,7 +405,7 @@ function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,i
         // preferences without changing the approved Native definition. Record
         // that observation durably under the same lease before source apply.
         // Receipt reconciliation above always precedes any evidence refresh.
-        $attempt=$row===null?1:1+(int)(json_decode($row['preview_evidence'],true,512,JSON_THROW_ON_ERROR)['attempt_number']??1);
+        $attempt=$row===null||$prepared?1:1+(int)(json_decode($row['preview_evidence'],true,512,JSON_THROW_ON_ERROR)['attempt_number']??1);
         $evidence=growthJson(array_intersect_key($preview,array_flip(['native_sha256','policy_sha256','scope']))+[
             'sample_sha256'=>$spec['sample']===null?null:hash('sha256',growthJson($preview['facts']['wallet_benefit_preview'])),
             'target'=>growthOpIntentTarget($spec['public_draft']),
@@ -411,6 +418,13 @@ function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,i
                 $id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,$w['working_key'],$w['working_revision'],
                 $spec['mode'],$spec['action'],$spec['native_action'],$spec['kind'],$preview['native_token'],$spec['request_sha256'],$q['approval'],
                 $evidence,growthJson($q)])->close();
+        } elseif ($prepared) {
+            $w=$spec['working'];
+            $s=growthStatement($crm,"UPDATE growth_operation SET working_key=?,working_revision=?,native_action=?,result_kind=?,native_token=?,
+                preview_evidence=?,request_payload=?,intent_state='admitted' WHERE operation_id=? AND result IS NULL AND intent_state='ready'",
+                'ssssssss',[$w['working_key'],$w['working_revision'],$spec['native_action'],$spec['kind'],$preview['native_token'],
+                    $evidence,growthJson($q),$id]);
+            try {if ($s->affected_rows!==1) throw new RuntimeException('operation_intent_unconfirmed');} finally {$s->close();}
         } else {
             $s=growthStatement($crm,'UPDATE growth_operation SET preview_evidence=?,request_payload=? WHERE operation_id=? AND result IS NULL',
                 'sss',[$evidence,growthJson($q),$id]);
@@ -440,7 +454,7 @@ function growthOpHistory(mysqli $crm,array $ctx,array $q,int $owner): array {
     $limit=$q['limit']??20;$take=$limit===PHP_INT_MAX?$limit:$limit+1;
     $params=[$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner];$types='ssii';
     $where='instance_key=? AND source_id=? AND actor_id=? AND actor_row_id=?';
-    if (($q['state']??'all')!=='all') $where.=$q['state']==='completed'?' AND result IS NOT NULL':' AND result IS NULL';
+    if (($q['state']??'all')!=='all') $where.=$q['state']==='completed'?' AND result IS NOT NULL':" AND result IS NULL AND (intent_state IS NULL OR intent_state='admitted')";
     if (isset($q['after_operation_id'])) {
         $cursor=growthOpRecord($crm,$q['after_operation_id']);
         if ($cursor===null) throw new DomainException('operation_cursor_invalid');
@@ -450,17 +464,17 @@ function growthOpHistory(mysqli $crm,array $ctx,array $q,int $owner): array {
     }
     $stmt=growthStatement($crm,'SELECT operation_id,domain,mode,operation_action,result_kind,request_sha256,created_at,completed_at,result,
         working_key,working_revision,JSON_EXTRACT(preview_evidence,\'$.target\') AS target,
-        request_payload IS NOT NULL AS retry_retained FROM growth_operation WHERE '.$where.' ORDER BY created_at DESC,operation_id DESC LIMIT ?',
+        request_payload IS NOT NULL AS retry_retained,intent_state FROM growth_operation WHERE '.$where.' ORDER BY created_at DESC,operation_id DESC LIMIT ?',
         $types.'i',[...$params,$take]);
     try {$rows=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$stmt->close();}
     $more=count($rows)>$limit;if ($more) array_pop($rows);
     $items=[];
     foreach ($rows as $r) {
         $receipt=$r['result']===null?null:json_decode($r['result'],true,512,JSON_THROW_ON_ERROR);
-        $items[]=array_diff_key($r,['result'=>true,'retry_retained'=>true,'target'=>true])+[
+        $items[]=array_diff_key($r,['result'=>true,'retry_retained'=>true,'target'=>true,'intent_state'=>true])+[
             'target'=>$r['target']===null?null:json_decode($r['target'],true,512,JSON_THROW_ON_ERROR),
-            'state'=>$receipt===null?'unconfirmed':($r['domain']==='crm'?'crm_committed':'native_committed'),'receipt'=>$receipt,
-            'retry_available'=>$receipt===null&&(bool)$r['retry_retained']&&$r['operation_action']!=='save'];
+            'state'=>$receipt===null?($r['intent_state']===null||$r['intent_state']==='admitted'?'unconfirmed':$r['intent_state']):($r['domain']==='crm'?'crm_committed':'native_committed'),'receipt'=>$receipt,
+            'retry_available'=>$receipt===null&&$r['intent_state']===null&&(bool)$r['retry_retained']&&$r['operation_action']!=='save'];
     }
     return ['ok'=>true,'items'=>$items,'next_after_operation_id'=>$more?end($items)['operation_id']:null];
 }
@@ -468,6 +482,8 @@ function growthOpRecoverOrRetry(mysqli $crm,mysqli $db,array $ctx,array $q,int $
     $id=$q['operation_id'];$row=growthOpRecord($crm,$id);
     if ($row===null) throw new DomainException('operation_not_found');
     growthOpRecordOwner($row,$ctx,$owner);
+    growthIntentRequireContext($ctx,$row,false);
+    if (growthIntentPending($row)) throw new DomainException('intent_not_admitted');
     if ($row['domain']==='crm') return growthCrmRecordResult($row);
     if ($row['result_kind']==='transition') return growthOpLease($crm,$id,fn()=>growthTransitionReconcile($crm,$db,$ctx,growthOpRecord($crm,$id),$now));
     if ($q['operation']==='retry'&&$row['result']===null&&$row['operation_action']!=='save'&&$row['request_payload']!==null) {
@@ -604,17 +620,17 @@ try {
     // Like the registered pilot reader, establish the source installation
     // context for Native-owned retained delivery evidence. Keep the configured
     // CRM source connection authoritative; no private values cross the result.
-    if ($q['operation']==='report' && in_array($q['kind'],['promotion','dispatch'],true) &&
+    if (!($ctx['durable']??false)&&$q['operation']==='report' && in_array($q['kind'],['promotion','dispatch'],true) &&
         is_file(getcwd().'/baseInfo.php')) require getcwd().'/baseInfo.php';
     $db=growthConnect($ctx['registration']['source']);
     $now=time();$actor=null;$primary=null;$owner=null;
-    if (growthOperationCapability($q)==='coordinate') {
+    if (($ctx['durable']??false)||growthOperationCapability($q)==='coordinate') {
         $stage='operation_authority';
         $actor=$ctx['actor']['actor'];$primary=$ctx['actor']['primary'];
         $owner=growthOpTx($db,fn()=>achbotPromotionDraftActor($db,$actor,$primary,false));
     }
-    $stage='operation_'.$q['operation'];
-    $result=match($q['operation']) {
+    $stage='operation_'.(($ctx['durable']??false)?'intent_'.$q['action']:$q['operation']);
+    $result=($ctx['durable']??false)?growthIntentDispatch($crm=growthConnect($ctx['analytics']),$db,$ctx,$q,$owner,$now):match($q['operation']) {
         'prepare'=>growthOpTx($db,function()use($db,$actor,$primary,$q,$now) {
             if (isset($q['saved_key'])) {
                 $row=achbotPromotionDraftRead($db,$actor,$primary,$q['saved_key']);

@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
 // Read-only native segment preview; execute from deployed bot directory.
 if (getenv('ACH_ANALYTICS_FORMAT')==='queries') {
     require_once __DIR__.'/native_query_bundle.php';

@@ -132,6 +132,8 @@ class SelectionTests(unittest.TestCase):
             write("tests/qualify_growth_refresh.py","setup = True\n")
             (root/"tests").mkdir(exist_ok=True)
             shutil.copyfile(validate.ROOT/"tests/validate.py",root/"tests/validate.py")
+            (root/"scripts").mkdir(exist_ok=True)
+            shutil.copyfile(validate.ROOT/"scripts/runtime_package.py",root/"scripts/runtime_package.py")
             git("add",".")
             git("commit","-qm","fixture")
             base=git("rev-parse","HEAD").decode().strip()

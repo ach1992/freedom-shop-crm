@@ -35,7 +35,7 @@ function growthAuthenticate(array $config,string $token): array {
         }
         $seen[$principal['token_sha256']]=true;
         if ($token!==''&&hash_equals($principal['token_sha256'],$digest))
-            $matched=['capabilities'=>$caps,'instances'=>$bindings];
+            $matched=['name'=>$name,'capabilities'=>$caps,'instances'=>$bindings];
     }
     if ($matched===null) throw new RuntimeException('authentication_required');
     return $matched;
@@ -54,6 +54,7 @@ function growthPrincipalScope(array $config,array $principal,?string $instance,?
         array_keys(array_filter($principal['instances'])):[];
     $config['_authorized_instances']=array_keys($principal['instances']);
     $config['_principal_capabilities']=$principal['capabilities'];
+    $config['_principal_name']=$principal['name']??null;
     return $config;
 }
 

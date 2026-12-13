@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
+
 
 require_once __DIR__.'/../src/application.php';
 ini_set('display_errors','stderr');
@@ -14,8 +17,16 @@ try {
     // Cron) retains its filesystem authority for non-coordination commands.
     $token=getenv('GROWTH_API_TOKEN');
     $principal=null;
-    if ($token!==false||$command==='campaign_operations') {
+    if ($token!==false||in_array($command,['campaign_operations','operations'],true)) {
         $stage='auth';$principal=growthAuthenticate($config,$token===false?'':$token);
+    }
+    if ($command==='operations') {
+        if ($argc!==4) throw new RuntimeException('operation_instance_required');
+        $selected=$argv[3];$stage='intent_input';$q=growthIntentInput(stream_get_contents(STDIN));
+        $stage='auth';$config=growthPrincipalScope($config,$principal,$selected,'coordinate');
+        $result=growthOperationRun($config,$selected,$q,$principal['instances'][$selected],true);
+        echo growthJson($result).PHP_EOL;
+        exit($result['ok']?0:1);
     }
     if ($command==='campaign_operations') {
         if ($argc!==4) throw new RuntimeException('operation_instance_required');

@@ -4,6 +4,15 @@ declare(strict_types=1);
 // Shared public CRM API dispatcher. Configuration and native source
 // paths are selected by the installation, never by an HTTP caller.
 ini_set('display_errors','0');
+require_once __DIR__.'/src/runtime_gate.php';
+try {growthGateAdmit(__DIR__);}
+catch (Throwable $e) {
+    http_response_code(503);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: private, no-store');
+    echo json_encode(growthGateError($e),JSON_THROW_ON_ERROR).PHP_EOL;
+    exit;
+}
 require_once __DIR__.'/src/application.php';
 
 function growthHttpReply(int $status,array $result): never {
@@ -33,6 +42,7 @@ try {
     $commands=growthApiCommands();
     if (!is_string($command)||!isset($commands[$command])) growthHttpError(400,'unknown_command');
     if ($selected!==null&&!is_string($selected)) growthHttpError(400,'unknown_instance');
+    if ($command==='operations'&&$selected===null) growthHttpError(400,'operation_instance_required');
     try {$config=growthPrincipalScope($config,$principal,$selected,$commands[$command]['authorization']);}
     catch (RuntimeException $e) {growthHttpError(growthAuthStatus($e),$e->getMessage(),'auth');}
     $methods=growthApiMethods($commands[$command]);$method=$_SERVER['REQUEST_METHOD']??'';
@@ -40,6 +50,17 @@ try {
         header('Allow: '.implode(', ',$methods));growthHttpError(405,'method_not_allowed');
     }
     mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+    if ($command==='operations') {
+        if ($selected===null) growthHttpError(400,'operation_instance_required');
+        if ($method==='POST'&&array_key_exists('query',$_GET)) growthHttpError(400,'intent_ambiguous_query');
+        try {$q=growthIntentInput($method==='GET'?($_GET['query']??null):file_get_contents('php://input'));}
+        catch (Throwable $e) {growthHttpReply(200,['format_version'=>GROWTH_FORMAT,'command'=>$command,
+            'instance'=>$selected,'ok'=>false,'error'=>growthError($e,'intent_input')]);}
+        if (growthIntentMethod($q)!==$method) {
+            header('Allow: '.growthIntentMethod($q));growthHttpError(405,'method_not_allowed');
+        }
+        growthHttpReply(200,growthOperationRun($config,$selected,$q,$principal['instances'][$selected],true));
+    }
     if ($command==='campaign_operations') {
         if ($selected===null) growthHttpError(400,'operation_instance_required');
         try {$q=growthOperationInput(file_get_contents('php://input'));}

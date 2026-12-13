@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/runtime_gate.php';
+growthGateCliAdmission(dirname(__DIR__));
+
 // Read-only analytical adapter. Run from a verified native installation
 // with an explicit approved cohort and exact native identifiers. No writes,
 // provider calls, customer identifiers, quote bodies or tokens in output.

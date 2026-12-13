@@ -12,11 +12,11 @@ Runtime configuration, credentials, source databases, customer data, operational
 
 Keep one independent CRM schema with configurable Native instances, stable source-scoped identities, unified configurable API principals and optional narrower permissions. Preserve existing immutable assignments, registered endpoints, operation/receipt state and supported upgrade paths. Native numeric customer identity and physical row ownership remain distinct; cross-instance matching is not a deduplicated human count. Interpret actual Native sales, payment, service and delivery facts using the shared source owners. Purchased allowance is a commercial proxy, not provider traffic or verified remaining quota. Distinguish original/effective/bonus allowance, external cash, wallet credit, retained net, refunds and explicit cost inputs; unknown evidence is neither zero nor proof of eligibility, causal lift or profit. Use current capability and source/schema evidence, not arbitrary version or installation-name allowlists. Keep operator business policy separate from the reusable product contract.
 
-## Planned development (not implemented by the initial baseline)
+## Product evolution
 
 ### Durable operations
 
-Persist preparation before effects. Separate execution by stable operation identity. Reuse one operation lifecycle, authorization, reconciliation and recovery contract across API, CLI and Web. Multi-step work must be resumable with durable evidence; retries must reconcile actual effects and avoid duplication. Prepared operations must not be lost if execution is interrupted. Respect Native ownership and actual supported contracts.
+Persist preparation before effects. Separate execution by stable operation identity. Reuse one operation lifecycle, authorization, reconciliation and recovery contract across API, CLI and Web. Multi-step work must be resumable with durable evidence; retries must reconcile actual effects and avoid duplication. Prepared operations must not be lost if execution is interrupted. Respect Native ownership and actual supported contracts. The shared API/CLI foundation persists exact typed intents and attempt evidence in the existing operation journal. Plans and authenticated Web use remain to be implemented.
 
 ### Owner web panel
 
@@ -24,7 +24,7 @@ Provide a modern, minimal English interface with localization-ready and RTL-read
 
 ### Stable releases, installation and updater
 
-Simple self-service installation and upgrades using official public GitHub Stable release assets. Avoid unnecessary dependencies, credentials, services, restrictions or repeated checks. Introduce versioned automatic CRM-only schema migrations with durable progress, verified activation and proportionate recovery. Preserve configuration, business records and pending operation evidence. Coordinate updater and migration contracts with the durable operations foundation. The current baseline has manual installation and qualification, not this updater.
+Simple self-service installation and upgrades using official public GitHub Stable release assets. Avoid unnecessary dependencies, credentials, services, restrictions or repeated checks. Introduce versioned automatic CRM-only schema migrations with durable progress, verified activation and proportionate recovery. Preserve configuration, business records and pending operation evidence. Coordinate updater and migration contracts with the durable operations foundation. The current foundation provides a versioned CRM-only migration runner, shared runtime admission/maintenance gate and exact-revision offline release packaging. Installed release discovery, managed-file activation, recovery and the self-service updater remain to be implemented.
 
 ### Native integration
 

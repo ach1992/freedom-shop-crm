@@ -19,7 +19,7 @@ class OperationContractTests(unittest.TestCase):
             try {growthOperationInput(json_encode($q,JSON_THROW_ON_ERROR));$results[]=true;}
             catch(Throwable $e) {$results[]=$e->getMessage();}
         }
-        echo growthJson(['operations'=>growthApiOperationSchemas(),
+        echo growthJson(['operations'=>growthApiOperationSchemas(),'intents'=>growthApiIntentSchemas(),
             'transitions'=>GROWTH_TRANSITION_ACTIONS,'kinds'=>GROWTH_REGISTRY_KINDS,
             'analytics'=>growthApiCommands()['analytics'],
             'commercial'=>array_intersect_key(growthApiCommands(),array_flip(['commercial_quote','audience_preview'])),
@@ -84,7 +84,7 @@ class OperationContractTests(unittest.TestCase):
             case(dict(q,operation_id=OID),False)
         result=invoke([q for q,_ in cases])
         self.assertEqual(result["operations"],contract["operations"])
-        self.assertEqual(result["openapi"],[*contract["operations"].values(),contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
+        self.assertEqual(result["openapi"],[*contract["operations"].values(),*[contract["intents"][a] for a in ("prepare","preview","execute","cancel","reconcile","retry")],contract["analytics"]["parameters"]["query"]["json_schema"],*[contract["commercial"][k]["parameters"]["query"]["json_schema"] for k in ("commercial_quote","audience_preview")]])
         self.assertIn("analytics",result["post_commands"])
         self.assertEqual(result["analytics"]["authorization"],"read")
         self.assertEqual(result["analytics"]["alternate_methods"],["POST"])

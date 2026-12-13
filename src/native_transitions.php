@@ -132,12 +132,17 @@ function growthTransitionRun(mysqli $crm,mysqli $db,array $ctx,array $q,int $own
     $id=$q['operation_id'];$digest=growthCrmDigest($q);$execute=$q['action']==='execute';
     return growthOpLease($crm,$id,function()use($crm,$db,$ctx,$q,$owner,$now,$id,$digest,$execute) {
         $row=growthOpRecord($crm,$id);
+        $prepared=$row!==null&&growthIntentPending($row);
         if ($row!==null) {
             growthOpRecordOwner($row,$ctx,$owner);
-            if (!$execute||$row['domain']!=='native'||$row['result_kind']!=='transition'||
-                !hash_equals($row['request_sha256'],$digest)||!hash_equals($row['approval_sha256'],$q['approval']))
+            growthIntentRequireContext($ctx,$row,$execute);
+            if ($row['domain']!=='native'||$row['result_kind']!=='transition'||
+                !hash_equals($row['request_sha256'],$digest)||($execute&&!hash_equals($row['approval_sha256'],$q['approval'])))
                 throw new DomainException('operation_identity_conflict');
-            return growthTransitionReconcile($crm,$db,$ctx,$row,$now);
+            if (!$prepared) {
+                if (!$execute) throw new DomainException('operation_identity_conflict');
+                return growthTransitionReconcile($crm,$db,$ctx,$row,$now);
+            }
         }
         $policy=growthPlanningPolicy($ctx);
         $p=growthOpTx($db,fn()=>growthTransitionPreview($db,$ctx,$q,$owner,$now,$policy));
@@ -146,7 +151,11 @@ function growthTransitionRun(mysqli $crm,mysqli $db,array $ctx,array $q,int $own
         $target=array_intersect_key($q,array_flip(['mode','id','saved_key','transition']));
         $evidence=['target'=>$target,'before'=>$p['before'],'dependencies'=>$p['dependencies'],'scope'=>$p['scope'],
             'observed_at'=>$now,'commit_evidence'=>'acknowledged_transaction_only'];
-        growthPlanningExecute($crm,"INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
+        if ($prepared) {
+            $s=growthStatement($crm,"UPDATE growth_operation SET preview_evidence=?,intent_state='admitted'
+                WHERE operation_id=? AND result IS NULL AND intent_state='ready'",'ss',[growthJson($evidence),$id]);
+            try {if ($s->affected_rows!==1) throw new RuntimeException('operation_intent_unconfirmed');} finally {$s->close();}
+        } else growthPlanningExecute($crm,"INSERT INTO growth_operation(operation_id,instance_key,source_id,actor_id,actor_row_id,
             mode,operation_action,result_kind,request_sha256,approval_sha256,preview_evidence)
             VALUES(?,?,?,?,?,?,'transition','transition',?,?,?)",
             'sssiissss',[$id,$ctx['instance'],$ctx['source_id'],$ctx['actor']['actor'],$owner,$q['mode'],$digest,$q['approval'],growthJson($evidence)]);
