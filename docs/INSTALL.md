@@ -37,7 +37,7 @@ configuration, replace its null value with an object containing:
 - `username`: the installation Owner login name.
 - `password_hash`: a locally generated PHP `password_hash(..., PASSWORD_DEFAULT)` value (not the password). Generate it using a private terminal; never store or send the password in a log or chat.
 - `capabilities` and `instances`: the same explicit capability and actor/primary binding shape as API principals below. This is a separate login, not a Bearer token or an implicit elevated Native actor.
-- Optional `public_url`: the actual HTTPS URL of `owner.php`, without query or fragment. The durable operation/plan response can provide `web_url` for handoff when this is configured.
+- Optional `public_url`: the actual HTTPS URL of `owner.php`, without query or fragment. When configured, a response containing an authorized persisted operation or plan provides `web_url` for handoff, including an unsuccessful operation outcome that needs review or recovery. A response without an authorized persisted record has no handoff link.
 
 Serve only the entry point over HTTPS, with the trusted web server setting PHP's
 HTTPS indication. Configure PHP session storage as private and writable by the
@@ -60,7 +60,7 @@ Playwright and Chromium test runtime in the documented Agent-style directory
 layout, set `CRM_BROWSER_RUNTIME` to that directory when running
 `python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
 This optional browser test adds no application dependency.
-The Settings Updates workflow is described below. Continuation across different Native actor mappings remains separate work; the current panel does not impersonate another actor.
+The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
 
 ### Initialize the independent database
 

@@ -180,7 +180,9 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
         if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
         // An optional installation-owned URL supplies a stable handoff without
         // trusting a request Host or making web setup an API prerequisite.
-        if ($result['ok']&&$durable) {
+        // A scoped persisted intent can require recovery even when ok is false.
+        // Never construct a reference from an unverified caller-supplied ID.
+        if ($durable) {
             try {
                 $id=$result['intent']->operation_id??null;
                 $plan=$result['plan']->plan_id??null;

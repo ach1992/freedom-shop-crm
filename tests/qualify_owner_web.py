@@ -101,6 +101,23 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         # request host. Opening them is read-only.
         assert r["web_url"]=="https://fixture.local/owner.php?view=operation&instance=fixture&operation_id="+q2["operation_id"],r
         assert r["web_url"] in web(dict(view="operation",instance="fixture",operation_id=q2["operation_id"]),cookie=cookie)[1].replace("&amp;","&")
+        # A stale reviewed intent still has a durable identity. Its failed
+        # result must preserve the same authorized Owner recovery reference.
+        newer=copy.deepcopy(q2)
+        newer["operation_id"]=uuid.uuid4().hex
+        newer["record"]["max_elapsed_days_inclusive"]=1702
+        current=prepare(newer)
+        assert operation(dict(action="execute",operation_id=current["operation_id"],revision=current["revision"],approval=current["approval"]))["ok"]
+        old=r["intent"]
+        failed=operation(dict(action="execute",operation_id=old["operation_id"],revision=old["revision"],approval=old["approval"]))
+        assert not failed["ok"] and failed["intent"]["state"]=="review_required",failed
+        assert failed["intent"]["last_error"]["code"]=="operation_preview_stale" and failed["intent"]["receipt"] is None,failed
+        assert failed["web_url"]==r["web_url"],failed
+        assert inspect(old)==failed["intent"]
+        assert "Review required" in web(dict(view="operation",instance="fixture",operation_id=old["operation_id"]),cookie=cookie)[1]
+        missing=operation(dict(action="inspect",operation_id=uuid.uuid4().hex))
+        assert not missing["ok"] and "web_url" not in missing,missing
+        print("OWNER_RECOVERY_REFERENCE_PASS scoped failed intent retains canonical handoff; missing intent has none",flush=True)
         pending=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Owner fixture pending plan",
                      steps=[dict(operation_id=uuid.uuid4().hex,request=None,missing_input="Choose a proposal")])
         plan=operation(pending)
