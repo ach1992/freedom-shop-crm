@@ -260,7 +260,8 @@ function growthOwnerCatalog(array $config,array $principal,array $route,string $
     return $html.growthOwnerGuidedForm($config,$principal,$route,$csrf,$r,$schema,$submitted).growthOwnerConsoleForm($config,$principal,$route,$csrf,$request??$r,$schema).growthOwnerDetails('Command contract',$d);
 }
 function growthOwnerConsolePage(array $config,array $principal,array $route,string $csrf,?array $r,?array $outcome): string {
-    $html='<h1>API Console</h1><p class="muted">Import or enter a CRM request. Imported credentials are discarded; requests use your Owner session and the local dispatcher.</p>';
+    $html='<div class="page-heading"><div><h1>API Console</h1><p class="muted">Import or enter a CRM request. Imported credentials are discarded; requests use your Owner session and the local dispatcher.</p></div>'.
+        ($outcome===null?'':'<a class="button-link secondary-link" href="#console-response">View response</a>').'</div>';
     $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Request</h2>'.
         growthOwnerPostStart($route,$csrf,'import_request').'<label>Paste CRM JSON, URL or cURL<textarea name="import" rows="5" required></textarea></label>'.
         '<details><summary>Context for a JSON body or query</summary><div class="filters"><label>Command'.
@@ -268,8 +269,11 @@ function growthOwnerConsolePage(array $config,array $principal,array $route,stri
         growthOwnerSelect('method',['GET','POST'],'','Detect from command').'</label><label>Instance'.
         growthOwnerInstanceSelect($config,$principal,null,true).'</label></div></details><button class="secondary">Import request</button></form>';
     $html.=growthOwnerConsoleForm($config,$principal,$route,$csrf,$r??['command'=>'status','method'=>'GET','instance'=>null,'params'=>[],'body'=>null]);
-    return $html.'</section><section class="campaign-panel" aria-label="Console response"><h2>Response</h2>'.
-        ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response>'.growthOwnerResult($outcome).'<p><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button> · '.growthOwnerLink('Clear response',['view'=>'console']).' <span role="status" data-copy-status></span></p></div>').'</section></div>';
+    return $html.'</section><section class="campaign-panel" id="console-response" tabindex="-1" aria-labelledby="console-response-heading"><h2 id="console-response-heading">Response</h2>'.
+        ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response><div class="actions console-response-actions"><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button>'.
+            '<a class="button-link secondary-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'console'])).'">Clear response</a></div>'.
+            '<p class="help">You can also select the exact response JSON and copy it manually.</p><p class="help" role="status" data-copy-status></p>'.
+            growthOwnerResult($outcome).'</div>').'</section></div>';
 }
 function growthOwnerResult(?array $result): string {
     if ($result===null) return '';

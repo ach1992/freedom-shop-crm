@@ -232,8 +232,19 @@ function growthOwnerFormRepeatItem(array $schema,string $prefix,array $value=[])
         $v=$value['value'];
         $title=$v['message']['title']['_text']??null;
         if (!is_string($title)||$title==='') $title='New or untitled stage';
+        $revision=$v['revision']['_exact_json']??'null';
+        $existing=$revision!=='null';
+        $observation=$schema['owner_stage_observations'][$v['key']??'']??null;
+        $state=$existing&&is_array($observation)&&growthJson($observation['revision']??null)===$revision&&is_string($observation['state']??null)
+            ?$observation['state']:null;
+        $terminal=in_array($state,['finished','ended','archived'],true);
+        $label=!$existing?'New stage':($state===null?'Existing stage · state unknown':
+            ($terminal?'Terminal · ':'Existing · ').growthOwnerLabel($state));
+        $help=$terminal?'Keep this terminal definition unchanged. Its historical evidence remains retained. Copy as draft to edit an independent definition.':
+            'Keep terminal stage definitions unchanged. Native checks the current stage state when you prepare the review.';
         return '<details class="repeat-item stage-editor" data-repeat-row><summary><strong data-stage-title>'.
-            growthOwnerEscape($title).'</strong><small class="muted">Edit stage</small></summary>'.
+            growthOwnerEscape($title).'</strong><small class="muted">'.growthOwnerEscape($label).'</small></summary>'.
+            ($existing?'<p class="help">'.($state!==null?'State observed when loaded. ':'').$help.'</p>':'').
             growthOwnerFormFields($schema,$prefix.'[value]',is_array($v)?$v:[],true).
             '<button class="secondary" type="button" data-repeat-remove>Remove stage</button></details>';
     }
@@ -280,7 +291,7 @@ function growthOwnerDraftField(mixed $value): array {
 }
 /** Reuse the common field and repeater owners; only the Native stage
  * message and immutable identities need presentation metadata. */
-function growthOwnerStageSchema(?stdClass $template=null): array {
+function growthOwnerStageSchema(?stdClass $template=null,array $observations=[]): array {
     $retained=['type'=>'object','nullable'=>true,'owner_retained'=>true];
     $nullable=['type'=>'integer','nullable'=>true,'owner_nullable_number'=>true];
     $message=growthApiObject([
@@ -302,14 +313,14 @@ function growthOwnerStageSchema(?stdClass $template=null): array {
             'grace_seconds'=>['type'=>'integer','owner_label'=>'Grace period (seconds)']],['anchor','value','grace_seconds'])+['owner_label'=>'Timing','owner_flat'=>true],
         'conditions'=>['type'=>'object','nullable'=>true,'owner_stage_conditions'=>true,
             'description'=>'Use null for no additional condition. Stage references must refer to an earlier retained stage.']
-    ],['key','revision','message','timing','conditions'])+['owner_campaign_stage'=>true];
-    $result=growthApiList($item)+['owner_label'=>'Ordered stages','description'=>'One Native rule per stage. Removing a pending stage ends that rule; delivery evidence is retained. Review unresolved prerequisites before activation.'];
+    ],['key','revision','message','timing','conditions'])+['owner_campaign_stage'=>true,'owner_stage_observations'=>$observations];
+    $result=growthApiList($item)+['owner_label'=>'Ordered stages','description'=>'One Native rule per stage. Finished, ended or archived stages are terminal: their retained definitions must stay unchanged. Removing a pending stage ends its rule; historical evidence remains retained. Use Copy as draft to edit an independent copy. Review unresolved prerequisites before activation.'];
     if ($template!==null) $result['owner_item_template']=$template;
     return $result;
 }
-function growthOwnerDraftPresentationSchema(stdClass $draft,?stdClass $stageTemplate=null): array {
+function growthOwnerDraftPresentationSchema(stdClass $draft,?stdClass $stageTemplate=null,array $stageObservations=[]): array {
     $fields=[];$schedule=[];$promotion=growthOwnerDraftPromotion($draft);
-    if (!empty($draft->stage_only)) return growthApiObject(['stages'=>growthOwnerStageSchema($stageTemplate)],['stages']);
+    if (!empty($draft->stage_only)) return growthApiObject(['stages'=>growthOwnerStageSchema($stageTemplate,$stageObservations)],['stages']);
     $relative=$promotion&&isset($draft->relative_duration);
     foreach (get_object_vars($draft) as $key=>$value) {
         // Existing identities and retained terms are not ordinary authoring
@@ -327,7 +338,7 @@ function growthOwnerDraftPresentationSchema(stdClass $draft,?stdClass $stageTemp
             if ($key==='end') $schedule[$key]=['type'=>'integer','nullable'=>true]+$schedule[$key];
             continue;
         }
-        $fields[$key]=match($key) {'definition'=>growthApiAudienceDefinition(),'stages'=>growthOwnerStageSchema($stageTemplate),
+        $fields[$key]=match($key) {'definition'=>growthApiAudienceDefinition(),'stages'=>growthOwnerStageSchema($stageTemplate,$stageObservations),
             'config'=>$promotion?growthOwnerPromotionConfigSchema($draft->mode):growthOwnerDraftField($value),
             default=>growthOwnerDraftField($value)};
         if ($promotion&&$key==='remaining') {
@@ -381,11 +392,18 @@ function growthOwnerDraftFields(string $name,array $value): string {
     try {$draft=growthOwnerConsoleObject($base);}catch(Throwable) {return '';}
     $template=null;
     if (is_string($value['_stage_template']??null)) try {$template=growthOwnerConsoleObject($value['_stage_template']);}catch(Throwable) {}
-    $schema=growthOwnerDraftPresentationSchema($draft,$template);
+    $observations=[];
+    if (is_string($value['_stage_observations']??null)) {
+        try {$observations=json_decode($value['_stage_observations'],true,512,JSON_THROW_ON_ERROR);}
+        catch(Throwable) {}
+        if (!is_array($observations)) $observations=[];
+    }
+    $schema=growthOwnerDraftPresentationSchema($draft,$template,$observations);
     $edits=is_array($value['edits']??null)?$value['edits']:growthOwnerDraftFormValues($draft,$schema);
     $html='<div class="draft-editor"><div class="draft-identity"><strong>'.growthOwnerEscape(growthOwnerLabel((string)($draft->mode??'Native draft'))).'</strong>'.
         '<span>'.growthOwnerEscape(isset($draft->id)?'Native ID '.$draft->id:'New working definition').'</span></div>'.
-        growthOwnerHidden([$name.'[_native_base]'=>$base]+($template===null?[]:[$name.'[_stage_template]'=>growthJson($template)])).
+        growthOwnerHidden([$name.'[_native_base]'=>$base]+($template===null?[]:[$name.'[_stage_template]'=>growthJson($template)])+
+            ($observations?[$name.'[_stage_observations]'=>growthJson($observations)]:[])).
         '<p class="muted">Edit the working definition returned by Native. Preview prepares a durable operation, without applying it.</p>'.
         growthOwnerDraftGroupedFields($schema,$name.'[edits]',$edits).
         growthOwnerDetails('Original Native definition and identity',$draft).'</div>';

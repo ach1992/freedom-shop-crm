@@ -178,8 +178,9 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
                 }
             }
             if ($evidenceRequested) $analytics['native_evidence_support']=growthNativeEvidenceSupport($evidenceKind)?'supported':'unsupported';
-            $queries=['operational_records'=>growthOperationalFactQuery($aq['dataset'],$cutoff,
-                $evidenceRequested&&$requested!==['native_evidence_support']&&growthNativeEvidenceSupport($evidenceKind),$rewardSupport==='supported')];
+            $evidenceWindows=$evidenceRequested&&$requested!==['native_evidence_support']&&growthNativeEvidenceSupport($evidenceKind)
+                ?[$aq,...(isset($aq['compare_to'])?[$aq['compare_to']]:[])]:null;
+            $queries=['operational_records'=>growthOperationalFactQuery($aq['dataset'],$cutoff,$evidenceWindows,$rewardSupport==='supported')];
             if ($rewardSupport==='supported') $queries['native_rewards']=growthNativeRewardQuery();
             $helper=['native_files'=>growthNativeIncludedFiles()];$bundles=[$helper];
         } else {

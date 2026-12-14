@@ -83,13 +83,14 @@ function growthOwnerCustomerLookup(array $config,array $principal,?string $selec
         '<label>Customer ID<input type="text" inputmode="numeric" name="customer_id" required value="'.growthOwnerEscape($id).'" placeholder="Exact numeric ID"></label>'.
         '<button>'.growthOwnerIcon('customers').' Open profile</button></form></section>';
 }
-function growthOwnerCustomerFilterForm(array $config,array $principal,string $csrf,?array $request,array $submitted,?string $selected): string {
+function growthOwnerCustomerFilterForm(array $config,array $principal,string $csrf,?array $request,array $submitted,?string $selected,bool $hasResults=false): string {
     $schema=growthApiQuerySchemas()['customers'];$properties=(array)$schema['properties'];
     $filterSchema=$properties['filters'];$filterFields=(array)$filterSchema['properties'];
     $values=growthOwnerCustomerValues($schema,$request,$submitted);
     $filters=$values['filters']??[];
     $target=['view'=>'customers','command'=>'customers'];
-    $html='<section class="customer-panel customer-filters" aria-labelledby="customer-filter-heading"><h2 id="customer-filter-heading">Filters</h2><p class="muted">Combine criteria across fields. Results are scoped to each source.</p>'.
+    $html='<section class="customer-panel customer-filters" id="customer-filters" tabindex="-1" aria-labelledby="customer-filter-heading"><div class="panel-heading"><h2 id="customer-filter-heading">Filters</h2>'.
+        ($hasResults?'<a href="#customer-results">View records</a>':'').'</div><p class="muted">Combine criteria across fields. Results are scoped to each source.</p>'.
         str_replace('<form ','<form data-pending-form ',growthOwnerPostStart($target,$csrf,'run_workspace')).
         '<label>Instance scope'.growthOwnerInstanceSelect($config,$principal,$selected,true,'Instance scope').'</label>';
     if (!is_array($filters)||isset($filters['_exact_json'])) {
@@ -151,11 +152,17 @@ function growthOwnerCustomerRowsTable(array $page,string $instance,array $contex
 }
 function growthOwnerCustomerExplorer(array $config,array $principal,array $route,string $csrf,?array $request,?array $result,array $submitted,?string $failure): string {
     $selected=growthOwnerCustomerScope($route,$request,$submitted);$context=$result===null?[]:growthOwnerCustomerReturnFields($route);
+    // Put returned records ahead of the long filter form in the document
+    // and narrow layout. Keep the desktop side-by-side grid and exact POST
+    // continuation; same-page links work without JS or new source reads.
+    $hasResults=$result!==null&&$failure===null;
+    $filters=growthOwnerCustomerFilterForm($config,$principal,$csrf,$request,$submitted,$selected,$hasResults);
     $html='<div class="page-heading"><div><h1>Customers</h1><p class="muted">Find source-scoped customer records and inspect their retained evidence.</p></div></div>'.
         growthOwnerWorkspaceTabs($route,'Customers',growthOwnerWorkspaces()['customers'][2]).
-        '<div class="customer-explorer-grid">'.growthOwnerCustomerLookup($config,$principal,$selected,$context).
-        growthOwnerCustomerFilterForm($config,$principal,$csrf,$request,$submitted,$selected).
-        '<section class="customer-panel customer-results"><div class="panel-heading"><div><h2>Customer records</h2><p class="muted">Live source observations. Identities are not merged across instances.</p></div></div>';
+        '<div class="customer-explorer-grid'.($hasResults?' has-results':'').'">'.growthOwnerCustomerLookup($config,$principal,$selected,$context).
+        ($hasResults?'':$filters).
+        '<section class="customer-panel customer-results" id="customer-results" tabindex="-1" aria-labelledby="customer-results-heading"><div class="panel-heading"><div><h2 id="customer-results-heading">Customer records</h2><p class="muted">Live source observations. Identities are not merged across instances.</p></div>'.
+        ($hasResults?'<a class="button-link secondary-link" href="#customer-filters">Edit filters</a>':'').'</div>';
     if ($failure!==null) $html.=growthOwnerNotice($failure,true);
     if ($result===null) $html.='<p class="muted">Apply filters to load a customer list, or open an exact customer ID above.</p>';
     else {
@@ -174,7 +181,7 @@ function growthOwnerCustomerExplorer(array $config,array $principal,array $route
                 growthOwnerWorkspacePagination($route,$csrf,$request,$page,(string)$id).'</div>';
         }
     }
-    $html.='</section></div>';
+    $html.='</section>'.($hasResults?$filters:'').'</div>';
     return $html.growthOwnerCustomerAdvanced($config,$principal,$route,$csrf,$request,$result,$selected);
 }
 function growthOwnerCustomerMetric(string $label,?string $icon,mixed $value,string $description): string {

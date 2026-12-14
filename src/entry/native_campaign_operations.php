@@ -577,8 +577,21 @@ function growthOpBroadcastDetail(array $job): array {
 
 function growthOpPreparedResult(mysqli $db,array $result): array {
     $draft=$result['draft'];
-    if (($draft['mode']??null)==='campaign'&&array_key_exists('stages',$draft)&&function_exists('achbotCampaignStageNew'))
+    if (($draft['mode']??null)==='campaign'&&array_key_exists('stages',$draft)&&function_exists('achbotCampaignStageNew')) {
         $result['stage_template']=achbotCampaignStageNew();
+        // An advisory observation of the exact loaded revision, not a new
+        // permission or validation rule. Native still validates at preview/apply.
+        if (isset($draft['id'])&&$draft['stages']&&growthOpStageReadSupport($db)==='supported') {
+            $revisions=array_column($draft['stages'],'revision','key');
+            $observations=[];
+            foreach (achbotBroadcastQuery($db,'SELECT campaign_stage_key,revision,state FROM broadcast_automations WHERE campaign_id=?',[(int)$draft['id']])->fetch_all(MYSQLI_ASSOC) as $row) {
+                $key=$row['campaign_stage_key'];
+                if (isset($revisions[$key])&&$revisions[$key]===$row['revision'])
+                    $observations[$key]=['revision'=>$row['revision'],'state'=>$row['state']];
+            }
+            $result['stage_observations']=(object)$observations;
+        }
+    }
     return ['ok'=>true]+$result+['source_contracts'=>growthOpCommercialSourceContracts($db)];
 }
 
