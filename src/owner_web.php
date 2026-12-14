@@ -102,8 +102,8 @@ function growthOwnerDispatch(array $config,array $principal,string $instance,arr
     return growthDispatchRequest($config,$principal,'operations',$instance,$m,
         $m==='GET'?['query'=>$body]:[],$m==='POST'?$body:null,'web')['body'];
 }
-function growthOwnerInstanceSelect(array $config,array $principal,?string $selected,bool $all=false): string {
-    $html='<select name="instance">';
+function growthOwnerInstanceSelect(array $config,array $principal,?string $selected,bool $all=false,?string $label=null): string {
+    $html='<select name="instance"'.($label===null?'':' aria-label="'.growthOwnerEscape($label).'"').'>';
     if ($all) $html.='<option value="">All authorized instances</option>';
     foreach ($principal['instances'] as $key=>$binding)
         $html.='<option value="'.growthOwnerEscape($key).'"'.($key===$selected?' selected':'').'>'.growthOwnerEscape($config['instances'][$key]['name']??$key).'</option>';

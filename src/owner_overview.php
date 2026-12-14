@@ -287,7 +287,7 @@ function growthOwnerOverview(array $config,array $principal,array $route,string 
     $html='<div class="page-heading overview-heading"><div><h1>Overview</h1><p class="muted">Business health, retained sales evidence and next actions.</p></div>';
     if (!$maintenance) {
         $html.='<div class="overview-heading-actions"><form method="get" action="owner.php" class="overview-scope" data-pending-form>'.growthOwnerHidden(['view'=>'overview','command'=>$command]).
-            '<label>Instance scope'.growthOwnerInstanceSelect($config,$principal,$selected,true).'</label><button class="secondary">Apply scope</button><span class="overview-pending" data-pending-status role="status" hidden>Loading selected source evidence…</span></form>'.
+            '<label>Instance scope'.growthOwnerInstanceSelect($config,$principal,$selected,true,'Instance scope').'</label><button class="secondary">Apply scope</button><span class="overview-pending" data-pending-status role="status" hidden>Loading selected source evidence…</span></form>'.
             '<a class="button-link secondary-link" href="'.growthOwnerEscape(growthOwnerHref(array_filter(['view'=>'overview','command'=>'refresh','instance'=>$selected],static fn($v)=>$v!==null))).'">'.growthOwnerIcon('refresh').' Refresh snapshots</a></div>';
     }
     $html.='</div>'.growthOwnerWorkspaceTabs($route,'Overview',growthOwnerWorkspaces()['overview'][2]);
@@ -310,7 +310,7 @@ function growthOwnerOverview(array $config,array $principal,array $route,string 
             ' Only CRM retained evidence is written; no campaign or provider action is executed.</p>';
         if (in_array('maintain',$principal['capabilities']??[],true)) {
             $html.=str_replace('<form ', '<form data-pending-form ',growthOwnerPostStart($route,$csrf,'run_workspace')).'<label>Instance scope'.growthOwnerInstanceSelect($config,$principal,
-                is_string($submitted['instance']??null)?$submitted['instance']:$selected,true).'</label>'.growthOwnerHidden(['form_complete'=>'1']).
+                is_string($submitted['instance']??null)?$submitted['instance']:$selected,true,'Instance scope').'</label>'.growthOwnerHidden(['form_complete'=>'1']).
                 '<div class="form-footer"><button>'.growthOwnerIcon('refresh').' '.$actionLabel.'</button><span class="overview-pending" data-pending-status role="status" hidden>Request submitted. Waiting for the retained outcome…</span></div></form>';
         } else $html.=growthOwnerNotice('This Owner session does not have the maintain capability.');
         $html.='</section><section class="overview-panel"><h2>'.($outcome===null?'Current retained status':'Action outcome and retained status').'</h2>'.
