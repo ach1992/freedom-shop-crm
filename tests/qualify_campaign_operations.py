@@ -378,7 +378,12 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert sum(quote["preflight"]["deliverable_quote_reasons"]["ordinary"].values())==1
         reward=quote["preflight"]["deliverable_reward_exposure"]["ordinary"]
         assert reward["known_requests"]+reward["unknown_requests"]==1,reward
-        assert quote["preflight"]["deliverable_reward_exposure"]["prospective"] is None
+        prospective_reward=quote["preflight"]["deliverable_reward_exposure"]["prospective"]
+        assert prospective_reward["known_requests"]+prospective_reward["unknown_requests"]==1,prospective_reward
+        assert sum(quote["preflight"]["deliverable_quote_reasons"]["prospective"].values())==1
+        no_scenario=ok(request("commercial_quote",instance,auth=READ_TOKEN,method="POST",
+            body={k:v for k,v in query.items() if k!="scenario"}))["quote"]
+        assert no_scenario["preflight"]["deliverable_reward_exposure"]["prospective"] is None,no_scenario
 
         assert quote["price_comparison"]==dict(lower_price=2,equal_price=0,higher_price=0,unknown_comparison=0,
             paired_ordinary_total_toman=120,paired_prospective_total_toman=60),quote

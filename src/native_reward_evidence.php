@@ -10,6 +10,9 @@ require_once __DIR__.'/operational_facts.php';
 function growthNativeRewardLoad(mysqli $db): string {
     $support=growthNativeRewardSupport($db);
     if ($support==='supported') {
+        // Cadence identity calls achbotServiceJson from the Native funding
+        // contract even in a read-only original-award verification.
+        require_once 'src/Services/Funding.php';
         require_once 'src/Finance/ServiceRewards.php';
         require_once 'src/Finance/ServiceConversionFacts.php';
         require_once 'src/Services/ResolutionFacts.php';
