@@ -78,11 +78,12 @@ function growthPlanReceiptValue(array $row,string $kind,?string $draftMode=null)
         $expected=match($kind) {
             'segment_id','segment_group'=>['segment','segment'],
             'campaign_id','gift_id','topup_id','reward_id'=>[substr($kind,0,-3),'promotion'],
+            'commercial_rule_id'=>[['campaign','reward'],'promotion'],
             'dispatch_id'=>['broadcast','dispatch'],'rule_id'=>['broadcast','rule'],
             default=>throw new DomainException('plan_reference_type_invalid')
         };
         $value=$receipt['id']??null;
-        if ($row['domain']==='native'&&$row['mode']===$expected[0]&&$row['result_kind']===$expected[1]&&
+        if ($row['domain']==='native'&&in_array($row['mode'],(array)$expected[0],true)&&$row['result_kind']===$expected[1]&&
             in_array($row['operation_action'],['apply','activate'],true)&&($receipt['kind']??null)===$expected[1]&&
             growthIntentId($receipt['revision']??null)&&$receipt['revision']===$row['working_revision']&&
             is_int($value)&&$value>0) return $kind==='segment_group'?'seg_'.$value:$value;

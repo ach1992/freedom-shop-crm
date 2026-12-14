@@ -118,6 +118,20 @@ def qualify_commercial_contracts(request, cli, native, source_digest, peer_diges
         evidence=answer["reward_evidence"]
         assert evidence["ordinary"]["maximum_total_toman"]==0 and evidence["prospective"]["maximum_total_toman"]==12,evidence
         assert evidence["comparison"]["incremental_maximum_reward_toman"]=="12",evidence
+        arm=dict(refund_toman=0,provisioning_toman=0,traffic_toman=0,payment_fees_toman=0,support_toman=0,
+                 other_toman=0,conversion_bps=10000,per_assigned_toman=0)
+        # Exact field names are shared with the existing scenario contract.
+        # Unknown reward cost cannot silently become profit.
+        economic=dict(ordinary=arm,offer=arm,no_action=arm,fixed_incremental_toman=0)
+        economic_answer=quotes(query["requests"],scenario,economics=economic)["economic_comparison"]
+        assert economic_answer["ordinary_without_proposed_offer"]["expected_contribution_toman"]==60,economic_answer
+        assert economic_answer["proposed_offer"]["expected_contribution_toman"] is None,economic_answer
+        assert economic_answer["proposed_offer"]["service_reward_cost_basis"]=="unknown_expected_credit",economic_answer
+        economic["offer"]=dict(arm,service_reward_toman=12)
+        economic_answer=quotes(query["requests"],scenario,economics=economic)["economic_comparison"]
+        assert economic_answer["proposed_offer"]["expected_contribution_toman"]==48,economic_answer
+        assert economic_answer["proposed_offer"]["expected_service_reward_credit_toman"]==12,economic_answer
+        assert economic_answer["proposed_offer"]["incremental_contribution_toman"]==-12,economic_answer
         grouped=request(
             "commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=dict(query,view="distribution",group_by=["prospective_maximum_reward_toman"]))
         assert grouped["ok"] and grouped["quote"]["page"]["rows"][0]["dimensions"]["prospective_maximum_reward_toman"]==12,grouped

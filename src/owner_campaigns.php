@@ -650,6 +650,18 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
             $html.=$j?growthOwnerCampaignJourney($j):'<p class="muted">No registered occurrence report returned for this binding.</p>';
         } elseif ($out||isset($r['primary'])) $html.=growthOwnerCampaignArmComparison($r,$out);
         else $html.='<p class="muted">No fixed-arm outcome was returned.</p>';
+        $native=(array)($out['native']??[]);
+        $window=(array)($native['reward_claim_window']??[]);
+        if ($window) {
+            $html.='<section class="campaign-panel"><h2>Native service reward evidence</h2><p class="muted">Claims reserved in the admission window; current verified ledger state, not historical credit-time or fixed-arm conversion evidence.</p>'.
+                growthOwnerCampaignFacts($window,['start'=>'Claim window start','end_exclusive'=>'Claim window end (exclusive)','observed'=>'Observed']);
+            if (isset($window['promotion'])) $html.=growthOwnerCampaignFacts((array)$window['promotion'],[
+                'bonus'=>'Credited (Toman)','pending'=>'Earned, awaiting credit (Toman)','promised'=>'Reserved, not earned (Toman)',
+                'completed'=>'Full success','partial'=>'Verified partial success','released'=>'Released claims','unknown'=>'Unknown evidence',
+                'net'=>'Retained net debit (Toman)','unique'=>'Distinct credited accounts']);
+            else $html.='<p class="muted">The claim observation window has not started.</p>';
+            $html.='</section>';
+        }
         $long=(array)($r['long_value']??$out['long_horizon']??[]);
         if ($long) $html.=growthOwnerCampaignLongValue($long);
         $html.=growthOwnerCampaignFacts($m,['binding'=>'Measurement binding','start'=>'Registered start','admission_days'=>'Admission days','rule_id'=>'Native rule ID','broadcast_id'=>'Original dispatch ID']).

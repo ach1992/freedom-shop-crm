@@ -194,6 +194,14 @@ try {
     $longCutoff=($longHorizon||$journeyInput!==null)?growthUIntForPilotCutoff($db):null;
     if ($rule!==null) {
         $r=achbotPromotionAdminRule($db,$rule,'campaign');
+        // A registered reward is a Native commercial rule, never a new
+        // campaign engine. Keep the existing frozen-audience and dispatch
+        // binding checks for either supported promotion mode.
+        if ($generic&&$r===null) {
+            require_once dirname(__DIR__).'/native_source.php';
+            if (growthNativeRewardSupport($db)==='supported')
+                $r=achbotPromotionAdminRule($db,$rule,'reward');
+        }
         $j=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$broadcast]);
         pilotRequire($r!==null&&$j!==null&&(int)$r['starts_at']===$start&&$j['delivery_purpose']==='marketing',
             'native_identity_mismatch');
@@ -274,10 +282,19 @@ try {
         }
         $result['native']=['rule_id'=>$rule,'broadcast_id'=>$broadcast,
             'automation_id'=>$automation,'template_id'=>$template,
-            'rule_status'=>achbotPromotionAdminStatus($r,$now),
+            'rule_status'=>achbotPromotionAdminStatus($r,$now),'rule_mode'=>$r['rule_mode'],
             'frozen_count'=>$total,'retained_recipient_count'=>count($frozen),
             'recipient_identity_complete'=>count($frozen)===$total,'broadcast'=>$outcome,
             'promotion'=>$promotion,'audience_evidence'=>$audienceEvidence];
+        // The Native report owns actual award, partial-delivery, debit and
+        // credit verification. Its filter is claim held_at, not service
+        // admission or credit time. Keep that separate from fixed-arm ITT.
+        if ($generic&&$r['rule_mode']==='reward') {
+            $result['native']['reward_claim_window']=['start'=>$start,'end_exclusive'=>$until,
+                'basis'=>'native_claim_held_at_current_ledger_state',
+                'observed'=>$until>$start,
+                'promotion'=>$until>$start?achbotPromotionReportSnapshot($db,$rule,$start,$until,null,null,null):null];
+        }
     }
     foreach($arms as $name=>$ids) {
         $s=['assigned'=>count($ids),'admitted'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,'positive_completed_operations'=>0,

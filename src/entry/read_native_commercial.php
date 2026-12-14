@@ -243,7 +243,7 @@ try {
                 growthResultPageAppend($page,$group,growthJson($group));
             }
         }
-        $economicReport=$economic===null?null:growthCommercialEconomicReport($economic,$q['economics']);
+        $economicReport=$economic===null?null:growthCommercialEconomicReport($economic,$q['economics'],$rewardSupport);
         $rewardPairs['incremental_maximum_reward_toman']=$rewardPairs['comparable_requests']?
             growthEconomicProductSum([[$rewardPairs['paired_prospective_total_toman']],[-1,$rewardPairs['paired_ordinary_total_toman']]]):null;
         $returned=count($page['rows']);$next=$q['offset']<$total?$q['offset']+$returned:$total;

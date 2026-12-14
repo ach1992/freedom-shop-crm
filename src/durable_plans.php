@@ -41,7 +41,7 @@ function growthPlanBindingKind(stdClass $request,string $target): string {
         if ($target==='record_id') return 'reservation_record_id';
         // Measurement/journey rule_id is the commercial promotion rule,
         // NOT the broadcast automation. These Native ID spaces overlap.
-        if ($target==='record.rule_id') return 'campaign_id';
+        if ($target==='record.rule_id') return 'commercial_rule_id';
         if ($request->kind==='measurement'&&$target==='record.broadcast_id') return 'dispatch_id';
         if ($request->kind==='journey'&&$target==='record.original_broadcast_id') return 'dispatch_id';
         if ($request->kind==='measurement'&&$target==='record.automation_id') return 'rule_id';

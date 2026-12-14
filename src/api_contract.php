@@ -128,6 +128,7 @@ function growthApiCommercialSchemas(): array {
     $arm=[];
     foreach (array_diff(GROWTH_ECONOMIC_ARM_FIELDS,['payable_toman']) as $field) $arm[$field]=$num;
     $arm['conversion_bps']['maximum']=10000;
+    $arm['service_reward_toman']=$num+['description'=>'Expected service reward Wallet credit per conversion, explicit assumption; exclude it from other direct costs. Omitted remains unknown if a supported source has possible reward exposure. Quoted maximum is not expected cost.'];
     $economic=growthApiObject(['ordinary'=>growthApiObject($arm),'offer'=>growthApiObject($arm),'no_action'=>growthApiObject($arm),
         'fixed_incremental_toman'=>$num,'capacity_conversions'=>$num,'observation_days'=>$id,
         'evidence_ref'=>['type'=>'string'],'offer_conversion_bps'=>growthApiList($arm['conversion_bps']),

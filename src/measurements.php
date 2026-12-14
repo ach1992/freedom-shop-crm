@@ -239,8 +239,21 @@ function growthMeasurementProject(array $r): array {
         $out['native']['broadcast']=growthMeasurementBroadcast($n['broadcast']);
         $out['native']['audience_evidence']=growthMeasurementNumeric($n['audience_evidence'],
             ['frozen_snapshot_verified','historical_inline_verified','matched_group_redemptions','unknown_redemptions','mismatched_group_redemptions']);
+        $mode=$n['rule_mode']??null;
+        if ($mode!==null) {
+            if (!in_array($mode,['campaign','reward'],true)) throw new RuntimeException('measurement_invalid_native_mode');
+            $out['native']['rule_mode']=$mode;
+        }
         $out['native']['promotion']=growthMeasurementNumeric($n['promotion'],['held','consumed','released','restored','unknown','funded','completed','recorded','acknowledged',
-            'base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unique','audience_unknown','remaining','user_limit','available']);
+            'base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unique','audience_unknown','remaining','user_limit','available','bonus','pending','promised','partial']);
+        if (isset($n['reward_claim_window'])) {
+            $window=$n['reward_claim_window'];
+            if ($mode!=='reward'||($window['basis']??null)!=='native_claim_held_at_current_ledger_state')
+                throw new RuntimeException('measurement_invalid_reward_window');
+            $out['native']['reward_claim_window']=growthMeasurementNumeric($window,['start','end_exclusive','observed'])+[
+                'basis'=>$window['basis'],'promotion'=>$window['promotion']===null?null:
+                    growthMeasurementNumeric($window['promotion'],['held','consumed','released','unknown','funded','completed','partial','net','bonus','pending','promised','unique','audience_unknown'])];
+        }
     }
     if (isset($r['advertising'])) {
         $a=$r['advertising'];
