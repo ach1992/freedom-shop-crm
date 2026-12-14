@@ -164,6 +164,12 @@ class OperationContractTests(unittest.TestCase):
         $line=growthOwnerAnalyticsLine('Observed','day',[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]],'UTC','test');
         $verify(substr_count($line,'class="analytics-point"')===3&&substr_count($line,'class="analytics-series"')===1,'sparse line');
         $verify(growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test')==='','no unknown interpolation');
+        $verify(growthOwnerAnalyticsBars('Known zero',[['x',0],['y',0]],'test')==='','no decorative all-zero bars');
+        $verify(growthOwnerAnalyticsAxisLabel(250000.0)==='250K'&&growthOwnerAnalyticsAxisLabel(1250000.0)==='1.25M','readable axis labels');
+        foreach ([1,1797206400,1797206401,PHP_INT_MAX] as $epoch) {
+            $date=growthOwnerAnalyticsDateInput($epoch);
+            $verify(growthOwnerFormScalar(['type'=>'integer'],$date,'start')===$epoch,'exact editable UTC date');
+        }
         $verify(growthOwnerAnalyticsBars('Unknown',[['x',12,null]],'test',true)==='','unknown comparison');
         $bars=growthOwnerAnalyticsBars('Comparison',[['<tag>',0,'9223372036854775808']],'test',true);
         $verify(str_contains($bars,'&lt;tag&gt;')&&!str_contains($bars,'<tag>')&&str_contains($bars,'9,223,372,036,854,775,808'),'wide exact and escaping');

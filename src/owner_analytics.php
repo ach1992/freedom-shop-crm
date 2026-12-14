@@ -44,6 +44,14 @@ function growthOwnerAnalyticsDefaultQuery(array $schema,?string $preset): stdCla
     } else $q['fields']=growthAnalyticsDefaultFields($dataset,$definition);
     return (object)$q;
 }
+function growthOwnerAnalyticsDateInput(mixed $value): string {
+    // Render exact supported epochs as editable dates without changing their
+    // meaning; preserve an out-of-calendar-range epoch in its original form.
+    if (!is_int($value)||$value<1) return (string)$value;
+    $text=gmdate('Y-m-d H:i:s',$value);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2} /D',$text)) return (string)$value;
+    return str_ends_with($text,' 00:00:00')?substr($text,0,10):$text;
+}
 function growthOwnerAnalyticsSchemaPart(array $schema,array $keys,array $values): string {
     $fields=array_intersect_key((array)$schema['properties'],array_fill_keys($keys,true));
     if (!$fields) return '';
@@ -74,7 +82,16 @@ function growthOwnerAnalyticsConfiguration(array $config,array $principal,array 
     if (!is_array($values)) $values=[];
     $instance=$submitted['instance']??($request!==null?($request['instance']??''):($route['instance']??''));
     if (!is_string($instance)) $instance='';
-    $html='<details class="panel workspace-request analytics-config" open><summary><span>'.growthOwnerEscape($title).'</span><small>Read only</small></summary>';
+    // Keep submitted/invalid text intact on repair. For an actual typed
+    // request, show human-readable exact UTC boundaries again.
+    if ($q!==null) {
+        foreach (['start','end_exclusive'] as $key) if (is_int($q->$key??null))
+            $values[$key]=growthOwnerAnalyticsDateInput($q->$key);
+        if (isset($q->compare_to)&&is_array($values['compare_to']??null)&&!isset($values['compare_to']['_exact_json']))
+            foreach (['start','end_exclusive'] as $key) if (is_int($q->compare_to->$key??null))
+                $values['compare_to'][$key]=growthOwnerAnalyticsDateInput($q->compare_to->$key);
+    }
+    $html='<details id="analytics-config" class="panel workspace-request analytics-config" open><summary><span>'.growthOwnerEscape($title).'</span><small>Read only</small></summary>';
     if ($command==='analytics') {
         $preset=$route['preset']??null;
         if ($request===null&&!$submitted) {
@@ -134,12 +151,18 @@ function growthOwnerAnalyticsExact(mixed $v): string {
 }
 function growthOwnerAnalyticsTableCells(mixed $v,string $key=''): string {
     if (is_array($v)||is_object($v)) return growthOwnerReadable($v);
-    if (is_float($v)) return '<span class="value">'.growthOwnerEscape(growthJson($v)).'</span>';
+    if (is_float($v)) return '<span class="value analytics-numeric">'.growthOwnerEscape(growthJson($v)).'</span>';
+    if ((is_int($v)||is_string($v)&&preg_match('/^-?[0-9]+$/D',$v))&&
+        !in_array($key,['source_cutoff','last_success_at','registered_at','last_paid_at','request_at','created_at','updated_at','completed_at','occurred_at'],true)) {
+        $text=($key==='id'||str_ends_with($key,'_id')||str_ends_with($key,'_at')||in_array($key,['start','end_exclusive','year','hour','iso_weekday','raw_active_flag'],true))
+            ?(string)$v:growthOwnerFormatNumber($v);
+        return '<span class="value analytics-numeric">'.growthOwnerEscape($text).'</span>';
+    }
     return growthOwnerDisplayValue($v,$key);
 }
 function growthOwnerAnalyticsRecordTable(array $rows,array $columns,string $empty='No records returned in this scope.'): string {
     if (!$rows) return '<p class="muted analytics-empty">'.growthOwnerEscape($empty).'</p>';
-    $html='<div class="table-wrap analytics-table"><table><thead><tr>';
+    $html='<div class="table-wrap analytics-table" role="region" aria-label="Exact analytical data" tabindex="0"><table><thead><tr>';
     foreach ($columns as $key=>$label) $html.='<th scope="col">'.growthOwnerEscape($label).'</th>';
     $html.='<th scope="col">Details</th></tr></thead><tbody>';
     foreach ($rows as $row) {
@@ -168,6 +191,8 @@ function growthOwnerAnalyticsBars(string $title,array $points,string $note,bool 
             $max=max($max,$n);
         }
     }
+    // An all-zero known series needs an exact table, not a large empty chart.
+    if ($max===0.0) return '';
     $html='<figure class="analytics-chart"><figcaption><h3>'.growthOwnerEscape($title).'</h3><p class="muted">'.growthOwnerEscape($note).'</p></figcaption>';
     if ($comparison) $html.='<div class="analytics-legend"><span><i class="series-current"></i> Current window</span><span><i class="series-previous"></i> Comparison window</span></div>';
     $html.='<div class="metric-chart">';
@@ -194,6 +219,17 @@ function growthOwnerAnalyticsBucket(string $dimension,string $label,DateTimeZone
     $next=$date->modify(match($dimension){'day'=>'+1 day','month'=>'+1 month','year'=>'+1 year',default=>'+1 week'});
     return [$date->getTimestamp(),$next->getTimestamp()];
 }
+function growthOwnerAnalyticsAxisLabel(float $v): string {
+    if ($v===0.0) return '0';
+    $unit='';
+    foreach (['T'=>1e12,'B'=>1e9,'M'=>1e6,'K'=>1e3] as $name=>$size)
+        if ($v>=$size) {$v/=$size;$unit=$name;break;}
+    if ($v<0.001||$v>=1e6) return sprintf('%.3g',$v).$unit;
+    $precision=$v>=100?0:($v>=10?1:2);
+    $text=number_format($v,$precision,'.',',');
+    if (str_contains($text,'.')) $text=rtrim(rtrim($text,'0'),'.');
+    return $text.$unit;
+}
 function growthOwnerAnalyticsLine(string $title,string $dimension,array $points,string $timezone,string $note): string {
     if (count($points)<2) return '';
     try {$tz=new DateTimeZone($timezone);}catch(Throwable){return '';}
@@ -208,11 +244,11 @@ function growthOwnerAnalyticsLine(string $title,string $dimension,array $points,
     $upper=$max>0?$max:1;$x=static fn($t)=>92+($t-$first)/($last-$first)*502;
     $y=static fn($v)=>170-$v/$upper*142;
     $coord=static fn($n)=>number_format((float)$n,3,'.','');
-    $html='<figure class="analytics-chart analytics-line"><figcaption><h3>'.growthOwnerEscape($title).'</h3><p class="muted">'.growthOwnerEscape($note.' · '.$timezone.' · Missing buckets are not zeros.').'</p></figcaption><div class="analytics-line-scroll">'.
+    $html='<figure class="analytics-chart analytics-line"><figcaption><h3>'.growthOwnerEscape($title).'</h3><p class="muted">'.growthOwnerEscape($note.' · '.$timezone.' · Missing buckets are not zeros.').'</p></figcaption><div class="analytics-line-scroll" role="region" aria-label="Observed trend chart" tabindex="0">'.
         '<svg viewBox="0 0 660 218" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">';
     foreach ([0,$upper/2,$upper] as $tick) {
         $yy=$coord($y($tick));$html.='<line class="analytics-axis" x1="92" x2="594" y1="'.$yy.'" y2="'.$yy.'"/>'.
-            '<text class="analytics-axis-label" x="84" y="'.$coord($y($tick)+4).'" text-anchor="end">'.growthOwnerEscape(sprintf('%.4g',$tick)).'</text>';
+            '<text class="analytics-axis-label" x="84" y="'.$coord($y($tick)+4).'" text-anchor="end">'.growthOwnerEscape(growthOwnerAnalyticsAxisLabel((float)$tick)).'</text>';
     }
     $previous=null;
     foreach ($series as $t=>$p) {
@@ -271,7 +307,7 @@ function growthOwnerAnalyticsTable(array $rows): ?string {
         foreach ((array)$row['dimensions'] as $key=>$v) $dimensions[$key]=true;
         foreach ((array)$row['metrics'] as $key=>$v) $metrics[$key]=true;
     }
-    $html='<div class="table-wrap analytics-table"><table><thead><tr>';
+    $html='<div class="table-wrap analytics-table" role="region" aria-label="Exact analytical data" tabindex="0"><table><thead><tr>';
     foreach (array_keys($dimensions) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerLabel($key)).'</th>';
     foreach (array_keys($metrics) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerAnalyticsMetricLabel($key)).'</th>';
     $html.='<th scope="col">Details</th></tr></thead><tbody>';
@@ -298,14 +334,17 @@ function growthOwnerAnalyticsWindow(array $w): string {
     $date=static fn($v)=>is_int($v)&&$v>0?gmdate('Y-m-d H:i:s',$v).' UTC':'Unknown';
     return $date($w['start']??null).' – '.$date($w['end_exclusive']??null).' (exclusive)';
 }
-function growthOwnerAnalyticsCoverage(array $c,string $dataset): string {
+function growthOwnerAnalyticsCoverageSummary(array $c): string {
     $key=isset($c['financial_date_coverage_complete'])?'financial_date_coverage_complete':'record_date_coverage_complete';
     $v=$c[$key]??null;$label=$v===true?'Retained date coverage complete':($v===false?'Retained date coverage incomplete':'Retained date coverage unknown');
-    $html='<p class="'.($v===false?'coverage-warning':'muted').'">'.growthOwnerEscape($label).' · Source-wide before selected filters; not proof of complete historical records.</p>';
+    return '<p class="analytics-coverage '.($v===false?'coverage-warning':'muted').'">'.growthOwnerEscape($label).'. Not proof of complete history.</p>';
+}
+function growthOwnerAnalyticsCoverage(array $c,string $dataset,bool $summary=true): string {
+    $html=$summary?growthOwnerAnalyticsCoverageSummary($c):'';
     $fields=growthAnalyticsCoverageContract()['fields'];$rows=[];
     foreach ($c as $k=>$value) if (!isset($fields[$k])||in_array($dataset,$fields[$k]['datasets'],true))
         $rows[]=['fact'=>growthOwnerLabel($k),'value'=>$value,'meaning'=>$fields[$k]['description']??'Returned source evidence'];
-    return $html.'<details class="analytics-options"><summary>Coverage evidence</summary>'.growthOwnerAnalyticsRecordTable($rows,['fact'=>'Fact','value'=>'Value','meaning'=>'Meaning']).'</details>';
+    return $html.'<details class="analytics-options"><summary>Coverage evidence</summary><p class="muted">Source-wide retained evidence before selected filters.</p>'.growthOwnerAnalyticsRecordTable($rows,['fact'=>'Fact','value'=>'Value','meaning'=>'Meaning']).'</details>';
 }
 function growthOwnerAnalyticsRestart(array $route,string $csrf,?array $request,string $instance): string {
     $q=growthOwnerAnalyticsQuery($request);
@@ -318,14 +357,13 @@ function growthOwnerAnalyticsRestart(array $route,string $csrf,?array $request,s
 function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,string $instance,array $data): string {
     $dataset=(string)($data['dataset']??'');$page=(array)($data['page']??[]);
     $html='<div class="analytics-report-heading"><h3>'.growthOwnerEscape(growthOwnerLabel($dataset)).'</h3><p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow((array)($data['window']??[]))).' · '.growthOwnerEscape($data['timezone']??'UTC').'</p></div>';
-    $html.=growthOwnerAnalyticsCoverage((array)($data['coverage']??[]),$dataset);
-    if (!isset($data['page'])) return $html;
-    if (!is_array($page['rows']??null)) return $html;
+    $coverage=(array)($data['coverage']??[]);
+    $html.=growthOwnerAnalyticsCoverageSummary($coverage);
+    if (!isset($data['page'])||!is_array($page['rows']??null)) return $html.growthOwnerAnalyticsCoverage($coverage,$dataset,false);
     $rows=$page['rows'];$aggregate=($data['mode']??null)==='aggregate';
-    $html.='<div class="overview-kpis analytics-kpis">'.
-        growthOwnerMetricCard('Matched observations',null,growthOwnerAnalyticsExact($data['matched_observations']??null),null,'Retained matches of the dataset grain').
-        growthOwnerMetricCard($aggregate?'Returned groups':'Returned rows',null,growthOwnerAnalyticsExact($page['returned']??null),
-            isset($page['total'])?'of '.$page['total']:null,'Current result page').'</div>';
+    $html.='<div class="analytics-report-stats"><div><span>Matched observations</span><strong>'.
+        growthOwnerAnalyticsExact($data['matched_observations']??null).'</strong></div><div><span>'.($aggregate?'Returned groups':'Returned rows').'</span><strong>'.
+        growthOwnerAnalyticsExact($page['returned']??null).'</strong>'.(isset($page['total'])?' <small>of '.growthOwnerAnalyticsExact($page['total']).'</small>':'').'</div></div>';
     if (isset($data['comparison'])) {
         $c=(array)$data['comparison'];
         $html.='<div class="analytics-comparison"><h3>Comparison window</h3><p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow((array)($c['previous_window']??[]))).'</p>'.
@@ -334,6 +372,7 @@ function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,st
             growthOwnerDetails('Exact additive comparison totals',$c['additive_totals']??null).'</div>';
     }
     if ($aggregate) $html.=growthOwnerAnalyticsCharts($rows,$data);
+    $html.=growthOwnerAnalyticsCoverage($coverage,$dataset,false);
     $html.='<h3>Report results</h3><p class="muted">Exact values · '.growthOwnerEscape($aggregate?'Groups':'Projected records').' · no cross-source deduplication</p>';
     if (!$rows) $html.='<p class="muted analytics-empty">No matching retained observations in this page and scope.</p>';
     else $html.=($aggregate?growthOwnerAnalyticsTable($rows):null)??growthOwnerAnalyticsRecordTable($rows,growthOwnerAnalyticsColumns($rows));
@@ -392,7 +431,7 @@ function growthOwnerAnalyticsAllowance(array $source,array $route,string $csrf,?
     }
     $html='<h3>Purchased allowance</h3><p class="muted">Known recorded original, effective and bonus allowance, not consumed traffic. Windows may overlap; do not add them. Unlimited, unknown and nonapplicable events remain separate from finite values.</p>'.
         growthOwnerAnalyticsBars('Known finite volume (bytes)',$volume,'Current windows only; no implied complete total.').
-        growthOwnerAnalyticsBars('Known finite duration (seconds)',$duration,'Current windows only; no implied complete total.').
+        ($duration?'<details class="analytics-options"><summary>Duration chart</summary>'.(growthOwnerAnalyticsBars('Known finite duration (seconds)',$duration,'Current windows only; no implied complete total.')?:'<p class="muted">No nonzero comparable known finite duration to chart; exact values are below.</p>').'</details>':'').
         '<h3>Exact allowance by window</h3>'.growthOwnerAnalyticsRecordTable($rows,['window_days'=>'Days','window'=>'Window','measure'=>'Measure','finite_total'=>'Known finite total',
             'exact_finite_total'=>'Exact finite total','finite_events'=>'Finite events','unknown_events'=>'Unknown','unlimited_events'=>'Unlimited',
             'nonapplicable_events'=>'Nonapplicable','none_events'=>'None','finite_quantity_unknown_events'=>'Unknown quantity','date_coverage'=>'Date coverage']);
@@ -418,7 +457,7 @@ function growthOwnerAnalyticsCatalogue(array $route,string $csrf,?array $request
 }
 function growthOwnerAnalyticsResults(array $route,string $csrf,?array $request,?array $result): string {
     if ($result===null) return '<section class="analytics-result"><h2>Report results</h2><p class="muted">Configure and run a report to load actual retained source evidence. No report has been run yet.</p></section>';
-    $command=growthOwnerWorkspaceCommand($route);$html='<div class="analytics-results"><h2>Results</h2>';
+    $command=growthOwnerWorkspaceCommand($route);$html='<div class="analytics-results"><div class="analytics-results-heading"><h2>Results</h2><a class="analytics-adjust" href="#analytics-config">Adjust request</a></div>';
     if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some source results are unavailable. Successful source evidence is retained below.',true);
     foreach ((array)($result['instances']??[]) as $key=>$source) {
         $s=(array)$source;$instance=(string)$key;

@@ -175,9 +175,28 @@ const { chromium } = require(modulePath);
     assert.ok(await page.locator('.analytics-result .analytics-table tbody tr').count()>=2);
     await checkLayout('workspace-analytics-report-desktop',1440);
     await checkLayout('workspace-analytics-report-mobile',390);
+    await checkLayout('workspace-analytics-report-narrow',320);
+    assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await page.getByRole('link',{name:'Adjust request',exact:true}).click();
+    assert.ok(page.url().endsWith('#analytics-config'));
+    assert.equal(await page.locator('.analytics-line-scroll').first().getAttribute('tabindex'),'0');
+    await page.setViewportSize({width:1440,height:900});
     await chooseTheme('dark');
     await checkLayout('workspace-analytics-report-dark',1440);
     await chooseTheme('light');
+    await report.locator('summary').filter({hasText:'Advanced paging & query echo'}).click();
+    await report.locator('input[name="ws[limit]"]').fill('1');
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
+    await page.getByRole('button',{name:'First page · fixture',exact:true}).waitFor();
+    assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await page.locator('.analytics-shape select[name="variant"]').selectOption('1');
+    await page.getByRole('button',{name:'Configure',exact:true}).click();
+    await report.locator('input[name="ws[start]"]').fill(day);
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.getByText('Exact values · Projected records',{exact:false}).waitFor();
+    assert.equal(await page.locator('.analytics-result .analytics-chart').count(),0);
+    await checkLayout('workspace-analytics-rows-desktop',1440);
     for(const [tab,heading,label,button] of [
       ['Customer intelligence','Registration cohorts','intelligence','Run report'],
       ['Purchased allowance','Exact allowance by window','allowance','Run report'],
