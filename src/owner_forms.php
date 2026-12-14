@@ -234,7 +234,7 @@ function growthOwnerFormRepeatItem(array $schema,string $prefix,array $value=[])
         if (!is_string($title)||$title==='') $title='New or untitled stage';
         $revision=$v['revision']['_exact_json']??'null';
         $existing=$revision!=='null';
-        $observation=$schema['owner_stage_observations'][$v['key']??'']??null;
+        $observation=is_string($v['key']??null)?($schema['owner_stage_observations'][$v['key']]??null):null;
         $state=$existing&&is_array($observation)&&growthJson($observation['revision']??null)===$revision&&is_string($observation['state']??null)
             ?$observation['state']:null;
         $terminal=in_array($state,['finished','ended','archived'],true);

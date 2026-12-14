@@ -269,7 +269,7 @@ function growthOwnerConsolePage(array $config,array $principal,array $route,stri
         growthOwnerSelect('method',['GET','POST'],'','Detect from command').'</label><label>Instance'.
         growthOwnerInstanceSelect($config,$principal,null,true).'</label></div></details><button class="secondary">Import request</button></form>';
     $html.=growthOwnerConsoleForm($config,$principal,$route,$csrf,$r??['command'=>'status','method'=>'GET','instance'=>null,'params'=>[],'body'=>null]);
-    return $html.'</section><section class="campaign-panel" id="console-response" tabindex="-1" aria-labelledby="console-response-heading"><h2 id="console-response-heading">Response</h2>'.
+    return $html.'</section><section class="campaign-panel" id="console-response" tabindex="-1" aria-labelledby="console-response-heading"><h2 id="console-response-heading">Console response</h2>'.
         ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response><div class="actions console-response-actions"><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button>'.
             '<a class="button-link secondary-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'console'])).'">Clear response</a></div>'.
             '<p class="help">You can also select the exact response JSON and copy it manually.</p><p class="help" role="status" data-copy-status></p>'.
