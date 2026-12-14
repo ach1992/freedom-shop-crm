@@ -3,6 +3,17 @@ declare(strict_types=1);
 
 // Shared CRM observation predicates for retained local operational facts.
 // These are advisory markers, not new checkout or marketing rules.
+/** A known subtotal is not a complete total when some evidence is unknown. */
+function growthRewardCreditAggregate(): array {
+    return ['known_total_toman'=>null,'known_records'=>0,'unknown_records'=>0];
+}
+function growthRewardCreditAccumulate(array &$aggregate,?int $credit): void {
+    if ($credit===null) {++$aggregate['unknown_records'];return;}
+    if ($credit<0) throw new RuntimeException('invalid_reward_credit');
+    require_once __DIR__.'/purchased_volume.php';
+    ++$aggregate['known_records'];
+    $aggregate['known_total_toman']=growthPurchaseAddExact($aggregate['known_total_toman']??0,$credit);
+}
 function growthLegacyCompletedPaidSql(string $alias='p'): string {
     return "($alias.checkout_operation_id IS NULL AND $alias.state='paid')";
 }

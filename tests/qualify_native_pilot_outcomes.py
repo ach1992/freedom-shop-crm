@@ -351,6 +351,15 @@ def run(archive):
                 # native default-socket dependency in generic mode.
                 g=call(manifest=generic,config_mode=True)
                 assert g["source_id"] and g["arms"]["treatment"]["rate"]==t["rate"]
+                support="supported" if (source/"src/Finance/ServiceRewards.php").is_file() else "unsupported"
+                assert g["service_reward_support"]==support,g
+                for arm in g["arms"].values():
+                    for part in (arm,arm["post_admission_followup"]):
+                        c=part["reward_credits"]
+                        assert c["known_records"]+c["unknown_records"]==part["admitted"],c
+                        assert (c["known_total_toman"] is None)==(c["known_records"]==0),c
+                        if support=="unsupported":assert c["known_records"]==0,c
+
                 for metric in ("assigned","admitted","paid","refunded","net","scope_unique_positive_completed"):
                     assert g["arms"]["treatment"][metric]==t[metric]
                 call("wrong_installation",dict(generic,db="wrong_schema"),config_mode=True)

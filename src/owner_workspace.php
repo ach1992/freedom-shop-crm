@@ -296,6 +296,37 @@ function growthOwnerWorkspacePagination(array $route,string $csrf,?array $reques
     }
     return $html;
 }
+/** Presentation of the existing planning signal vocabulary. These counts
+ * overlap; a signal never constitutes a recommendation or authorization. */
+function growthOwnerOpportunitySignals(string $instance,array $signals): string {
+    $labels=[
+        'A1_repeat_lapsed_38_91'=>'Repeat subscribers lapsed 38–91 days',
+        'B2_abandoned_first_buy30'=>'Abandoned first purchase · 30 days',
+        'C1_current_expiring7_no_auto'=>'Expiring in 7 days · without auto-renew',
+        'C1_current_expiring7_auto'=>'Expiring in 7 days · with auto-renew',
+        'review_payment_or_service'=>'Payment or service needs review',
+        'review_unknown_native_sale'=>'Uncertain Native sale evidence',
+        'review_unknown_duration'=>'Uncertain subscription duration'
+    ];
+    $html='<div class="overview-kpis campaign-kpis">';
+    foreach (['A1_repeat_lapsed_38_91','C1_current_expiring7_no_auto','B2_abandoned_first_buy30','review_payment_or_service'] as $key)
+        $html.=growthOwnerCampaignNumber($labels[$key],((array)($signals[$key]??[]))['accounts']??null,'Observed signal accounts; overlaps possible');
+    $html.='</div><section class="campaign-panel"><h2>Opportunity signals</h2><p class="muted">Discovery counts, not selected audiences. Reservations and test accounts are known overlaps, not exclusions. No combined unique total or projected value is inferred.</p>'.
+        '<div class="table-wrap" role="region" aria-label="Source-scoped opportunity signals" tabindex="0"><table><thead><tr><th scope="col">Signal</th><th scope="col">Accounts</th><th scope="col">Known reserved</th><th scope="col">Known test</th></tr></thead><tbody>';
+    foreach ($signals as $key=>$entry) {
+        $r=(array)$entry;
+        $label=$labels[$key]??growthOwnerLabel(preg_replace('/^[A-E][0-9]?_/','',(string)$key));
+        $html.='<tr><th scope="row">'.growthOwnerEscape($label).'</th>';
+        foreach (['accounts','known_reserved','known_test'] as $field)
+            $html.='<td>'.growthOwnerFormatNumber($r[$field]??null).'</td>';
+        $html.='</tr>';
+    }
+    $html.='</tbody></table></div><p>'.growthOwnerLink('Explore decision evidence',['view'=>'opportunities','command'=>'decision_intelligence','instance'=>$instance]).
+        ' · '.growthOwnerLink('Inspect customers',['view'=>'customers','instance'=>$instance]).
+        ' · '.growthOwnerLink('Evaluate a commercial quote',['view'=>'campaigns','command'=>'commercial_quote','instance'=>$instance]).
+        ' · '.growthOwnerLink('Preview an explicit audience',['view'=>'campaigns','command'=>'audience_preview','instance'=>$instance]).'</p></section>';
+    return $html;
+}
 function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?array $result,array $config=[],array $principal=[]): string {
     if ($result===null) return '';
     $html='<section class="result-panel"><div class="panel-heading"><h2>Results</h2></div>'.
@@ -308,6 +339,12 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
             $row=(array)$record;
             $html.='<div class="result-instance"><h3>'.growthOwnerEscape($row['name']??$instance).' <small class="muted">'.growthOwnerEscape($instance).'</small></h3>';
             if (isset($row['error'])&&$row['error']!==null) $html.=growthOwnerNotice(growthOwnerError($row),true);
+            if ($command==='opportunities'&&isset($row['opportunity_signals'])) {
+                $html.=growthOwnerOpportunitySignals((string)$instance,(array)$row['opportunity_signals']);
+                unset($row['opportunity_signals']);
+                $html.=growthOwnerCampaignExtra('Planning, economics and coverage evidence',$row).'</div>';
+                continue;
+            }
             $pageOwner=match($command) {'analytics'=>'analytics','decision_intelligence'=>'decision',default=>null};
             if ($pageOwner!==null&&isset($row[$pageOwner])) {
                 $data=(array)$row[$pageOwner];

@@ -77,7 +77,7 @@ function growthAnalyticsGroup(array $s): array {
         $g=[];
         foreach ($s['query']['metrics'] as $metric) {
             if ($metric==='records') $g['records']=0;
-            if ($metric==='native_reward_credits') $g['native_reward_credits']=['known_total_toman'=>null,'known_records'=>0,'unknown_records'=>0];
+            if ($metric==='native_reward_credits') $g['native_reward_credits']=growthRewardCreditAggregate();
             if ($metric==='distinct_known_accounts') $g+=['_owners'=>[],'unknown_account_identity_events'=>0];
         }
         return $g;
@@ -112,10 +112,7 @@ function growthAnalyticsEmit(array &$s,array $fact,?int $uid): void {
     if ($s['operational']) {
         if (isset($g['records'])) ++$g['records'];
         if (isset($g['native_reward_credits'])) {
-            $r=&$g['native_reward_credits'];$credit=$fact['native_reward_credited_toman'];
-            if ($credit===null) ++$r['unknown_records'];
-            else {++$r['known_records'];$r['known_total_toman']=growthPurchaseAddExact($r['known_total_toman']??0,$credit);}
-            unset($r);
+            growthRewardCreditAccumulate($g['native_reward_credits'],$fact['native_reward_credited_toman']);
         }
         if (isset($g['_owners'])) {
             if ($uid===null) ++$g['unknown_account_identity_events'];else $g['_owners'][$uid]=true;

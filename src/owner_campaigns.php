@@ -589,6 +589,20 @@ function growthOwnerCampaignArmComparison(array $row,array $out): string {
             ['difference'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','observed'=>'Observed at','admission'=>'Admission window elapsed']).
         '<p class="chart-note muted">Original arms are not automatically causal proof. Compare like endpoints and windows; exposure and long-horizon retained value are separate evidence.</p>'.
         growthOwnerCampaignExtra('Intervals and comparison evidence',$comparison,['arms','observed_difference_pp','primary_endpoint']).'</section></div>';
+    if (isset($out['service_reward_support'])) {
+        $html.='<section class="campaign-panel"><h2>Verified service reward credits</h2><p class="muted">Native support: '.growthOwnerDisplayValue($out['service_reward_support']).'. Admitted checkout purchases and renewals; current retained Wallet evidence, not profit or causal impact. Follow-up includes only original primary converters.</p>'.
+            '<div class="table-wrap" tabindex="0" role="region" aria-label="Fixed-arm reward credits"><table><thead><tr><th scope="col">Arm / window</th><th scope="col">Known credits (Toman)</th><th scope="col">Known operations</th><th scope="col">Unknown operations</th></tr></thead><tbody>';
+        foreach (['treatment','control'] as $arm) {
+            $source=(array)($out['arms'][$arm]??[]);
+            foreach (['Admission'=>$source,'Follow-up'=>(array)($source['post_admission_followup']??[])] as $window=>$part) {
+                $credit=(array)($part['reward_credits']??[]);
+                $html.='<tr><th scope="row">'.ucfirst($arm).' / '.$window.'</th>';
+                foreach (['known_total_toman','known_records','unknown_records'] as $key) $html.='<td>'.growthOwnerFormatNumber($credit[$key]??null).'</td>';
+                $html.='</tr>';
+            }
+        }
+        $html.='</tbody></table></div><p class="chart-note muted">Unknown operations are excluded from the known subtotal; they are not zero rewards.</p></section>';
+    }
     return $html;
 }
 function growthOwnerCampaignLongValue(array $value): string {

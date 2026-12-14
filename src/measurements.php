@@ -182,10 +182,28 @@ function growthMeasurementBroadcast(array $data): array {
     $out['counts']=growthMeasurementNumeric($data['counts']??[],['pending','sending','deferred','acknowledged','rejected','unknown','skipped','cancelled']);
     return $out;
 }
+function growthMeasurementRewardCredits(array $scope): array {
+    $credit=$scope['reward_credits']??null;
+    if (!is_array($credit)||!array_key_exists('known_total_toman',$credit))
+        throw new RuntimeException('measurement_invalid_reward_credit');
+    $counts=growthMeasurementNumeric($credit,['known_records','unknown_records']);
+    $known=$counts['known_records']??null;$unknown=$counts['unknown_records']??null;$amount=$credit['known_total_toman'];
+    if (!is_int($known)||!is_int($unknown)||$known<0||$unknown<0||
+        $known+$unknown!==($scope['admitted']??null)||($known===0)!==($amount===null)||
+        ($amount!==null&&!((is_int($amount)&&$amount>=0)||(is_string($amount)&&preg_match('/^[1-9][0-9]*$/D',$amount)))))
+        throw new RuntimeException('measurement_invalid_reward_credit');
+    return $counts+['known_total_toman'=>$amount];
+}
 function growthMeasurementProject(array $r): array {
     $out=array_intersect_key($r,array_flip(['format_version','campaign_id','instance','manifest_sha256','assignment_sha256','source_id','start','window_days',
         'observed_at','admission_end_exclusive','status','primary_endpoint','scope_server_ids','binding','admission_days','observation_end_exclusive',
         'admission_window_elapsed','limitations','incremental_rate_pp','incremental_completed_net_per_assigned']));
+    if (isset($r['service_reward_support'])) {
+        if (!in_array($r['service_reward_support'],['supported','unsupported','unavailable'],true)||
+            ($r['service_reward_basis']??null)!=='admitted_checkout_buy_or_renew_current_ledger_state')
+            throw new RuntimeException('measurement_invalid_reward_basis');
+        $out['service_reward_support']=$r['service_reward_support'];$out['service_reward_basis']=$r['service_reward_basis'];
+    }
     // These arm fields originate in our existing adapter, not an arbitrary
     // native object. It constructs every field from counts/validated facts.
     foreach (['treatment','control'] as $arm) {
@@ -197,6 +215,10 @@ function growthMeasurementProject(array $r): array {
             'unique_positive_buy','unique_repeat_after_buy','rate','completed_net_per_assigned']);
         $out['arms'][$arm]['post_admission_followup']=growthMeasurementNumeric($a['post_admission_followup']??[],[
             'admitted','unknown','positive_completed_operations','completed_positive_net','window_start','window_end_exclusive','observed','primary_converters','unique_repeat','rate_among_primary']);
+        if (isset($out['service_reward_support'])) {
+            $out['arms'][$arm]['reward_credits']=growthMeasurementRewardCredits($a);
+            $out['arms'][$arm]['post_admission_followup']['reward_credits']=growthMeasurementRewardCredits($a['post_admission_followup']);
+        }
     }
     if (isset($r['long_horizon'])) {
         $v=$r['long_horizon'];

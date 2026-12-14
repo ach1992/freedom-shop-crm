@@ -85,7 +85,7 @@ try {
             'console'=>growthOwnerConsolePage($config,$principal,$route,$csrf,$request,$outcome),
             'settings'=>growthOwnerSettings($config,$principal,$route,$csrf,$outcome)
         };
-        if (in_array($route['view'],['catalog','console'],true)) $content.=growthOwnerResult($outcome);
+        if ($route['view']==='catalog') $content.=growthOwnerResult($outcome);
     } catch (Throwable $e) {$content=growthOwnerNotice(growthError($e,'owner_view')['code'],true);}
     growthOwnerRender($message.$content,$principal,$csrf,$route,$nonce);
 } catch (Throwable $e) {

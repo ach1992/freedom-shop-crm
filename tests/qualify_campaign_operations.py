@@ -627,7 +627,9 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert not http(stale)["ok"]
         print("PASS authenticated CLI/FPM roles, instance scope, no-write preview, explicit save/apply/edit, stale approval and lost CRM acknowledgement recovery")
         assert sid in [r["id"] for r in ok(http({"operation":"list","mode":"segment","search":str(sid)}))["list"]["items"]]
-        for mode, amount in (("campaign", 15), ("coupon", 10), ("gift", 100), ("topup", 20)):
+        modes=[("campaign",15),("coupon",10),("gift",100),("topup",20)]
+        if (pathlib.Path(payload["native"])/"src/Finance/ServiceRewards.php").is_file(): modes.append(("reward",15))
+        for mode, amount in modes:
             d = draft(mode, title="API fixture "+mode, amount=amount,
                       type="amount" if mode == "gift" else "percent")
             if d["config"] == []:
@@ -649,6 +651,11 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
             assert sql("SELECT rule_mode FROM discounts WHERE id=%d" % rid).strip() == mode
             assert ok(http({"operation":"list","mode":mode}))["list"]["items"]
             assert ok(http({"operation":"report","kind":"promotion","id":rid}))["report"] == ok(cli({"operation":"report","kind":"promotion","id":rid}))["report"]
+            if mode == "reward":
+                assert ok(http(dict(operation="detail",mode="reward",id=rid)))["detail"]["mode"]=="reward"
+                sql("UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='%s'" % q["operation_id"],"growth_coord_fixture")
+                assert ok(http(dict(operation="recover",operation_id=q["operation_id"])))["receipt"]==r
+                assert execute(q)==r
             if mode == "gift":
                 assert native_outcome("gift", code=d["code"])["bonus"] == 100
                 rep = ok(http({"operation":"report","kind":"promotion","id":rid}))["report"]
@@ -660,7 +667,7 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
                 d["end"] = d["start"] + 3600
             q, _ = preview(d, "apply")
             assert execute(q)["id"] == rid
-        print("PASS Native campaign/coupon/Wallet gift/topup create/edit, shared rule browser, explicit schedule replacement and Native reports")
+        print("PASS Native campaign/coupon/Wallet gift/topup and supported service reward create/edit, shared rule browser, explicit schedule replacement and Native reports")
         d = draft("broadcast", title="API fixture dispatch", group="seg_"+str(sid),
                   tracking=3600, attribution=7200,
                   buttons=[[{"kind":"buy","text":"View offer"}]])

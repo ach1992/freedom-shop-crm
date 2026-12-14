@@ -421,6 +421,29 @@ class OperationContractTests(unittest.TestCase):
         self.assertEqual(r["routes"],r["guided"]+r["advanced"])
         print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
 
+    def test_owner_opportunity_scope_and_advanced_tools(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['alpha'=>['name'=>'Alpha'],'peer'=>['name'=>'Private peer']]];
+        $principal=['name'=>'fixture','capabilities'=>['read'],'instances'=>['alpha'=>[]]];
+        $csrf=str_repeat('a',64);
+        $catalog=growthOwnerCatalog($config,$principal,['view'=>'catalog','command'=>'campaign_operations','kind'=>'read'],$csrf,null);
+        $console=growthOwnerConsolePage($config,$principal,['view'=>'console'],$csrf,null,['ok'=>true,'status'=>'synthetic']);
+        $signals=growthOwnerOpportunitySignals('alpha',['A1_repeat_lapsed_38_91'=>['accounts'=>12,'known_reserved'=>2,'known_test'=>null]]);
+        echo growthJson([$catalog,$console,$signals]);
+        """
+        p=subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True)
+        catalog,console,signals=json.loads(p.stdout)
+        self.assertIn("Inspect installed Native support",catalog)
+        self.assertIn("Required capability",catalog)
+        self.assertNotIn('<option value="peer"',catalog)
+        self.assertIn("Console response",console)
+        self.assertIn("Clear response",console)
+        self.assertIn("Response JSON",console)
+        self.assertIn("Discovery counts",signals)
+        self.assertIn("Not available",signals)
+        self.assertIn("instance=alpha",signals)
+
     def test_owner_guided_exact_native_draft_round_trip(self):
         php=r"""
         require 'src/owner_web.php';

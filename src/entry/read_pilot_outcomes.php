@@ -192,6 +192,13 @@ try {
     $db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT);
     $longCutoff=($longHorizon||$journeyInput!==null)?growthUIntForPilotCutoff($db):null;
+    if ($generic) {
+        require_once dirname(__DIR__).'/native_reward_evidence.php';
+        $rewardSupport=growthNativeRewardLoad($db);
+        $rewardCutoffUs=(int)achbotProviderRow($db,"SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)) cutoff",'',[])['cutoff'];
+        $result['service_reward_support']=$rewardSupport;
+        $result['service_reward_basis']='admitted_checkout_buy_or_renew_current_ledger_state';
+    }
     if ($rule!==null) {
         $r=achbotPromotionAdminRule($db,$rule,'campaign');
         // A registered reward is a Native commercial rule, never a new
@@ -304,6 +311,7 @@ try {
         $buyers=[];$scopeBuyers=[];$buyUsers=[];$repeatAfterBuy=[];
         $follow=['admitted'=>0,'unknown'=>0,'positive_completed_operations'=>0,'completed_positive_net'=>0];
         $followUsers=[];
+        if ($generic) {$s['reward_credits']=growthRewardCreditAggregate();$follow['reward_credits']=growthRewardCreditAggregate();}
         // A whole identity is in only one batch, preserving chronological
         // processing for that account. Batch sizes are not audience limits.
         if ($ids && $observationEnd>$start) foreach (array_chunk($ids,500) as $batch) {
@@ -315,13 +323,20 @@ try {
             $q=achbotProviderStatement($db,$query,str_repeat('i',count($batch)+2),[...$batch,$start,$observationEnd]);
             $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
             for ($offset=0;$offset<count($rows);$offset+=500) {
-                foreach(achbotServiceConversionRetainedPage($db,array_slice($rows,$offset,500)) as $row) {
+                $page=array_slice($rows,$offset,500);
+                $rewards=$generic?growthNativeRewardPage($db,array_map('intval',array_column($page,'id')),$rewardSupport,$rewardCutoffUs):[];
+                foreach(achbotServiceConversionRetainedPage($db,$page) as $row) {
                     $uid=(int)$row['userid'];
                     $later=$generic&&(int)$row['pilot_admitted_epoch']>=$until;
                     if ($later) {
                         if (!isset(($buyOnly?$buyUsers:$buyers)[$uid])) continue;
                         ++$follow['admitted'];
                     } else ++$s['admitted'];
+                    if ($generic) {
+                        $credit=$rewards[(int)$row['id']]['native_reward_credited_toman']??null;
+                        if ($later) growthRewardCreditAccumulate($follow['reward_credits'],$credit);
+                        else growthRewardCreditAccumulate($s['reward_credits'],$credit);
+                    }
                     try {
                         $facts=achbotServiceConversionFacts($row,achbotServiceConversionQuote($row));
                         if ($later) {
