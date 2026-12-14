@@ -263,6 +263,7 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         library,body=workspace_result(dict(view="campaigns",command="campaign_operations",subaction="list",variant="1"),
             [("ws[operation]",'"list"'),("ws[mode]",'"segment"')])
         assert library["ok"] and library["list"]["items"],library
+        assert "Inspect</button>" in body and "Prepare edit</button>" in body and "New working definition</button>" in body
         # Nested Native request forms preserve exact quotes and audience semantics.
         q={"requests":[{"route":"standard","customer_id":1001,"plan_id":7}],"view":"summary"}
         api_quote=api_request("commercial_quote","fixture",method="POST",body=q)
@@ -283,6 +284,25 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         _,incomplete=web(customers_route,dict(web_action="run_workspace",csrf=token,instance="fixture",
                                              **{"ws[limit]":"1"}),cookie)
         assert "owner_request_incomplete" in incomplete
+        # Authoring begins from the real Native draft. Keep its identity and
+        # exact retained fields; preview prepares an intent without source effects.
+        loaded,body=workspace_result(dict(view="campaigns",command="campaign_operations",subaction="prepare"),
+            [("ws[operation]",'"prepare"'),("ws[mode]",'"segment"')])
+        assert loaded["ok"] and "Review a working definition" in body,body[-3000:]
+        assert "ws[draft][edits][title][_text]" in body and "Prepare review" in body
+        native=loaded["draft"]
+        oid=uuid.uuid4().hex
+        authored,body=workspace_result(dict(view="campaigns",command="campaign_operations",subaction="preview"),[
+            ("ws[operation]",'"preview"'),("ws[operation_id]",oid),("ws[action]",'"save"'),
+            ("ws[draft][_native_base]",json.dumps(native)),
+            ("ws[draft][edits][title][_text]","Owner synthetic segment"),
+            ("ws[draft][edits][definition][variant]","1"),
+            ("ws[draft][edits][definition][choices][1][kind]",'"users"'),
+            ("ws[draft][edits][definition][choices][1][ids][lines]","1001\n1002")])
+        expected_draft=dict(native,title="Owner synthetic segment",definition=dict(kind="users",ids=[1001,1002]))
+        assert authored["ok"] and authored["intent"]["state"]=="ready",authored
+        assert authored["intent"]["request"]["draft"]==expected_draft and "Open operation" in body,authored
+        assert (source_digest(),peer_digest())==before
         # Workspace transport does not confer privileges beyond the same Owner
         # session, even though the UI exposes the complete command catalogue.
         _,denied=web(customers_route,dict(web_action="run_workspace",form_complete="1",csrf=token,instance="peer",

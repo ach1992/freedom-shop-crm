@@ -152,6 +152,40 @@ class OperationContractTests(unittest.TestCase):
         self.assertEqual(r["routes"],r["guided"]+r["advanced"])
         print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
 
+    def test_owner_guided_exact_native_draft_round_trip(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $schema=growthApiOperationSchemas()['preview'];
+        $native=(object)['id'=>null,'mode'=>'segment','revision'=>null,'title'=>'',
+            'definition'=>(object)['kind'=>'all','conditions'=>[(object)['kind'=>'everyone']]]];
+        $q=(object)['operation'=>'preview','operation_id'=>str_repeat('a',32),'draft'=>$native,'action'=>'save'];
+        $values=growthOwnerFormValue($schema,$q);
+        $encoded=growthOwnerFormRead($schema,$values);
+        $values['draft']['edits']['title']['_text']='Synthetic edit';
+        $changed=growthOwnerFormRead($schema,$values);
+        $exactSchema=growthApiObject([
+            'text'=>['type'=>'string'],'list'=>growthApiList(growthApiEnum(['a','b'])),
+            'optional'=>growthApiObject(['items'=>growthApiList(['type'=>'string'])]),
+            'false_value'=>['type'=>'boolean'],'zero'=>growthApiInteger(),
+            'empty_object'=>growthApiObject([])]);
+        $exact=(object)['text'=>'','list'=>['b','a','b'],'optional'=>(object)['items'=>["line
+line",""]],
+            'false_value'=>false,'zero'=>0,'empty_object'=>(object)[]];
+        $form=growthOwnerFormValue($exactSchema,$exact);
+        $round=growthOwnerFormRead($exactSchema,$form);
+        echo growthJson(['original'=>$q,'encoded'=>$encoded,'changed'=>$changed,'exact'=>$exact,'round'=>$round,
+            'html'=>growthOwnerFormFields($schema,'ws',$values)]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["original"],r["encoded"])
+        expected=json.loads(json.dumps(r["original"]))
+        expected["draft"]["title"]="Synthetic edit"
+        self.assertEqual(expected,r["changed"])
+        self.assertEqual(r["exact"],r["round"])
+        self.assertIn('name="ws[draft][edits][title][_text]"',r["html"])
+        self.assertIn("Original Native definition and identity",r["html"])
+
     def test_owner_response_preserves_typed_json(self):
         # The Owner presentation layer must preserve actual JSON objects
         # and lists, including empty dimension maps and technical evidence.

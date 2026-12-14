@@ -197,3 +197,25 @@ section,.panel,details,.table-wrap,.reference-field { min-inline-size: 0; max-in
 .overview-metrics strong { display: block; margin-block-start: .35rem; font-size: 1.1rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .profile-summary { margin-block: .8rem 1.2rem; }
 @media(max-width:520px) { .overview-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+
+.workspace-request { padding: 1.15rem 1.3rem; }
+.workspace-request>summary { display: flex; align-items: center; justify-content: space-between; gap: .8rem; font-size: 1rem; font-weight: 680; list-style: none; }
+.workspace-request>summary::-webkit-details-marker { display: none; }
+.workspace-request>summary::after { content: ""; inline-size: .5rem; block-size: .5rem; border-inline-end: 2px solid var(--muted); border-block-end: 2px solid var(--muted); transform: rotate(45deg); flex: none; margin-inline-end: .15rem; }
+.workspace-request[open]>summary::after { transform: rotate(225deg); }
+.workspace-request>summary small { margin-inline-start: auto; font-weight: 450; font-size: .8rem; color: var(--muted); }
+.workspace-request[open]>summary { padding-block-end: .75rem; border-block-end: 1px solid var(--line); margin-block-end: .75rem; }
+.workspace-request .advanced-request { margin-block-end: 0; }
+.form-footer form { margin: 0; }
+.explicit-value { color: var(--muted); font-size: .78rem; min-block-size: 28px; }
+.draft-identity { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.draft-identity span { color: var(--muted); font-size: .86rem; }
+.prepared-draft { margin-block: 1.1rem; }
+.prepared-draft .workspace-request { box-shadow: none; background: var(--surface-2); }
+.prepared-draft .draft-editor { min-inline-size: 0; }
+.instance-grid .overview-metrics strong .value { font-size: 1.32rem; color: var(--text); }
+@media(max-width: 800px) { .workspace-request { padding: 1rem; } }
+
+.button-link { display: inline-flex; align-items: center; justify-content: center; min-block-size: 38px; padding: .57rem .9rem; border-radius: 8px; color: var(--on-accent); background: var(--accent); text-decoration: none; font-weight: 650; flex-shrink: 0; }
+.button-link:hover { background: var(--accent-hover); }
+@media(max-width: 520px) { .page-heading { flex-wrap: wrap; } }

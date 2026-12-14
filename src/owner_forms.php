@@ -106,7 +106,60 @@ function growthOwnerFormRepeatFields(array $schema,string $name,array $value,boo
     return $html.'<template data-repeat-template>'.growthOwnerFormRepeatItem($schema['items'],$name.'[items]['.$token.']').
         '</template><button class="secondary" type="button" data-repeat-add>Add item</button></div>';
 }
+function growthOwnerFormNativeDraft(array $schema): bool {
+    static $native=null;
+    $native??=growthApiOperationSchemas()['preview']['properties']->draft;
+    return $schema===$native;
+}
+function growthOwnerDraftPresentationSchema(stdClass $draft): array {
+    $fields=[];
+    foreach (get_object_vars($draft) as $key=>$value) {
+        // Existing identities and retained terms are not ordinary authoring
+        // controls; the full exact request remains available in Advanced.
+        if (!preg_match('/^[a-z][a-z0-9_]*$/D',$key)||in_array($key,['id','mode','revision','original_remaining','audience_type','audience_user_id','target_type','target_id'],true)) continue;
+        if ($key==='definition') $fields[$key]=growthApiAudienceDefinition();
+        elseif (is_bool($value)) $fields[$key]=['type'=>'boolean'];
+        elseif (is_int($value)) $fields[$key]=['type'=>'integer'];
+        elseif (is_string($value)) $fields[$key]=['type'=>'string','owner_exact_text'=>true];
+        else $fields[$key]=['type'=>'object','nullable'=>true,'description'=>'Exact Native value in JSON. Preserve the returned structure and explicit null values.'];
+    }
+    return growthApiObject($fields,array_keys($fields));
+}
+function growthOwnerDraftFields(string $name,array $value): string {
+    $base=$value['_native_base']??null;
+    if (!is_string($base)) return '';
+    try {$draft=growthOwnerConsoleObject($base);}catch(Throwable) {return '';}
+    $schema=growthOwnerDraftPresentationSchema($draft);
+    $edits=is_array($value['edits']??null)?$value['edits']:growthOwnerFormValue($schema,$draft);
+    if (!is_array($edits)) {
+        $edits=[];
+        foreach ((array)$schema['properties'] as $key=>$field)
+            $edits[$key]=growthOwnerFormValue($field,$draft->$key);
+    }
+    $html='<div class="draft-editor"><div class="draft-identity"><strong>'.growthOwnerEscape(growthOwnerLabel((string)($draft->mode??'Native draft'))).'</strong>'.
+        '<span>'.growthOwnerEscape(isset($draft->id)?'Native ID '.$draft->id:'New working definition').'</span></div>'.
+        growthOwnerHidden([$name.'[_native_base]'=>$base]).
+        '<p class="muted">Edit the working definition returned by Native. Preview prepares a durable operation, without applying it.</p>'.
+        growthOwnerFormFields($schema,$name.'[edits]',$edits).
+        growthOwnerDetails('Original Native definition and identity',$draft).'</div>';
+    return $html;
+}
+function growthOwnerDraftRead(array $value): stdClass {
+    if (!is_string($value['_native_base']??null)||!is_array($value['edits']??null))
+        throw new RuntimeException('owner_request_parameter_invalid');
+    $draft=growthOwnerConsoleObject($value['_native_base']);
+    $changes=growthOwnerFormRead(growthOwnerDraftPresentationSchema($draft),$value['edits']);
+    foreach (get_object_vars($changes) as $key=>$part) $draft->$key=$part;
+    return $draft;
+}
 function growthOwnerFormValue(array $schema,mixed $value): mixed {
+    if (growthOwnerFormNativeDraft($schema)&&$value instanceof stdClass&&property_exists($value,'id')&&property_exists($value,'mode')&&property_exists($value,'revision')) {
+        $fields=growthOwnerDraftPresentationSchema($value);
+        $edits=[];
+        foreach ((array)$fields['properties'] as $key=>$field) $edits[$key]=growthOwnerFormValue($field,$value->$key);
+        return ['_native_base'=>growthJson($value),'edits'=>$edits];
+    }
+    if ($schema['owner_exact_text']??false) return ['_text'=>(string)$value];
     $schema=growthOwnerFormPresentationSchema($schema);
     if (growthOwnerFormUnion($schema)) {
         $i=growthOwnerFormUnionIndex($schema,$value);
@@ -128,8 +181,13 @@ function growthOwnerFormValue(array $schema,mixed $value): mixed {
             if (is_string($item)&&($item===''||str_contains($item,"\n")||str_contains($item,"\r"))) return growthJson($value);
         return ['_form_include'=>'1','lines'=>implode("\n",array_map(static fn($x)=>is_string($x)?$x:growthJson($x),$value))];
     }
-    if (growthOwnerFormIsList($schema)&&isset($schema['items']['enum'])&&is_array($value))
-        return array_map('growthJson',$value)+['_form_include'=>'1'];
+    if (growthOwnerFormIsList($schema)&&isset($schema['items']['enum'])&&is_array($value)) {
+        $encoded=array_map('growthJson',$value);
+        if (count(array_unique($encoded))!==count($encoded)||array_diff($encoded,array_map('growthJson',$schema['items']['enum'])))
+            return ['_exact_json'=>growthJson($value)];
+        return $encoded+['_form_include'=>'1'];
+    }
+    if (($schema['type']??null)==='string'&&!isset($schema['enum'])&&$value==='') return ['_exact_json'=>'""'];
     if (isset($schema['enum'])||($schema['type']??null)==='boolean'||($schema['nullable']??false)||isset($schema['oneOf'])||isset($schema['anyOf'])||$value===null||
         !is_scalar($value)) return growthJson($value);
     return (string)$value;
@@ -151,8 +209,20 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         $name=$prefix.'['.$key.']';
         $value=$values[$key]??null;
         $label=growthOwnerLabel((string)$key);
-        $field=growthOwnerFormPresentationSchema($field);
         $path=' data-schema-path="'.growthOwnerEscape($name).'"';
+        if (growthOwnerFormNativeDraft($field)&&is_array($value)&&isset($value['_native_base'])) {
+            $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
+            continue;
+        }
+        if (($field['owner_exact_text']??false)&&is_array($value)&&array_key_exists('_text',$value)) {
+            $html.='<label class="field"'.$path.'><span>'.growthOwnerEscape($label).'</span><input name="'.growthOwnerEscape($name).'[_text]" value="'.growthOwnerEscape($value['_text']).'"></label>';
+            continue;
+        }
+        if (is_array($value)&&isset($value['_exact_json'])) {
+            $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).' (exact JSON)</span><textarea name="'.growthOwnerEscape($name).'[_exact_json]" rows="2" required>'.growthOwnerEscape($value['_exact_json']).'</textarea></label>';
+            continue;
+        }
+        $field=growthOwnerFormPresentationSchema($field);
         $structured=growthOwnerFormIsObject($field)||growthOwnerFormUnion($field)||growthOwnerFormRepeater($field);
         if (($structured||growthOwnerFormIsList($field))&&is_string($value)) {
             $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).($required?' *':'').'</span>'.
@@ -162,7 +232,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         }
         if (growthOwnerFormUnion($field)||growthOwnerFormRepeater($field)) {
             $children=is_array($value)?$value:[];
-            $html.='<details class="field-group wide"'.$path.($required||$children?' open':'').'><summary>'.
+            $html.='<details class="field-group wide"'.$path.($required||growthOwnerFormHasInput(array_diff_key($children,['_form_include'=>true]))?' open':'').'><summary>'.
                 growthOwnerEscape($label).($required?' *':'').'</summary>'.
                 (growthOwnerFormUnion($field)?growthOwnerFormChoiceFields($field,$name,$children,$required):
                     growthOwnerFormRepeatFields($field,$name,$children,$required)).
@@ -171,7 +241,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         }
         if (growthOwnerFormIsObject($field)) {
             $children=is_array($value)?$value:[];
-            $html.='<details class="field-group wide"'.$path.($required||$children?' open':'').'><summary>'.
+            $html.='<details class="field-group wide"'.$path.($required||growthOwnerFormHasInput(array_diff_key($children,['_form_include'=>true]))?' open':'').'><summary>'.
                 growthOwnerEscape($label).($required?' *':'').'</summary>'.
                 growthOwnerFormFields($field,$name,$children,$required).
                 ($required?growthOwnerHidden([$name.'[_form_include]'=>'1']):
@@ -197,7 +267,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
             }
             $html.='</div>'.
                 ($required?growthOwnerHidden([$name.'[_form_include]'=>'1']):
-                '<label class="choice"><input type="checkbox" name="'.$escaped.'[_form_include]" value="1"'.
+                '<label class="choice explicit-value"><input type="checkbox" name="'.$escaped.'[_form_include]" value="1"'.
                 (is_array($value)&&($value['_form_include']??null)==='1'?' checked':'').'><span>Include an empty selection</span></label>').
                 (is_string($description)?'<small class="help">'.growthOwnerEscape($description).'</small>':'').'</fieldset>';
             continue;
@@ -211,6 +281,8 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
             $options=$field['enum']??[true,false];
             if ($value===null&&$required&&count($options)===1) $value=growthJson($options[0]);
             $html.='<select name="'.$escaped.'"'.($required?' required':'').'><option value="">'.($required?'Choose':'Not supplied').'</option>';
+            if ($value!==null&&$value!==''&&!in_array($value,array_map('growthJson',$options),true))
+                $html.='<option value="'.growthOwnerEscape($value).'" selected>Invalid value: '.growthOwnerEscape($value).'</option>';
             foreach ($options as $option) {
                 $encoded=growthJson($option);
                 $html.='<option value="'.growthOwnerEscape($encoded).'"'.($encoded===$value?' selected':'').'>'.growthOwnerEscape(is_bool($option)?($option?'Yes':'No'):(is_string($option)?growthOwnerLabel($option):$encoded)).'</option>';
@@ -222,7 +294,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
                 '<small class="help">'.($lineMode?'One value per line.':'Structured JSON; use explicit null where supported.').'</small>';
         } else {
             $isTime=$type==='integer'&&in_array($key,['start','end_exclusive'],true);
-            $html.='<input name="'.$escaped.'" type="'.($type==='string'||$isTime?'text':'number').'"'.
+            $html.='<input name="'.$escaped.'" type="'.($type==='string'||$isTime||($value!==null&&$value!==''&&!is_numeric($value))?'text':'number').'"'.
                 ($type==='number'?' step="any"':'').($required?' required':'').
                 (isset($field['default'])&&is_scalar($field['default'])?' placeholder="'.growthOwnerEscape(is_bool($field['default'])?($field['default']?'true':'false'):$field['default']).'"':'').
                 ' value="'.growthOwnerEscape($value??'').'">'.
@@ -232,7 +304,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         $html.='</label>';
         if ($isList&&!isset($field['items']['enum'])&&$lineMode)
             $html.=$required?growthOwnerHidden([$name.'[_form_include]'=>'1']):
-                '<label class="choice wide"><input type="checkbox" name="'.$escaped.'[_form_include]" value="1"'.
+                '<label class="choice wide explicit-value"><input type="checkbox" name="'.$escaped.'[_form_include]" value="1"'.
                 (is_array($values[$key]??null)&&($values[$key]['_form_include']??null)==='1'?' checked':'').'><span>Include an empty list</span></label>';
     }
     return $html.'</div>';
@@ -266,6 +338,17 @@ function growthOwnerFormRead(array $schema,array $values): stdClass {
         $field=growthOwnerFormPresentationSchema($original);
         $required=in_array($key,$schema['required']??[],true);
         $value=$values[$key]??null;
+        if (is_array($value)&&array_key_exists('_exact_json',$value)) {
+            if (!is_string($value['_exact_json'])) throw new RuntimeException('owner_request_parameter_invalid');
+            $out->$key=json_decode($value['_exact_json'],false,512,JSON_THROW_ON_ERROR);
+            continue;
+        }
+        if (($original['owner_exact_text']??false)&&is_array($value)&&is_string($value['_text']??null)) {
+            $out->$key=$value['_text'];continue;
+        }
+        if (growthOwnerFormNativeDraft($original)&&is_array($value)&&isset($value['_native_base'])) {
+            $out->$key=growthOwnerDraftRead($value);continue;
+        }
         if (!growthOwnerFormHasInput($value)) {
             if ($required) throw new RuntimeException('owner_request_field_required');
             continue;

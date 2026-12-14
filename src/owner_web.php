@@ -129,7 +129,12 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
     if ($plan) unset($route['mode'],$route['after_operation_id']);
     else unset($route['after_plan_id']);
     if ($state==='') unset($route['state']); else $route['state']=$state;
-    $html='<h1>'.($history?'History':'Operations Inbox').'</h1><p class="muted">Open a stored operation or plan to review its current state and available actions.</p>';
+    $html='<div class="page-heading"><div><h1>'.($history?'History':($plan?'Plans':'Operations Inbox')).'</h1><p class="muted">Open a stored operation or plan to review its current state and available actions.</p></div>';
+    if (!$history&&in_array($instance,$instances,true)) {
+        $target=['view'=>'catalog','command'=>'operations','subaction'=>$plan?'plan_prepare':'prepare','instance'=>$instance];
+        $html.='<a class="button-link" href="'.growthOwnerEscape(growthOwnerHref($target)).'">'.($plan?'Create plan':'Prepare operation').'</a>';
+    }
+    $html.='</div>';
     $html.='<div class="record-tabs" aria-label="Record type">';
     foreach (['operations','plans'] as $kind)
         $html.='<a'.(($kind==='plans')===$plan?' aria-current="page"':'').' href="'.
