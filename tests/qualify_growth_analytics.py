@@ -253,10 +253,10 @@ def qualify_analytics(invoke, detail, user, pay, operation, sql, writer, custom,
     assert unproved["native_evidence_support"]==support and unproved["page"]["rows"][0]["native_event_credited"] is None,unproved
     for pid,(provider,known) in proof_cases.items():
         row=get(q("payment_attempts","rows",filters={"pay_row_id":[pid]},fields=payment_fields))["page"]["rows"][0]
-        expected=dict(pay_row_id=pid,native_evidence_support="supported",native_payment_method=provider,native_payment_network=None,
+        expected_proof=dict(pay_row_id=pid,native_evidence_support="supported",native_payment_method=provider,native_payment_network=None,
             native_payment_network_known=known,native_event_verified=1,native_event_verified_at=now-2*DAY,
             native_event_credited=1,native_event_credited_at=now-DAY,native_event_expired=1,native_event_expired_at=now-3*DAY)
-        assert row==expected,(row,expected)
+        assert row==expected_proof,(row,expected_proof)
         peer=next(r for r in detail(seq_uid,"payments",limit=100)["page"]["rows"] if r["pay_row_id"]==pid)
         assert all(row[k]==peer[k] for k in payment_fields),(row,peer)
     assert dumps()==snapshot
