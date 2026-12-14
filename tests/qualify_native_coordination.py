@@ -94,7 +94,7 @@ def qualify(native, durable_only=False, owner_browser_only=False):
         payload["crm"]["instances"]["peer"]=dict(name="Peer fixture",native_root=str(peer),source=connection(other))
         if owner_browser_only:
             from qualify_owner_browser import qualify_focused_owner_browsers
-            qualify_focused_owner_browsers(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other))
+            qualify_focused_owner_browsers(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),result)
             return
         if not durable_only:
             qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result)

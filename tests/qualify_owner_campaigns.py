@@ -1,0 +1,87 @@
+"""Campaign presentation over the actual authenticated Native/CRM fixture."""
+import json
+import subprocess
+import re
+from html import unescape
+from qualify_owner_customers import read_result
+
+
+def seed_campaign_measurement(app,env,cfg,native_result,sql):
+    # The fixture's real admitted dispatch and immutable assignment already
+    # share an exact audience. Bind the actual rule start, not a guessed date.
+    start=int(sql("SELECT starts_at FROM discounts WHERE id=%d"%native_result["campaign"]).strip())
+    measurement=dict(campaign_id="existing-pilot",instance="fixture",
+        db=cfg["instances"]["fixture"]["source"]["database"],start=start,
+        admission_days=1,primary_endpoint="unique_positive_completed_buy_or_renew",
+        scope_server_ids=[2],binding="manual",rule_id=native_result["campaign"],
+        broadcast_id=native_result["broadcast"])
+    journey=dict(campaign_id="existing-pilot",instance="fixture",
+        original_broadcast_id=native_result["broadcast"],rule_id=native_result["campaign"],occurrences=[])
+    php="""require $argv[1].'/src/campaign_journey.php';$c=json_decode(file_get_contents($argv[1].'/config/config.json'),true,512,JSON_THROW_ON_ERROR);$d=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);growthMeasurementImport($c,$d->measurement);growthJourneyImport($c,$d->journey);"""
+    subprocess.run(["php","-r",php,str(app)],env=env,check=True,capture_output=True,
+        input=json.dumps(dict(measurement=dict(format_version=1,measurements=[measurement]),
+            journey=dict(format_version=1,journeys=[journey]))),text=True)
+
+
+def qualify_campaign_views(web,cookie,token,api,native_result):
+    base=dict(csrf=token,instance="fixture",method="POST",web_action="run_request")
+    def request(q,subaction=None,extra=None):
+        route=dict(view="campaigns",command="campaign_operations",subaction=subaction or q["operation"])
+        form=dict(base,command="campaign_operations",body=json.dumps(q),**(extra or {}))
+        body=web(route,form,cookie)[1]
+        return read_result(body),body
+    def read(command,**params):
+        body=web(dict(view="campaigns",command=command),
+                 dict(csrf=token,web_action="run_request",instance="fixture",method="GET",command=command,**params),cookie)[1]
+        return read_result(body),body
+    def eq(q,r):
+        expected=api("campaign_operations","fixture",method="POST",body=q)
+        assert r==expected,(q,r,expected)
+    for mode in ("campaign","coupon","gift","topup","segment","broadcast","dispatch","drafts"):
+        q=dict(operation="list",mode=mode)
+        form={"web_action":"run_workspace","csrf":token,"instance":"fixture","library_filters":"1",
+              "form_complete":"1","ws[mode]":json.dumps(mode)}
+        body=web(dict(view="campaigns",command="campaign_operations",subaction="list"),form,cookie)[1]
+        r=read_result(body)
+        assert r["ok"] and r["list"]["mode"]==mode,(mode,r)
+        eq(q,r)
+        assert 'class="campaign-panel campaign-library"' in body
+    for mode,id_key in (("campaign","campaign"),("coupon","coupon"),("gift","gift"),("topup","topup"),
+                        ("segment","segment"),("broadcast","automation"),("dispatch","broadcast"),
+                        ("broadcast","service_rule"),("dispatch","service_dispatch")):
+        q=dict(operation="detail",mode=mode,id=native_result[id_key])
+        r,body=request(q)
+        assert r["ok"] and "campaign-detail-heading" in body,(q,r)
+        eq(q,r)
+        if mode in ("broadcast","dispatch"):
+            purpose="service" if id_key.startswith("service_") else "marketing"
+            authoritative=r["detail"]["template_detail"] if mode=="broadcast" else r["detail"]
+            assert authoritative["purpose"]==purpose,(q,r)
+            assert f'<dt>Delivery purpose</dt><dd><span class="value">{purpose}</span></dd>' in body,(q,body[-1800:])
+    print("OWNER_CAMPAIGN_PURPOSE_PASS actual marketing/service automation and direct dispatch evidence",flush=True)
+    for kind,id_key in (("promotion","campaign"),("promotion","gift"),("rule","automation"),("dispatch","broadcast")):
+        q=dict(operation="report",kind=kind,id=native_result[id_key])
+        r,body=request(q)
+        assert r["ok"] and "Native "+kind.capitalize()+" report" in body,(q,r)
+        eq(q,r)
+    # A long literal search remains in the POST form, never its action URL.
+    search="CRM fixture reviewed cohort"
+    q=dict(operation="list",mode="segment",search=search,archived=False)
+    r,body=request(q)
+    assert r["ok"] and r["list"]["items"],r
+    assert search in body
+    ctx=json.dumps(dict(instance="fixture",query=q))
+    r,body=request(dict(operation="detail",mode="segment",id=native_result["segment"]),extra={"campaign_return":ctx})
+    assert "← Campaign library" in body
+    assert not any("campaign_return=" in unescape(a) for a in re.findall(r'action="([^"]+)"',body))
+    r,body=request(q)
+    eq(q,r)
+    for command,heading in (("measurements","Registered measurements"),("outcomes","Fixed-arm comparison"),
+                            ("campaign_journey","Actual registered occurrences"),("experiment_review","Fixed-arm comparison")):
+        params={"campaign":"existing-pilot"}
+        if command!="measurements": params["days"]="1"
+        r,body=read(command,**params)
+        assert r["campaigns"] and heading in body,(command,r,body[-1600:])
+        assert r["campaigns"][0]["campaign_id"]=="existing-pilot"
+        assert r["campaigns"][0]["measurement_status"]==("registered" if command=="measurements" else "reported"),(command,r)
+    print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, scoped return, actual fixed-arm and journey evidence",flush=True)

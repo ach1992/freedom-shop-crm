@@ -11,6 +11,7 @@ require_once __DIR__.'/owner_forms.php';
 require_once __DIR__.'/owner_workspace.php';
 require_once __DIR__.'/owner_overview.php';
 require_once __DIR__.'/owner_customers.php';
+require_once __DIR__.'/owner_campaigns.php';
 
 // Keep the dispatcher's typed JSON objects intact in technical records.
 // Only cast individual presentation envelopes when accessing their fields.

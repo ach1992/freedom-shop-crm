@@ -92,10 +92,24 @@ result continuity where the API supports it. All responses remain available as
 JSON. The common guided forms support nested fields, repeated requests, selection
 lists and ordinary Native audience predicates, including compound ALL/ANY
 conditions and rich activity/subscription/promotion/delivery facts. Other guided workspace requests show results
-with the submitted controls collapsed but available for adjustment. Native
-campaign lists expose the actual list continuation, record inspection and
-working-definition preparation. The returned draft identity and retained terms
-flow into a prefilled editor with ordinary scalar fields, audience controls
+with the submitted controls collapsed but available for adjustment. The Campaign
+library selects a source and an actual Native record type, with applicable
+search/archive/draft filters, Native continuation and dedicated record details.
+Returning from details, reports or a loaded working definition uses the
+originating exact list request in a POST body and reads current Native
+evidence under the current authorization; search text is not placed in a
+navigation URL. The library search reuses the shared exact-text form:
+ordinary multiline edits use LF, while loaded control characters and explicit
+empty strings use escaped JSON. A blank ordinary search omits the search
+filter. The exact representation survives reapplication with or without
+JavaScript. Audience definitions display their authored condition tree,
+not a second evaluator. Audience preview, commercial quote, Native reports,
+registered measurements, fixed-arm outcomes, journey occurrences and experiment
+review present distinct observed evidence with explicit scope, units,
+unknown values and exact response JSON. Quoted prices are not realized
+transactions, acknowledgements are not reads, and fixed-arm rates are not
+automatic causal proof. The returned draft identity and retained terms
+flow into a grouped prefilled editor with ordinary scalar fields, audience controls
 and exact JSON for complex Native values and strings containing control
 characters. Ordinary text edits use LF line breaks; escaped JSON retains
 exact CR/LF/CRLF, Unicode and empty strings without HTML normalization.

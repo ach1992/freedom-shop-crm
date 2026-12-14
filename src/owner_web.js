@@ -97,6 +97,21 @@
       });
       window.addEventListener('pageshow', sync);
     }
+    for (const form of document.querySelectorAll('[data-campaign-library]')) {
+      const mode = form.querySelector('[data-campaign-mode]');
+      const archive = form.querySelector('[data-campaign-archive]');
+      const draft = form.querySelector('[data-campaign-draft]');
+      const sync = () => {
+        const drafts = mode.value === '"drafts"';
+        archive.hidden = drafts;
+        archive.querySelector('select').disabled = drafts;
+        draft.hidden = !drafts;
+        draft.querySelector('select').disabled = !drafts;
+      };
+      mode.addEventListener('change', sync);
+      window.addEventListener('pageshow', sync);
+      sync();
+    }
     for (const form of document.querySelectorAll('[data-pending-form]')) {
       const status = form.querySelector('[data-pending-status]');
       form.addEventListener('submit', () => {

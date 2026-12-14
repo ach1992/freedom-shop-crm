@@ -36,7 +36,7 @@ try {
                 growthOwnerSignOut($_POST['csrf']??null);
                 header('Location: owner.php',true,303);exit;
             }
-            if (in_array($action,['run_guided','run_workspace'],true)) $submitted=$_POST;
+            if (in_array($action,['run_guided','run_workspace'],true)||($action==='run_request'&&$route['view']==='campaigns')) $submitted=$_POST;
             $prepared=null;
             if ($route['view']==='customers'&&growthOwnerWorkspaceCommand($route)==='customers'&&
                 in_array($action,['run_workspace','run_request'],true)) {
