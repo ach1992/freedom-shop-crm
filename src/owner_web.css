@@ -355,6 +355,11 @@ textarea.plain-text { font-family: inherit; }
 .customer-filters { grid-area: filters; }
 .customer-results { grid-area: records; }
 .customer-explorer-grid>.customer-panel,.customer-profile-grid>.customer-panel { margin: 0; }
+#customer-filters,#customer-results,#console-response { scroll-margin-block-start: calc(var(--header-height) + 1.5rem); }
+.customer-results .panel-heading,.customer-filters .panel-heading { flex-wrap: wrap; }
+.customer-results .panel-heading>.button-link { flex: none; }
+.console-response-actions { margin-block: .65rem; }
+[data-copy-status]:empty { margin: 0; }
 .customer-panel { padding: 1.15rem 1.25rem; }
 .customer-panel h2 { margin-block-end: .35rem; }
 .customer-lookup-form { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
@@ -410,6 +415,7 @@ textarea.plain-text { font-family: inherit; }
 @media(max-width: 1050px) {
   .customer-explorer-grid,.customer-profile-grid { grid-template-columns: minmax(0,1fr); }
   .customer-explorer-grid { grid-template-areas: "lookup" "filters" "records"; grid-template-rows: auto; }
+  .customer-explorer-grid.has-results { grid-template-areas: "lookup" "records" "filters"; }
   .customer-filters .field-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media(max-width: 520px) {
@@ -574,6 +580,10 @@ textarea.plain-text { font-family: inherit; }
 .stage-editor > summary { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; cursor: pointer; }
 .stage-editor > summary strong { min-width: 0; overflow-wrap: anywhere; }
 .stage-editor > summary small { flex: 0 0 auto; }
+@media(max-width: 520px) {
+  .stage-editor > summary { flex-wrap: wrap; gap: .2rem .6rem; }
+  .stage-editor > summary small { white-space: normal; }
+}
 .stage-editor[open] > summary { margin-block-end: .8rem; }
 .stage-editor .draft-group { margin: .25rem 0; padding: .65rem; }
 

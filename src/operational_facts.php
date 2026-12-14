@@ -152,7 +152,22 @@ function growthOperationalProviderSql(string $column='a.provider'): string {
 // Fixed source projections, one retained row per native identity. No
 // caller SQL, provider text, quote payload, credentials or mutable rule
 // terms. Preserve dangling references and current-owner evidence separately.
-function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidence=false,bool $rewardPage=false): string {
+// Windows are normalized internal analytics inputs, never caller SQL. Only
+// materialize Native proof where a current/compare window can consume it.
+// Preserve the full source scan, joins, ordering and coverage counters.
+function growthOperationalEvidenceSql(string $kind,string $clock,int $cutoff,array $windows): string {
+    $terms=[];
+    foreach ($windows as $window) {
+        $start=(int)$window['start'];$end=(int)$window['end_exclusive'];
+        $terms[]="($clock >= $start AND $clock < $end)";
+    }
+    return "CASE WHEN $clock > 0 AND $clock <= $cutoff AND (".implode(' OR ',$terms).") THEN ".
+        growthNativeEvidenceSelect($kind)." ELSE NULL END";
+}
+function growthOperationalFactQuery(string $dataset,int $now,?array $nativeEvidenceWindows=null,bool $rewardPage=false): string {
+    $nativeEvidence=$nativeEvidenceWindows!==null;
+    $paymentClock='FLOOR(UNIX_TIMESTAMP(a.created_at))';
+    $serviceClock='FLOOR(UNIX_TIMESTAMP(o.created_at))';
     $route=growthOperationalInvoiceRouteSql();
     $invoiceState=growthOperationalStageSql('p.state',GROWTH_OPERATIONAL_INVOICE_STATES);
     $paymentStage=growthOperationalStageSql('a.stage',GROWTH_OPERATIONAL_PAYMENT_STAGES,true);
@@ -170,11 +185,11 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
         WHEN o.kind='ADD_VOLUME' THEN 'volume' WHEN o.kind='ADD_TIME' THEN 'time' ELSE 'other' END";
     $paymentFrom=$nativeEvidence&&$dataset==='payment_attempts'?
         growthNativeEvidenceFrom('payments'):'payment_attempts a JOIN pays p ON p.id=a.pay_row_id LEFT JOIN users u ON u.userid=p.user_id';
-    $paymentEvidence=$nativeEvidence&&$dataset==='payment_attempts'?','.growthNativeEvidenceSelect('payments').' _native_evidence':'';
+    $paymentEvidence=$nativeEvidence&&$dataset==='payment_attempts'?','.growthOperationalEvidenceSql('payments',$paymentClock,$now,$nativeEvidenceWindows).' _native_evidence':'';
     $paymentWhere=$nativeEvidence&&$dataset==='payment_attempts'?' WHERE a.id IS NOT NULL':'';
     $serviceFrom=$nativeEvidence&&$dataset==='service_operations'?
         growthNativeEvidenceFrom('operations'):'service_operations o LEFT JOIN users u ON u.id=o.user_row_id AND u.userid=o.userid';
-    $serviceEvidence=$nativeEvidence&&$dataset==='service_operations'?','.growthNativeEvidenceSelect('operations').' _native_evidence':'';
+    $serviceEvidence=$nativeEvidence&&$dataset==='service_operations'?','.growthOperationalEvidenceSql('operations',$serviceClock,$now,$nativeEvidenceWindows).' _native_evidence':'';
     $serviceCursor=$rewardPage?' AND o.id>?':'';$servicePage=$rewardPage?' LIMIT 500':'';
     return match($dataset) {
         'checkout_intents'=>"SELECT p.id event_id,p.user_id customer_id,p.request_date request_at,
@@ -190,7 +205,7 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
             LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
             LEFT JOIN service_operations o ON o.id=p.checkout_operation_id
             WHERE ($route) IN ('buy','renew','volume','time') ORDER BY p.id",
-        'payment_attempts'=>"SELECT a.id event_id,p.user_id customer_id,FLOOR(UNIX_TIMESTAMP(a.created_at)) request_at,
+        'payment_attempts'=>"SELECT a.id event_id,p.user_id customer_id,$paymentClock request_at,
             $route route,".growthOperationalStageSql('a.stage',GROWTH_OPERATIONAL_PAYMENT_STAGES)." stage,
             ".growthOperationalProviderSql()." provider,p.id pay_row_id,a.service_operation_id operation_id,
             p.plan_id,p.server_id,IF(u.id IS NULL,0,1) current_uid_present,
@@ -202,7 +217,7 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
             FLOOR(UNIX_TIMESTAMP(a.updated_at)) record_updated_at$paymentEvidence
             FROM $paymentFrom
             LEFT JOIN service_operations o ON o.id=a.service_operation_id$paymentWhere ORDER BY a.id",
-        'service_operations'=>"SELECT o.id event_id,o.userid customer_id,FLOOR(UNIX_TIMESTAMP(o.created_at)) request_at,
+        'service_operations'=>"SELECT o.id event_id,o.userid customer_id,$serviceClock request_at,
             $serviceRoute route,o.command_kind source_kind,
             ".growthOperationalStageSql('o.stage',GROWTH_OPERATIONAL_SERVICE_STAGES)." stage,p.id pay_row_id,
             p.plan_id,o.target_server_id server_id,

@@ -40,6 +40,15 @@ const {chromium}=require(modulePath);
     await page.getByRole('heading',{name:'Customer records',exact:true}).waitFor();
     assert.equal(await page.locator('summary').filter({hasText:/^Response JSON$/}).count(),0);
     await check('customers-initial-desktop',1440);
+    await page.setViewportSize({width:390,height:900});
+    const resultOrder=async(hasResults)=>{
+      const order=await page.evaluate(()=>{
+        const f=document.querySelector('#customer-filters'), r=document.querySelector('#customer-results');
+        return {before:!!(r.compareDocumentPosition(f)&Node.DOCUMENT_POSITION_FOLLOWING),visual:r.getBoundingClientRect().top<f.getBoundingClientRect().top};
+      });
+      assert.deepEqual(order,{before:hasResults,visual:hasResults});
+    };
+    await resultOrder(false);
     const form=page.locator('.customer-filters form');
     await form.getByLabel('Instance scope',{exact:true}).selectOption('fixture');
     await form.getByLabel('Records per source').fill('1');
@@ -52,22 +61,29 @@ const {chromium}=require(modulePath);
     assert.deepEqual(Object.keys(result.instances),['fixture']);
     await check('customers-list-desktop',1440);
     await check('customers-list-mobile',390);
-    await page.setViewportSize({width:1440,height:900});
+    await resultOrder(true);
+    await page.getByRole('link',{name:'Edit filters',exact:true}).click();
+    assert.equal(new URL(page.url()).hash,'#customer-filters');
+    await page.getByRole('link',{name:'View records',exact:true}).click();
+    assert.equal(new URL(page.url()).hash,'#customer-results');
     await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
     await page.locator('.customer-results tbody tr').first().waitFor();
     result=await read();
     assert.equal(result.query.offset,1);
+    await resultOrder(true);
     const originalQuery=result.query;
     const id=result.instances.fixture.page.rows[0].customer_id;
     await page.locator('.customer-results tbody tr').first().getByRole('link').click();
     await page.getByRole('heading',{name:'Customer #'+id,exact:true}).waitFor();
     assert.equal(await page.locator('.result-panel').count(),0);
-    await check('customer-profile-desktop',1440);
+    await check('customer-profile-mobile',390);
     await page.locator('.customer-section-tabs').getByRole('link',{name:'Wallet',exact:true}).click();
     await page.getByRole('heading',{name:'Wallet entries',exact:true}).waitFor();
     await page.getByRole('link',{name:'← Back to customers',exact:true}).click();
     await page.locator('.customer-results tbody tr').first().waitFor();
     assert.deepEqual((await read()).query,originalQuery);
+    await resultOrder(true);
+    await check('customer-return-mobile',390);
     assert.equal(await page.locator('.customer-filters input[name="ws[filters][min_spend_toman]"]').inputValue(),'0');
     // A common choice and custom multi-valued input must serialize the
     // original list shape rather than a restricted enumerated contract.

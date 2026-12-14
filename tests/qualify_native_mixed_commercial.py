@@ -286,6 +286,18 @@ def qualify(older,newer):
                 assert a["page"]["rows"][0]["metrics"]["native_reward_credits"]==dict(
                     known_total_toman=15 if key=="newer" else None,known_records=1 if key=="newer" else 0,
                     unknown_records=0 if key=="newer" else 1),a
+            # Current empty, previous contains the exact start boundary;
+            # this combines lifecycle proof and paged reward evidence.
+            comparison=dict(reward_aggregate,start=now+1,end_exclusive=now+2,
+                group_by=["native_current_completed","native_reward_state"],
+                compare_to=dict(start=now,end_exclusive=now+1))
+            a=request("analytics",method="POST",body=comparison);b=cli("analytics",None,comparison)
+            assert a["ok"] and b["ok"],a
+            for key in roots:
+                x=a["instances"][key]["analytics"];y=b["instances"][key]["analytics"]
+                assert x["comparison"]==y["comparison"] and x["result_sha256"]==y["result_sha256"],(x,y)
+                assert x["coverage"]["retained_records_in_window"]==0,x
+                assert x["comparison"]["previous_matched_observations"]==1,x
             qualify_visible_proof(work,env,app,request,cli,now)
         assert snapshot()==before,"mixed Native reads modified source or CRM state"
     print("MIXED_N2_COMMERCIAL_PASS distinct exact Native identities, one FPM worker, CLI parity, independent consent/receipt/service proof, selected quote support, aggregate source isolation, empty coverage, authorization, no writes",flush=True)
@@ -358,6 +370,10 @@ def qualify_visible_proof(work,env,app,api,cli,now):
     assert compare["newer"]["comparison"]["previous_matched_observations"]==0
     assert compare["newer"]["page"]["rows"][0]["metrics"]["records"]==1
     assert compare["older"]["page"]["rows"][0]["metrics"]["records"]==0
+    overlapping=case("overlapping-boundaries",dict(common,mode="aggregate",start=now-10,end_exclusive=now+1,
+        group_by=[],metrics=["records"],filters={flag:[1]},compare_to=dict(start=now,end_exclusive=now+1)))
+    assert overlapping["newer"]["comparison"]["previous_matched_observations"]==1
+    assert overlapping["newer"]["page"]["rows"][0]["metrics"]["records"]==1
     # Explicit continuations remain identical to CLI / API, including support.
     first=case("first-page",dict(rows,limit=1))
     for key in ("older","newer"):

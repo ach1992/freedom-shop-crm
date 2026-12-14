@@ -118,6 +118,7 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
             growthOwnerHidden(['instance'=>$instance]);
         $fields=(array)$schema['properties'];
         if (isset($presentation['stage_template'])) $values['draft']['_stage_template']=growthJson($presentation['stage_template']);
+        if (isset($presentation['stage_observations'])) $values['draft']['_stage_observations']=growthJson($presentation['stage_observations']);
         // The copy fingerprint and key map travel unchanged through the
         // ordinary durable preview form, never a separate execution path.
         if (isset($presentation['copy_source'])) $values['copy_source']=['_exact_json'=>growthJson($presentation['copy_source'])];
