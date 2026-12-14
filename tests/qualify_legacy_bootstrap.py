@@ -95,7 +95,7 @@ def qualify_legacy_bootstrap(work,env,payload,sql,baseline,target,archive,manife
     assert conf.read_bytes()==raw and private.read_bytes()==b"synthetic unmanaged evidence"
     assert local.read_text()=="unmanaged fixture"
     assert rows==sql(f"SELECT {cols} FROM growth_operation ORDER BY operation_id","bootstrap_legacy")
-    assert sql("SELECT COUNT(*) FROM growth_schema_migration WHERE completed_at IS NOT NULL","bootstrap_legacy").strip()=="3"
+    assert sql("SELECT COUNT(*) FROM growth_schema_migration WHERE completed_at IS NOT NULL","bootstrap_legacy").strip()==str(len(json.loads(manifest.read_text())["migrations"]))
     assert run()["installed"]==installed
     cli=subprocess.run(["php",str(app/"scripts/update.php"),str(conf),"status"],env=env,text=True,capture_output=True,check=True)
     assert json.loads(cli.stdout)["installed"]==installed

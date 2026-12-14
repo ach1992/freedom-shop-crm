@@ -20,7 +20,10 @@ function growthSchemaMigrations(): array {
         '0003_local_intent'=>['columns'=>[
             'actor_id'=>['BIGINT NULL','bigint','YES',null],
             'actor_row_id'=>['BIGINT NULL','bigint','YES',null]
-        ],'nullable_existing'=>['actor_id','actor_row_id']]];
+        ],'nullable_existing'=>['actor_id','actor_row_id']],
+        '0004_reward_cost'=>['table'=>'growth_economic_arm','columns'=>[
+            'service_reward_toman'=>['BIGINT UNSIGNED NULL','bigint unsigned','YES',null]
+        ]]];
 }
 function growthSchemaAttemptDdl(): string {
     return <<<'SQL'
@@ -214,9 +217,10 @@ function growthSchemaMigrationStatus(mysqli $db): array {
     $definitions=growthSchemaMigrations();
     if (array_diff(array_keys($stored),array_keys($definitions)))
         throw new RuntimeException('migration_unknown_applied_step');
-    $items=[];$cols=growthSchemaColumns($db,'growth_operation');
+    $items=[];
     foreach ($definitions as $id=>$migration) {
         $fields=$migration['columns']??[];
+        $table=$migration['table']??'growth_operation';$cols=growthSchemaColumns($db,$table);
         $digest=hash('sha256',growthJson($migration));
         $row=$stored[$id]??null;
         if ($row!==null&&!hash_equals($row['migration_sha256'],$digest))
@@ -224,7 +228,7 @@ function growthSchemaMigrationStatus(mysqli $db): array {
         $pending=[];
         foreach ($fields as $name=>$definition) {
             if (isset($cols[$name]) && growthSchemaColumnMatches($cols[$name],$definition)) {
-                if (str_starts_with($definition[0],'JSON ')) growthSchemaRequireJson($db,'growth_operation',$name);
+                if (str_starts_with($definition[0],'JSON ')) growthSchemaRequireJson($db,$table,$name);
                 continue;
             }
             if ($name==='approval_sha256' && isset($cols[$name]) &&
@@ -264,7 +268,7 @@ function growthSchemaMigrate(mysqli $db): array {
             started_at DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),completed_at DATETIME(6) NULL
         ) ENGINE=InnoDB");
         foreach (growthSchemaMigrations() as $id=>$migration) {
-            $fields=$migration['columns']??[];
+            $fields=$migration['columns']??[];$columnTable=$migration['table']??'growth_operation';
             if ($status[$id]['state']==='applied') continue;
             growthStatement($db,'INSERT INTO growth_schema_migration(migration_id,migration_sha256) VALUES(?,?)
                 ON DUPLICATE KEY UPDATE migration_id=migration_id','ss',[$id,$status[$id]['sha256']])->close();
@@ -272,8 +276,8 @@ function growthSchemaMigrate(mysqli $db): array {
                 $definition=$fields[$name];
                 // All identifiers and definitions are committed code constants.
                 $alter=$name==='approval_sha256'||in_array($name,$migration['nullable_existing']??[],true)?'MODIFY COLUMN':'ADD COLUMN';
-                $db->query('ALTER TABLE growth_operation '.$alter.' `'.$name.'` '.$definition[0]);
-                $cols=growthSchemaColumns($db,'growth_operation');
+                $db->query('ALTER TABLE '.$columnTable.' '.$alter.' `'.$name.'` '.$definition[0]);
+                $cols=growthSchemaColumns($db,$columnTable);
                 if (!isset($cols[$name])||!growthSchemaColumnMatches($cols[$name],$definition))
                     throw new RuntimeException('migration_step_postcondition_failed');
             }

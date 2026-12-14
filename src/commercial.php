@@ -259,9 +259,8 @@ function growthCommercialEconomicInput(mixed $raw,bool $preflight): array {
     $q=[];
     foreach (['ordinary','offer','no_action'] as $arm) {
         $input=$raw->{$arm}??(object)[];
-        growthEconomicShape($input,[...array_diff(GROWTH_ECONOMIC_ARM_FIELDS,['payable_toman']),'service_reward_toman']);
-        $q[$arm]=growthEconomicArmInput((object)array_diff_key(get_object_vars($input),['service_reward_toman'=>true]));
-        $q[$arm]['service_reward_toman']=growthEconomicNumber($input->service_reward_toman??null);
+        growthEconomicShape($input,array_diff(GROWTH_ECONOMIC_ARM_FIELDS,['payable_toman']));
+        $q[$arm]=growthEconomicArmInput($input);
     }
     foreach (['fixed_incremental_toman','capacity_conversions','observation_days'] as $field)
         $q[$field]=growthEconomicNumber($raw->{$field}??null,$field==='observation_days'?1:0);

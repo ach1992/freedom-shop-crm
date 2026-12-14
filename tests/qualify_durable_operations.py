@@ -73,6 +73,7 @@ def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
     assert applied["migrations"]["0001_durable_intent"]["state"]=="applied",applied
     assert applied["migrations"]["0002_durable_plan"]["state"]=="applied",applied
     assert applied["migrations"]["0003_local_intent"]["state"]=="applied",applied
+    assert applied["migrations"]["0004_reward_cost"]["state"]=="applied",applied
     # Exact immutable 0001 digest verified against the previous implementation.
     assert applied['migrations']['0001_durable_intent']['sha256']=='51244feb8bb02068a234090f67ca1fc076dc9bcaaa131efacb144b6f3f480cea'
 
@@ -82,7 +83,7 @@ def qualify_migration(work,env,payload,sql,source_digest,peer_digest):
     fresh=command("durable_fresh","apply")["migrations"]["0001_durable_intent"]
     assert fresh["state"]=="applied" and fresh["sha256"]==applied["migrations"]["0001_durable_intent"]["sha256"]
     # Compare actual canonical DDL including JSON checks, key ordering and FK.
-    for table in ("growth_operation","growth_operation_attempt","growth_schema_migration","growth_operation_plan","growth_operation_plan_step"):
+    for table in ("growth_operation","growth_operation_attempt","growth_schema_migration","growth_operation_plan","growth_operation_plan_step","growth_economic_arm"):
         a=sql("SHOW CREATE TABLE "+table,"durable_predecessor")
         b=sql("SHOW CREATE TABLE "+table,"durable_fresh")
         assert a==b,(table,a,b)

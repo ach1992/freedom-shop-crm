@@ -95,6 +95,8 @@ function growthCommercialPreflight(array $members,array $scope): array {
     }
     return ['scope'=>$scope,'operational_markers'=>['matched'=>$matched,'deliverable'=>$deliverable],
         'deliverable_quote_statuses'=>['ordinary'=>[],'prospective'=>[]],
+        'deliverable_quote_reasons'=>['ordinary'=>[],'prospective'=>[]],
+        'deliverable_reward_exposure'=>['ordinary'=>growthCommercialRewardInitial(),'prospective'=>growthCommercialRewardInitial()],
         'basis'=>'observed_registered_members_overlapping_advisory_markers',
         'launch_authorized'=>false];
 }
@@ -186,6 +188,10 @@ try {
                         $status=$row[$arm]['status'];
                         $counts=&$preflight['deliverable_quote_statuses'][$arm];
                         $counts[$status]=($counts[$status]??0)+1;unset($counts);
+                        $reason=$row[$arm]['reason'];
+                        $counts=&$preflight['deliverable_quote_reasons'][$arm];
+                        $counts[$reason]=($counts[$reason]??0)+1;unset($counts);
+                        growthCommercialRewardAdd($preflight['deliverable_reward_exposure'][$arm],$row[$arm]);
                     }
                 }
                 $semantic=growthCommercialSemanticRow($row,$q['scenario']??null);
@@ -242,6 +248,11 @@ try {
                 $group=['dimensions'=>json_decode($key,false,512,JSON_THROW_ON_ERROR),'requests'=>$count];
                 growthResultPageAppend($page,$group,growthJson($group));
             }
+        }
+        if ($preflight!==null) {
+            $preflight['reward_exposure_basis']='quoted_maximum_not_earned_or_credited';
+            $preflight['reward_support']=$rewardSupport;
+            if (!isset($q['scenario'])) $preflight['deliverable_reward_exposure']['prospective']=null;
         }
         $economicReport=$economic===null?null:growthCommercialEconomicReport($economic,$q['economics'],$rewardSupport);
         $rewardPairs['incremental_maximum_reward_toman']=$rewardPairs['comparable_requests']?

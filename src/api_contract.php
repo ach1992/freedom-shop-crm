@@ -171,10 +171,12 @@ function growthApiQuerySchemas(): array {
     $costFields=[];
     foreach (GROWTH_PURCHASE_ECONOMIC_FIELDS as $field)
         $costFields[$field]=growthApiObject(['value'=>$number,'kind'=>growthApiEnum(['actual','estimate']),'evidence_ref'=>$text],['value','kind','evidence_ref']);
+    $costFields['service_reward_toman']['description']='Explicit total reward cost for this exact source/window, excluded from other costs; supply actual evidence or estimate, never quote maximum.';
     $costs=growthApiList(growthApiObject(['start'=>['type'=>'integer','format'=>'int64'],'end_exclusive'=>$id,'entries'=>growthApiObject($costFields)],['start','end_exclusive','entries']));
     $arm=[];
     foreach (array_diff(GROWTH_ECONOMIC_ARM_FIELDS,['payable_toman']) as $field) $arm[$field]=$number;
     $arm['conversion_bps']['maximum']=10000;
+    $arm['service_reward_toman']['description']='Explicit assumed Wallet reward credit per conversion, excluded from other costs; omitted is not a verified zero.';
     $terms=growthApiObject(['payable_toman'=>$number,'duration_days'=>$id,
         'volume_state'=>growthApiEnum(['finite','unlimited','nonapplicable','unknown']),
         'purchased_volume_bytes'=>$id,'plan_id'=>$id,'server_id'=>$id,'evidence_ref'=>$text,
@@ -345,6 +347,7 @@ function growthApiRegistrySchemas(): array {
     }
     $arm=[];foreach (GROWTH_ECONOMIC_ARM_FIELDS as $f) $arm[$f]=$num+['nullable'=>true];
     $arm['conversion_bps']['maximum']=10000;
+    $arm['service_reward_toman']['description']='Explicit assumed Wallet reward credit per conversion, excluded from other costs. Omitted: existing declared-cost comparison, reward not separately stated (not a verified zero).';
     $economics['ordinary']=$economics['offer']=growthApiObject($arm);
     $measurement=['db'=>$str,'source_id'=>$nullHash,'start'=>$id,'admission_days'=>$id,
         'primary_endpoint'=>growthApiEnum(['unique_positive_completed_buy','unique_positive_completed_buy_or_renew']),

@@ -269,7 +269,7 @@ function growthOwnerConsolePage(array $config,array $principal,array $route,stri
         growthOwnerInstanceSelect($config,$principal,null,true).'</label></div></details><button class="secondary">Import request</button></form>';
     $html.=growthOwnerConsoleForm($config,$principal,$route,$csrf,$r??['command'=>'status','method'=>'GET','instance'=>null,'params'=>[],'body'=>null]);
     return $html.'</section><section class="campaign-panel" aria-label="Console response"><h2>Response</h2>'.
-        ($outcome===null?'<p class="muted">No request result in this view.</p>':growthOwnerResult($outcome).'<p>'.growthOwnerLink('Clear response',['view'=>'console']).'</p>').'</section></div>';
+        ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response>'.growthOwnerResult($outcome).'<p><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button> · '.growthOwnerLink('Clear response',['view'=>'console']).' <span role="status" data-copy-status></span></p></div>').'</section></div>';
 }
 function growthOwnerResult(?array $result): string {
     if ($result===null) return '';

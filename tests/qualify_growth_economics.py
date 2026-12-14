@@ -59,7 +59,9 @@ def qualify_economics(cfg, call, sql, source_dump, policy_op, policy, config):
     boundary_a["offer"]["conversion_bps"]=1400
     boundary_b=dict(boundary_model(100,14,100,1400,0,0,0),id="synthetic-break-even-b")
     projection_models=capacity_projection_models()
-    doc=dict(format_version=1,scenarios=[m,unknown,missing,boundary_a,boundary_b,*projection_models])
+    reward=copy.deepcopy(m);reward["id"]="synthetic-reward-cost"
+    reward["ordinary"]["service_reward_toman"]=0;reward["offer"]["service_reward_toman"]=100
+    doc=dict(format_version=1,scenarios=[m,unknown,missing,boundary_a,boundary_b,reward,*projection_models])
     saved=economic_command(config,"import",doc)["economic_scenarios"]
     assert saved["scenario_count"]==len(doc["scenarios"])
     live=call("opportunities",raw=True)
@@ -88,6 +90,12 @@ def qualify_economics(cfg, call, sql, source_dump, policy_op, policy, config):
     assert r["catalogue"]["price_reference_status"]=="matches_reference"
     assert r["catalogue"]["observed"]["stored_catalogue_price_toman"]==100
     assert r["expected_incremental_contribution_toman"]==4*19-120
+    rr=hs["synthetic-reward-cost"]
+    assert rr["ordinary"]["expected_service_reward_per_conversion_toman"]==0,rr
+    assert rr["offer"]["expected_service_reward_per_conversion_toman"]==100,rr
+    assert rr["expected_incremental_contribution_toman"]==r["expected_incremental_contribution_toman"]-80,rr
+    assert rr["funding_estimates"]["treatment_service_reward_credit_toman"]==80,rr
+    assert r["offer"]["service_reward_cost_basis"]=="not_separately_stated_in_declared_cost_model",r
     assert r["estimate_only"] and not r["launch_authorized"]
     assert hs["synthetic-missing-proposal"]["population_basis"]=="proposal_not_found"
     u=live["instances"]["third"]["economic_scenarios"][0]

@@ -489,7 +489,41 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
     }
     $html.='</section><section class="campaign-panel"><h2>Interpretation</h2><p>Native prices are conditional local observations, not admission or reserved capacity. Quotes do not establish realized revenue or profit.</p>'.
         growthOwnerCampaignFacts($quote,['comparable_requests'=>'Comparable requests','incremental_saving_toman'=>'Paired difference (Toman)']).
-        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units','reward_evidence']).'</section></div>';
+        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units','reward_evidence','preflight','economic_comparison']).'</section></div>';
+    if (is_array($quote['preflight']??null)) {
+        $p=$quote['preflight'];
+        $html.='<section class="campaign-panel"><h2>Audience and operational preflight</h2>'.
+            growthOwnerCampaignAudience((array)$p['scope']).
+            '<h3>Deliverable quote and reward coverage</h3><p class="muted">Observed delivery preferences are not launch clearance. Quote maximums are not earned credits.</p>';
+        foreach (['ordinary'=>'Ordinary','prospective'=>'Prospective'] as $key=>$label) {
+            if (!isset($p['deliverable_reward_exposure'][$key])) continue;
+            $html.='<h4>'.$label.'</h4>'.growthOwnerCampaignFacts((array)$p['deliverable_reward_exposure'][$key],
+                ['maximum_total_toman'=>'Known maximum total (Toman)','known_requests'=>'Known reward requests','unknown_requests'=>'Unknown requests','conditional_requests'=>'Conditional requests']).
+                growthOwnerDetails('Quote statuses and reasons',['statuses'=>$p['deliverable_quote_statuses'][$key]??[],
+                    'reasons'=>$p['deliverable_quote_reasons'][$key]??[]]);
+        }
+        $html.=growthOwnerDetails('Overlapping operational markers',$p['operational_markers']??[]).'</section>';
+    }
+    if (is_array($quote['economic_comparison']??null)) {
+        $e=$quote['economic_comparison'];
+        $html.='<section class="campaign-panel"><h2>Economic alternatives</h2>'.
+            '<p class="muted">Explicit assumptions over paired known quotes. Estimated contribution, not realized profit. Unknown prices or costs are not zero.</p>'.
+            growthOwnerCampaignFacts($e,['population'=>'Population basis','scope_requests'=>'Requests in scope','paired_requests'=>'Paired known requests',
+                'unpaired_requests'=>'Unpaired requests','observation_days'=>'Observation days','fixed_incremental_toman'=>'Fixed incremental cost (Toman)','launch_authorized'=>'Launch authorized']).
+            '<div class="table-wrap" tabindex="0" role="region" aria-label="Economic alternatives"><table><thead><tr><th scope="col">Alternative</th><th scope="col">Expected contribution (Toman)</th><th scope="col">Assumed reward per conversion (Toman)</th><th scope="col">Reward cost basis</th></tr></thead><tbody>';
+        foreach (['ordinary_without_proposed_offer'=>'Ordinary','proposed_offer'=>'Proposed offer','no_action_under_ordinary_terms'=>'No action'] as $key=>$label) {
+            $arm=(array)($e[$key]??[]);
+            $html.='<tr><th scope="row">'.$label.'</th>';
+            foreach (['expected_contribution_toman','expected_service_reward_per_conversion_toman','service_reward_cost_basis'] as $f)
+                $html.='<td>'.growthOwnerDisplayValue($arm[$f]??null).'</td>';
+            $html.='</tr>';
+        }
+        $offer=(array)($e['proposed_offer']??[]);
+        $html.='</tbody></table></div>'.growthOwnerCampaignFacts($offer,
+            ['incremental_contribution_toman'=>'Estimated difference vs ordinary (Toman)','incremental_vs_no_action_toman'=>'Estimated difference vs no action (Toman)',
+            'expected_service_reward_credit_toman'=>'Estimated Wallet reward credits (Toman)']).
+            growthOwnerDetails('Break-even, sensitivity and assumptions',$e).'</section>';
+    }
     if (isset($quote['reward_evidence'])) {
         $rewards=(array)$quote['reward_evidence'];
         $html.='<section class="campaign-panel"><h2>Service reward exposure</h2><p class="muted">Native maximum under quoted terms; not earned, credited or deducted from the payable price. Source: '.growthOwnerDisplayValue($rewards['support']??null).'</p>';

@@ -252,7 +252,17 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
         data=sql(f"SELECT is_active,ended_at IS NOT NULL,archived_at IS NOT NULL FROM discounts WHERE id={value}").strip().split()
         expected={"pause":["0","0","0"],"enable":["1","0","0"],"end":["0","1","0"],"archive":["0","1","1"]}
         assert data==expected[verb],(verb,data)
-    for mode in ("campaign","gift","topup"):
+    source=ok(native(dict(operation="capabilities",source=True)))["source_features"]
+    modes=["campaign","gift","topup"]
+    if source["service_rewards"]=="supported":
+        modes.append("reward")
+    else:
+        assert source["service_rewards"]=="unsupported",source
+        before=(source_digest(),peer_digest())
+        denied=native(dict(operation="transition",action="preview",mode="reward",transition="pause",id=1,operation_id=oid()))
+        assert not denied["ok"] and denied["error"]["code"]=="service_rewards_unsupported",denied
+        assert (source_digest(),peer_digest())==before
+    for mode in modes:
         d=draft(mode,title="Fixture lifecycle "+mode,amount=100 if mode=="gift" else 10,
                 type="amount" if mode=="gift" else "percent",start=now-60,end=now+86400,schedule_changed=True)
         if d["config"]==[]:d["config"]={}
@@ -274,7 +284,8 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
         definition={"kind":"users","ids":[74002]}),"save"),("discard",),
         lambda value,verb:check_equal(sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{value}'").strip(),"0"))
     actual=ok(native(dict(operation="capabilities")))["contract"]["native_transitions"]
-    assert covered=={k:set(v) for k,v in actual.items()},(covered,actual)
+    assert "reward" in actual,actual
+    assert covered=={k:set(v) for k,v in actual.items() if k!="reward" or source["service_rewards"]=="supported"},(covered,actual)
     print("NATIVE_TRANSITION_LIFECYCLE_PASS "+json.dumps({k:sorted(v) for k,v in covered.items()},sort_keys=True),flush=True)
 
     # Registry lifecycle uses the same durable journal. Remove only test

@@ -104,7 +104,7 @@ class UpdatePackageTests(unittest.TestCase):
         raw=json.dumps(m)
         self.assertEqual(php("echo growthJson(growthUpdateManifest($q['raw'],$q['sha']));",dict(raw=raw,sha=digest(raw.encode())))["error"],"release_manifest_member_invalid")
         self.assertEqual(self.check("echo growthJson(growthUpdateManifest($q['raw'],str_repeat('0',64)));")["error"],"release_manifest_digest_mismatch")
-        self.assertEqual(self.check("$next=$q['manifest'];$next['migrations']['0004_fixture']=str_repeat('a',64);echo growthJson(growthUpdateMigrationLineage($q['manifest'],$next));"),{"0004_fixture":"a"*64})
+        self.assertEqual(self.check("$next=$q['manifest'];$next['migrations']['9999_fixture']=str_repeat('a',64);echo growthJson(growthUpdateMigrationLineage($q['manifest'],$next));"),{"9999_fixture":"a"*64})
         self.assertEqual(self.check("$next=$q['manifest'];$k=array_key_first($next['migrations']);$next['migrations'][$k]=str_repeat('0',64);echo growthJson(growthUpdateMigrationLineage($q['manifest'],$next));")["error"],"release_migration_lineage_mismatch")
     def test_corrupt_and_unexpected_archive(self):
         for kind in ("extra","missing","duplicate","changed","symlink"):

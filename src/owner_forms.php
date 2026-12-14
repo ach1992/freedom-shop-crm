@@ -26,7 +26,7 @@ function growthOwnerConditionUnion(array $leaves,array $exact,string $descriptio
         'negated'=>['type'=>'boolean','enum'=>[true]],
         'conditions'=>growthApiList(['oneOf'=>[...$leaves,$exact]])+['minItems'=>1]],['kind','conditions'])+
         ['title'=>'Combine conditions (ALL / ANY)','description'=>growthApiAudienceVocabulary()['composition']];
-    return ['oneOf'=>[...$leaves,$group,$exact],'description'=>$description];
+    return ['oneOf'=>[...$leaves,$group,$exact],'owner_choice_label'=>'Condition type','description'=>$description];
 }
 function growthOwnerCommercialConditionSchema(string $domain): array {
     $leaves=[growthOwnerConditionLeaf('everyone')];
@@ -79,7 +79,7 @@ function growthOwnerBenefitPatternSchema(string $mode): array {
         'history'=>$exact+['description'=>'Exact Native verified history basis (without comparison); not an audience filter.'],
         'candidate'=>['type'=>'boolean','enum'=>[true]],'cadence'=>$cadence],['kind','metric','tiers']);
     return ['oneOf'=>[$pattern+['title'=>'Threshold tiers and cadence'],$exact],
-        'description'=>'Native selects the highest qualifying tier; effects are not accumulated. History and cadence require supporting source evidence.'];
+        'owner_choice_label'=>'Benefit pattern definition','description'=>'Native selects the highest qualifying tier; effects are not accumulated. History and cadence require supporting source evidence.'];
 }
 function growthOwnerPromotionConfigSchema(string $mode): array {
     $service=in_array($mode,['campaign','coupon','reward'],true);
@@ -106,7 +106,7 @@ function growthOwnerPromotionConfigSchema(string $mode): array {
     }
     return ['oneOf'=>[growthApiObject($fields,$required)+['title'=>'Customer groups, subscription & transaction terms'],
         ['type'=>'object','title'=>'Complete Native configuration (JSON)']],
-        'owner_exact_nonobject'=>true,'owner_label'=>'Commercial configuration',
+        'owner_exact_nonobject'=>true,'owner_label'=>'Commercial configuration','owner_choice_label'=>'Definition format',
         'description'=>'Customer membership and target subscription/transaction conditions are separate. Newer fields require a supporting installed Native source. Inspect its capabilities before authoring. Exact JSON preserves any other fields.'];
 }
 function growthOwnerFormPresentationSchema(array $schema): array {
@@ -208,8 +208,9 @@ function growthOwnerFormUnionIndex(array $schema,mixed $value): ?int {
 }
 function growthOwnerFormChoiceFields(array $schema,string $name,array $value,bool $required): string {
     $selected=is_string($value['variant']??null)?$value['variant']:'';
-    $html='<div class="field-grid" data-union><label class="field wide"><span>Type'.($required?' *':'').'</span>'.
-        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">Choose type</option>';
+    $label=growthOwnerEscape($schema['owner_choice_label']??'Definition type');
+    $html='<div class="field-grid" data-union><label class="field wide"><span>'.$label.($required?' *':'').'</span>'.
+        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">Choose definition</option>';
     foreach ($schema['oneOf'] as $i=>$branch)
         $html.='<option value="'.$i.'"'.((string)$i===$selected?' selected':'').'>'.growthOwnerEscape(growthOwnerVariantLabel($branch,$i)).'</option>';
     $html.='</select></label>';

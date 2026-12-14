@@ -45,6 +45,13 @@ class PurchasedVolumeTests(unittest.TestCase):
             return php("""$v=json_decode(stream_get_contents(STDIN),true);echo growthJson(growthPurchaseEconomic($v['group'],$v['entries'],$v['complete']));""",dict(group=g,entries=e,complete=complete))
         x=project(entries)
         self.assertEqual(x["direct_cost_toman"],160)
+        self.assertIsNone(x["service_reward_toman"])
+        with_reward=project(dict(entries,service_reward_toman=entry(75)))
+        self.assertEqual(with_reward["direct_cost_toman"],235)
+        self.assertEqual(with_reward["retained_contribution_after_acquisition_toman"],725)
+        self.assertEqual(with_reward["service_reward_toman"],75)
+        self.assertEqual(with_reward["direct_cost_excluding_separate_reward_toman"],160)
+
         self.assertEqual(x["retained_contribution_after_acquisition_toman"],800)
         self.assertEqual(x["cac_toman"],20)
         self.assertEqual(x["capacity_headroom_positive_service_events"],4)

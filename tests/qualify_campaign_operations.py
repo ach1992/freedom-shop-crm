@@ -375,6 +375,11 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert context["counts"]["matched"]["other_protected_treatment"]==0,context
         assert context["launch_authorized"] is False and "preflight_members" not in aggregate
         assert sum(quote["preflight"]["deliverable_quote_statuses"]["ordinary"].values())==1
+        assert sum(quote["preflight"]["deliverable_quote_reasons"]["ordinary"].values())==1
+        reward=quote["preflight"]["deliverable_reward_exposure"]["ordinary"]
+        assert reward["known_requests"]+reward["unknown_requests"]==1,reward
+        assert quote["preflight"]["deliverable_reward_exposure"]["prospective"] is None
+
         assert quote["price_comparison"]==dict(lower_price=2,equal_price=0,higher_price=0,unknown_comparison=0,
             paired_ordinary_total_toman=120,paired_prospective_total_toman=60),quote
         assert quote["ordinary_units"]["volume_bytes"]["purchased_total"]==4294967296,quote
