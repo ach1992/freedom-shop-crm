@@ -18,10 +18,6 @@ function growthOwnerOverviewNumber(mixed $value): ?int {
     try {return growthUInt($value);}
     catch (Throwable) {return null;}
 }
-function growthOwnerOverviewFormat(int|string|null $value): string {
-    return $value===null?'<span class="unknown">Not available</span>':
-        growthOwnerEscape(preg_replace('/\B(?=(\d{3})+(?!\d))/',',',(string)$value));
-}
 function growthOwnerOverviewTime(mixed $value): string {
     return growthOwnerDisplayValue($value,'source_cutoff');
 }
@@ -54,9 +50,7 @@ function growthOwnerOverviewKpi(string $label,?string $icon,array $aggregate,int
     [$value,$known]=$aggregate;
     $partial=$known<$expected;
     $caption=$value===null?'No comparable retained evidence':($partial?'Known subtotal · ':'').$known.' of '.$expected.' sources';
-    return '<article class="overview-kpi"><div class="overview-kpi-label"><h2>'.growthOwnerEscape($label).'</h2>'.
-        ($icon===null?'':growthOwnerIcon($icon)).'</div><strong class="overview-number">'.growthOwnerOverviewFormat($value).'</strong>'.
-        '<small class="'.($partial?'coverage-warning':'muted').'">'.growthOwnerEscape($caption).'</small><p class="muted">'.growthOwnerEscape($description).'</p></article>';
+    return growthOwnerMetricCard($label,$icon,growthOwnerFormatNumber($value),$caption,$description,$partial);
 }
 function growthOwnerOverviewFreshness(array $row): string {
     $state=(string)($row['freshness']??'unverified');
@@ -148,14 +142,14 @@ function growthOwnerOverviewSales(array $rows,?string $selected): string {
     $html='<section class="overview-panel sales-panel"><div class="panel-heading"><div><h2>Retained service net by route</h2><p class="muted">Last 30 days per source cutoff · Toman</p></div>'.
         growthOwnerLink('Explore reports',array_filter(['view'=>'analytics','instance'=>$selected],static fn($v)=>$v!==null)).'</div>';
     if (!$rows) return $html.'<p class="muted">No retained evidence to compare.</p></section>';
-    $html.='<p class="chart-scale muted">'.($known===0?'No comparable returned values.':($max===0?'All comparable returned values are zero.':'Common scale: 0 to '.growthOwnerOverviewFormat($max).' Toman for comparable returned values.')).'</p>';
+    $html.='<p class="chart-scale muted">'.($known===0?'No comparable returned values.':($max===0?'All comparable returned values are zero.':'Common scale: 0 to '.growthOwnerFormatNumber($max).' Toman for comparable returned values.')).'</p>';
     foreach ($routes as $key=>$label) {
         $html.='<div class="route-group"><h3>'.growthOwnerEscape($label).'</h3>';
         foreach ($rows as $id=>$row) {
             $value=growthOwnerOverviewNumber(growthOwnerOverviewTotals($row)[$key]??null);
             $comparable=($row['snapshot_semantics_current']??null)===true;
             $html.='<div class="overview-bar-row"><span class="bar-label">'.growthOwnerEscape($row['name']??$id).'<small class="muted">'.growthOwnerEscape($id).'</small></span>'.
-                growthOwnerOverviewBar($comparable?$value:null,$max).'<strong>'.growthOwnerOverviewFormat($value).(!$comparable&&$value!==null?'<small class="muted">Previous / unverified definition</small>':'').'</strong></div>';
+                growthOwnerOverviewBar($comparable?$value:null,$max).'<strong>'.growthOwnerFormatNumber($value).(!$comparable&&$value!==null?'<small class="muted">Previous / unverified definition</small>':'').'</strong></div>';
         }
         $html.='</div>';
     }
@@ -182,7 +176,7 @@ function growthOwnerOverviewSignals(?array $result,?string $failure,int $expecte
     if (!$rows) return $html.'<p class="muted">No retained audience counts are available.</p></section>';
     foreach ($items as [$label,$value,$known]) {
         $html.='<div class="signal-row"><div><strong>'.growthOwnerEscape($label).'</strong><small class="'.($known<$expected?'coverage-warning':'muted').'">'.
-            growthOwnerEscape($value===null?'No comparable retained evidence':($known<$expected?'Known subtotal · ':'').$known.' of '.$expected.' sources').'</small></div><strong>'.growthOwnerOverviewFormat($value).'</strong>'.
+            growthOwnerEscape($value===null?'No comparable retained evidence':($known<$expected?'Known subtotal · ':'').$known.' of '.$expected.' sources').'</small></div><strong>'.growthOwnerFormatNumber($value).'</strong>'.
             growthOwnerOverviewBar($value,$max).'</div>';
     }
     $html.='<p class="chart-note muted">Counts can overlap. Local preview flags are not consent, send eligibility or unique people.</p><details><summary>Preview source cutoffs and exact evidence</summary><ul class="source-list">';
@@ -203,7 +197,7 @@ function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $se
     $coverage=[];
     foreach (['unknown_event_date_accounts'=>'Accounts with unknown event dates','unknown_native_sale_events'=>'Unknown Native sale events','unresolved_accounts'=>'Accounts with unresolved markers'] as $key=>$label) {
         [$value,$known]=growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,[$key]));
-        $coverage[]='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerOverviewFormat($value).'</strong><small class="muted">'.growthOwnerEscape($known.' of '.$expected.' sources').'</small></li>';
+        $coverage[]='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerFormatNumber($value).'</strong><small class="muted">'.growthOwnerEscape($known.' of '.$expected.' sources').'</small></li>';
     }
     $html.='<div class="overview-split">'.growthOwnerOverviewSales($rows,$selected).growthOwnerOverviewSignals($segments,$segmentError,$expected,$selected).'</div>';
     $html.='<div class="overview-split overview-secondary"><section class="overview-panel"><div class="panel-heading"><div><h2>Instance health</h2><p class="muted">Latest retained snapshot · not a live provider check</p></div>'.
@@ -213,9 +207,9 @@ function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $se
     foreach ($rows as $id=>$row) {
         $html.='<div class="overview-source-block"><h3>'.growthOwnerOverviewSourceName($id,$row).'</h3><p class="muted">Source cutoff: '.growthOwnerOverviewTime($row['source_cutoff']??null).' · '.growthOwnerOverviewFreshness($row).'</p><ul class="coverage-list">';
         foreach ($definitions as [$label,$icon,$keys,$caption])
-            $html.='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerOverviewFormat(growthOwnerOverviewMetric($row,$keys)).'</strong></li>';
+            $html.='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerFormatNumber(growthOwnerOverviewMetric($row,$keys)).'</strong></li>';
         foreach (['unknown_event_date_accounts'=>'Accounts with unknown event dates','unknown_native_sale_events'=>'Unknown Native sale events','unresolved_accounts'=>'Accounts with unresolved markers'] as $key=>$label)
-            $html.='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerOverviewFormat(growthOwnerOverviewMetric($row,[$key])).'</strong></li>';
+            $html.='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerFormatNumber(growthOwnerOverviewMetric($row,[$key])).'</strong></li>';
         $html.='</ul></div>';
     }
     $html.='</details></section></div>';
@@ -237,8 +231,8 @@ function growthOwnerOverviewAudience(array $rows): string {
         foreach ($segments as $id=>$count) {
             $count=(array)$count;
             $html.='<tr><th scope="row">'.growthOwnerEscape(growthOwnerOverviewSegmentLabels()[$id]??growthOwnerLabel((string)$id)).'</th><td>'.
-                growthOwnerOverviewFormat(growthOwnerOverviewNumber($count['matched']??null)).'</td><td>'.
-                growthOwnerOverviewFormat(growthOwnerOverviewNumber($count['permitted_by_local_flags']??null)).'</td></tr>';
+                growthOwnerFormatNumber(growthOwnerOverviewNumber($count['matched']??null)).'</td><td>'.
+                growthOwnerFormatNumber(growthOwnerOverviewNumber($count['permitted_by_local_flags']??null)).'</td></tr>';
         }
         $html.='</tbody></table></div></div>';
     }
@@ -263,7 +257,7 @@ function growthOwnerOverviewReview(array $rows): string {
         $counts=(array)($report['signal_counts']??[]);
         if ($counts) {
             $html.='<h3>Advisory signal counts</h3><ul class="coverage-list">';
-            foreach ($counts as $key=>$count) $html.='<li><span>'.growthOwnerEscape(growthOwnerLabel((string)$key)).'</span><strong>'.growthOwnerOverviewFormat(growthOwnerOverviewNumber($count)).'</strong></li>';
+            foreach ($counts as $key=>$count) $html.='<li><span>'.growthOwnerEscape(growthOwnerLabel((string)$key)).'</span><strong>'.growthOwnerFormatNumber(growthOwnerOverviewNumber($count)).'</strong></li>';
             $html.='</ul><p class="muted">Signals may overlap and are not eligible audiences.</p>';
         }
         $html.=growthOwnerDetails('Exact retained review evidence',$report).'</section>';

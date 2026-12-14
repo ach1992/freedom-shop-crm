@@ -9,6 +9,7 @@ require_once __DIR__.'/owner_icons.php';
 require_once __DIR__.'/owner_forms.php';
 require_once __DIR__.'/owner_workspace.php';
 require_once __DIR__.'/owner_overview.php';
+require_once __DIR__.'/owner_customers.php';
 
 // Keep the dispatcher's typed JSON objects intact in technical records.
 // Only cast individual presentation envelopes when accessing their fields.
@@ -34,6 +35,8 @@ function growthOwnerRoute(array $q): array {
         $view='overview';
     $out=['view'=>$view];
     foreach (['instance','operation_id','plan_id','customer_id','section','search','mode','state','kind','after_operation_id','after_plan_id','command','subaction','method','variant','return_view','return_search','return_mode','return_state','return_kind','return_after_operation_id','return_after_plan_id'] as $key)
+        if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
+    if ($view==='customers') foreach (['customer_query','customer_limit','return_customer_query','return_customer_instance'] as $key)
         if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
     return $out;
 }
@@ -78,6 +81,17 @@ function growthOwnerJson(mixed $value): string {
 }
 function growthOwnerDetails(string $label,mixed $value,bool $open=false): string {
     return '<details'.($open?' open':'').'><summary>'.growthOwnerEscape($label).'</summary><pre>'.growthOwnerJson($value).'</pre></details>';
+}
+// Shared exact-number and metric-card presentation primitives.
+function growthOwnerFormatNumber(int|string|null $value): string {
+    return $value===null?'<span class="unknown">Not available</span>':
+        growthOwnerEscape(preg_replace('/\B(?=(\d{3})+(?!\d))/',',',(string)$value));
+}
+function growthOwnerMetricCard(string $label,?string $icon,string $formatted,?string $caption,string $description,bool $attention=false): string {
+    return '<article class="overview-kpi"><div class="overview-kpi-label"><h2>'.growthOwnerEscape($label).'</h2>'.
+        ($icon===null?'':growthOwnerIcon($icon)).'</div><strong class="overview-number">'.$formatted.'</strong>'.
+        ($caption===null?'':'<small class="'.($attention?'coverage-warning':'muted').'">'.growthOwnerEscape($caption).'</small>').
+        '<p class="muted">'.growthOwnerEscape($description).'</p></article>';
 }
 function growthOwnerFacts(mixed $value): string {
     if ($value===null) return '<span class="muted">Not available</span>';

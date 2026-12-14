@@ -8,10 +8,7 @@ import uuid
 from urllib.parse import urlencode
 
 
-def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,crm,api_request,scheduled):
-    original=copy.deepcopy(cfg)
-    def save(c):
-        config.write_text(json.dumps(c))
+def owner_fixture_web(work,env,app):
     def web(route=None,form=None,cookie=None,https=True,status=200):
         query=urlencode(route or {})
         uri="/owner.php"+("?" + query if query else "")
@@ -30,6 +27,14 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         assert headers.get("Content-Type")=="text/html; charset=utf-8",headers
         assert "fixture-only" not in raw and "synthetic-api-token-only" not in raw
         return headers,body
+    return web
+
+
+def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,crm,api_request,scheduled):
+    original=copy.deepcopy(cfg)
+    def save(c):
+        config.write_text(json.dumps(c))
+    web=owner_fixture_web(work,env,app)
     def csrf(body):
         return re.search(r'name="csrf" value="([a-f0-9]{64})"',body).group(1)
     def proposal():
@@ -282,20 +287,8 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             match=re.search(r'<summary>Response JSON</summary><pre>(.*?)</pre>',body,re.S)
             assert match,body[-3000:]
             return json.loads(unescape(match.group(1))),body
-        customers_route=dict(view="customers",command="customers")
-        customer_query={"filters":{"min_spend_toman":0},"limit":1}
-        observed,body=workspace_result(customers_route,[("ws[filters][min_spend_toman]","0"),("ws[limit]","1")])
-        assert observed["ok"] and observed["instances"]["fixture"]["page"]["rows"],observed
-        assert "Retained service net (Toman)" in body and "Next page" in body,body[-3000:]
-        assert "customer_id=" in body and "Response JSON" in body
-        # A malformed typed input is not discarded or converted to a different
-        # value; keep it in the submitted field for repair.
-        _,invalid=web(customers_route,dict(web_action="run_workspace",form_complete="1",csrf=token,instance="fixture",
-                                           **{"ws[limit]":"broken"}),cookie)
-        assert "invalid_json" in invalid and 'value="broken"' in invalid
-        profile,body=workspace_result(dict(view="customers",command="customer"),
-            [("ws[customer_id]","1001"),("ws[section]",'"profile"')])
-        assert profile["ok"] and "customer" in profile["instances"]["fixture"]
+        from qualify_owner_customers import qualify_customer_views
+        qualify_customer_views(web,cookie,token,api_request,cfg,save)
         now=int(time.time())
         analytics_query=dict(dataset="purchase_events",mode="aggregate",start=now-30*86400,end_exclusive=now+1,
                              group_by=["route"],metrics=["positive_events","net_toman"])
@@ -400,6 +393,8 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         assert "Sign in" in web(route,cookie=cookie)[1]
         from qualify_owner_browser import qualify_owner_browser
         qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        from qualify_owner_customers import qualify_customer_browser
+        qualify_customer_browser(work,env,app)
         assert before==(source_digest(),peer_digest())
         from qualify_owner_browser import qualify_owner_draft_browser
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_request,sql,source_digest,peer_digest)

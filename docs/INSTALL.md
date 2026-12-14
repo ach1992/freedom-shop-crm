@@ -69,13 +69,22 @@ and exact response JSON. Retained service net is dated positive service evidence
 after recorded refunds, not complete accounting revenue or profit. Source
 windows can differ. Audience preview counts may overlap and do not establish
 consent or delivery eligibility. The sidebar can collapse on wide screens and
-opens as a drawer on narrow screens; appearance supports light, dark and system. Customer links are scoped to
-the actual instance and customer ID. Tables and charts use the returned evidence,
-not estimated or invented totals; the report builder retains pagination and exact
+opens as a drawer on narrow screens; appearance supports light, dark and system.
+Customers loads source-scoped lists through Apply filters, with exact numeric ID
+lookup, combined filters, per-source counts and paging. Customer 360 keeps the
+selected instance and numeric identity explicit; Back to customers restores the
+originating filter and page request, which observes a new source snapshot.
+Profile milestones come from actual retained profile dates, not a fabricated
+event history. History, Orders, Payments, Operations, Campaigns, Attributions,
+Wallet and Promotions have dedicated section tables, with additional evidence
+and the original response JSON available. Peer ID matches are not person
+deduplication. Local order and marketing flags do not establish live provider
+entitlement or consent. Tables and charts use the returned evidence, not
+estimated or invented totals; the report builder retains pagination and exact
 result continuity where the API supports it. All responses remain available as
 JSON. The common guided forms support nested fields, repeated requests, selection
 lists and ordinary Native audience predicates, including compound ALL/ANY
-conditions and rich activity/subscription/promotion/delivery facts. Successful requests show results
+conditions and rich activity/subscription/promotion/delivery facts. Other guided workspace requests show results
 with the submitted controls collapsed but available for adjustment. Native
 campaign lists expose the actual list continuation, record inspection and
 working-definition preparation. The returned draft identity and retained terms

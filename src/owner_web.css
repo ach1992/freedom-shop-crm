@@ -209,12 +209,6 @@ section,.panel,details,.table-wrap,.reference-field { min-inline-size: 0; max-in
 .variant-fields .field-grid { margin: 0; }
 .repeat-item { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: .9rem; margin-block: .6rem; }
 .repeat-item .field-grid { margin-block-start: 0; }
-.overview-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; margin-block: .8rem; }
-.overview-metrics>div { border: 1px solid var(--line); border-radius: 8px; padding: .7rem; min-inline-size: 0; }
-.overview-metrics small { display: block; color: var(--muted); font-size: .79rem; }
-.overview-metrics strong { display: block; margin-block-start: .35rem; font-size: 1.1rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.profile-summary { margin-block: .8rem 1.2rem; }
-@media(max-width:520px) { .overview-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 
 .workspace-request { padding: 1.15rem 1.3rem; }
 .workspace-request>summary { display: flex; align-items: center; justify-content: space-between; gap: .8rem; font-size: 1rem; font-weight: 680; list-style: none; }
@@ -351,4 +345,78 @@ textarea.plain-text { font-family: inherit; }
   .overview-bar-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: .3rem .5rem; }
   .overview-bar-row .overview-bar,.overview-bar-row .bar-unavailable { grid-column: 1/-1; grid-row: 2; }
   .signal-row>strong { max-inline-size: 8rem; }
+}
+
+
+/* Customer discovery and account-scoped evidence. Extend the established
+   workspace surfaces rather than introduce another navigation or visual system. */
+.customer-explorer-grid,.customer-profile-grid { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); gap: .9rem; align-items: start; margin-block: 1rem; }
+.customer-explorer-grid { grid-template-areas: "lookup filters" "records filters"; grid-template-rows: auto 1fr; }
+.customer-lookup { grid-area: lookup; }
+.customer-filters { grid-area: filters; }
+.customer-results { grid-area: records; }
+.customer-explorer-grid>.customer-panel,.customer-profile-grid>.customer-panel { margin: 0; }
+.customer-panel { padding: 1.15rem 1.25rem; }
+.customer-panel h2 { margin-block-end: .35rem; }
+.customer-lookup-form { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.customer-lookup-form label { flex: 1 1 9rem; margin: 0; min-inline-size: 0; font-size: .85rem; }
+.customer-lookup-form label:nth-of-type(2) { flex-grow: 2; }
+.customer-lookup-form button { gap: .4rem; }
+.customer-filters>p { font-size: .86rem; }
+.customer-filters .field-grid { gap: .65rem .75rem; margin-block: .6rem; }
+.customer-filters .field-grid>.field:first-child:last-child { grid-column: 1/-1; }
+.customer-filters label { font-size: .85rem; }
+.customer-filters .customer-list-filter { margin-block: .65rem; }
+.customer-filters .customer-list-filter label { margin-block: 0 .35rem; }
+.customer-more-filters { background: var(--surface-2); padding: .65rem .75rem; }
+.customer-more-filters .field-grid { grid-template-columns: minmax(0,1fr); }
+.customer-source { margin-block: .9rem 0; padding-block-end: .8rem; border-block-end: 0; }
+.customer-source+.customer-source { border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+.customer-source .panel-heading { align-items: center; flex-wrap: wrap; }
+.customer-source h3 { margin: 0 0 .25rem; }
+.customer-source .panel-heading p { font-size: .83rem; }
+.customer-count { text-align: end; }
+.customer-count strong { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.customer-count small { color: var(--muted); }
+.customer-table table { min-inline-size: 39rem; font-size: .86rem; }
+.customer-table th,.customer-table td { padding: .65rem .7rem; }
+.customer-table tbody th { background: var(--surface); color: var(--text); font-size: inherit; font-weight: 650; }
+.customer-table tbody th>a { white-space: nowrap; }
+.customer-table .state-pill { white-space: nowrap; max-inline-size: none; }
+.customer-table th:nth-child(2),.customer-table td:nth-child(2) { min-inline-size: 8rem; }
+.customer-table td details { min-inline-size: 8rem; }
+.customer-history-table table { min-inline-size: 48rem; }
+.customer-back { margin-block: 0 .9rem; font-size: .9rem; font-weight: 650; }
+.customer-back a { text-decoration: none; }
+.customer-profile-heading { align-items: center; flex-wrap: wrap; }
+.customer-profile-heading>div:first-child { min-inline-size: 0; }
+.customer-profile-state { text-align: end; }
+.customer-profile-state>small:first-child { display: block; margin-block-end: .3rem; }
+.customer-unit { font-size: .82rem; font-weight: 500; letter-spacing: normal; }
+.customer-kpis .overview-kpi { min-block-size: 7rem; }
+.customer-section-tabs { gap: .2rem; }
+.customer-facts { margin-block: .9rem; align-items: baseline; }
+.customer-facts dd { font-weight: 550; }
+.customer-timeline { list-style: none; padding: 0 0 0 .85rem; margin: 1rem 0; border-inline-start: 2px solid var(--line); }
+.customer-timeline li { position: relative; padding: .15rem 0 .85rem .6rem; overflow-wrap: anywhere; }
+.customer-timeline li:last-child { padding-block-end: .1rem; }
+.customer-timeline li::before { content: ""; position: absolute; inset-inline-start: -1.17rem; inset-block-start: .45rem; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+.customer-timeline strong,.customer-timeline small { display: block; }
+.customer-timeline small { color: var(--muted); margin-block-start: .25rem; }
+@media(max-width: 1200px) {
+  .customer-explorer-grid { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); }
+  .customer-filters .field-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media(max-width: 1050px) {
+  .customer-explorer-grid,.customer-profile-grid { grid-template-columns: minmax(0,1fr); }
+  .customer-explorer-grid { grid-template-areas: "lookup" "filters" "records"; grid-template-rows: auto; }
+  .customer-filters .field-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media(max-width: 520px) {
+  .customer-panel { padding: 1rem; }
+  .customer-lookup-form,.customer-lookup-form label { display: block; inline-size: 100%; }
+  .customer-lookup-form label { margin-block-end: .6rem; }
+  .customer-lookup-form button { inline-size: 100%; }
+  .customer-filters .field-grid { grid-template-columns: minmax(0,1fr); }
+  .customer-profile-state { text-align: start; }
 }
