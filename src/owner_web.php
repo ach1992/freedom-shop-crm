@@ -13,6 +13,7 @@ require_once __DIR__.'/owner_overview.php';
 require_once __DIR__.'/owner_customers.php';
 require_once __DIR__.'/owner_campaigns.php';
 require_once __DIR__.'/owner_analytics.php';
+require_once __DIR__.'/owner_settings.php';
 
 // Keep the dispatcher's typed JSON objects intact in technical records.
 // Only cast individual presentation envelopes when accessing their fields.
@@ -388,91 +389,6 @@ function growthOwnerResult(?array $result): string {
     }
     return $html.growthOwnerDetails('Response JSON',$result,true).'</section>';
 }
-function growthOwnerSettings(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
-    $data=['username'=>$principal['name'],'capabilities'=>$principal['capabilities'],'instances'=>[]];
-    foreach ($principal['instances'] as $key=>$binding)
-        $data['instances'][$key]=['name'=>$config['instances'][$key]['name'],'native_coordination'=>$binding!==[]&&in_array('coordinate',$principal['capabilities'],true)];
-    $root=dirname(__DIR__);
-    // A real authenticated request running after the activation gate is
-    // the Owner-panel readback; the same dispatcher supplies status health.
-    $op=growthUpdateOperation($root);
-    if (($op['phase']??null)==='awaiting_web'&&growthRun($config,'status')['ok'])
-        growthUpdateRecordWeb($root,$config,'owner');
-    return '<h1>Settings</h1><section><h2>Owner session</h2>'.growthOwnerFacts($data).'</section>'.
-        growthOwnerUpdateSection($root,$config,$principal,$route,$csrf,$outcome);
-}
-function growthOwnerUpdateSection(string $root,array $config,array $principal,array $route,string $csrf,
-    ?array $outcome=null,bool $maintenance=false): string {
-    $html='<section><h2>Updates</h2>';
-    $allowed=in_array('maintain',$principal['capabilities'],true);
-    try {
-        $op=growthUpdateOperation($root);$view=growthUpdateOperationView($root);
-        if (!$maintenance) {
-            $installed=$outcome['installed']??growthUpdateInstalled($root,$config);
-            $html.='<p><strong>'.growthOwnerEscape(growthOwnerLabel($installed['state'])).'</strong></p>';
-            if ($installed['state']==='unadopted')
-                $html.='<p class="muted">No verified installed identity. Use the documented one-time local adoption before managed updates.</p>';
-            else {
-                $html.=growthOwnerFacts(array_intersect_key($installed,array_flip(['provenance','version','commit','runtime_sha256','adopted_at'])));
-                if (isset($installed['error'])) $html.=growthOwnerNotice($installed['error']['code'],true);
-                $html.=growthOwnerDetails('Installed verification',$installed);
-            }
-        } else {
-            $installed=null;
-            if ($view['maintenance_pending']??false)
-                $html.=growthOwnerNotice('CRM writers are drained during activation or recovery.');
-            else $html.=growthOwnerNotice('Serving verification is not yet available.',true);
-        }
-        $active=$op!==null&&!growthUpdateTerminal($op);
-        if ($view!==null) {
-            $phase=$view['phase'];
-            $label=match($phase) {
-                'queued'=>'Queued','download'=>'Download and verify','staged'=>'Prepare','preparing'=>'Prepare',
-                'prepared'=>'Prepared','migrating'=>'Migrate','migrated'=>'Migrated','activating'=>'Activate',
-                'activated'=>'Verify installed runtime','awaiting_web'=>'Verify serving runtime',
-                'rolling_back','rollback_activated'=>'Recover previous runtime','rolled_back'=>'Recovered previous runtime',
-                'complete'=>'Update verified',default=>growthOwnerLabel($phase)
-            };
-            $html.='<h3>Update '.growthOwnerEscape($view['version']).'</h3>'.
-                '<p role="status"><strong>'.growthOwnerEscape($label).'</strong>'.
-                ($view['running']?' — Worker running':'').'</p>'.
-                growthOwnerFacts(array_intersect_key($view,array_flip(['id','updated_at','maintenance_pending'])));
-            if ($view['error']!==null) $html.=growthOwnerNotice($view['error']['code'],true).growthOwnerDetails('Diagnostic',$view['error']);
-            if ($view['cli_verified']!==null) $html.='<p>CLI runtime verified.</p>';
-            if ($view['web_verified']!==null) $html.='<p>HTTP serving runtime verified.</p>';
-            if ($active) {
-                $html.='<p>'.growthOwnerLink('Refresh progress',['view'=>'settings']).'</p>';
-                if ($allowed&&!$view['running']) {
-                    if (!in_array($phase,['rolling_back','rollback_activated'],true))
-                        $html.=growthOwnerPostStart($route,$csrf,'continue_update').
-                            growthOwnerHidden(['update_id'=>$view['id']]).'<button>Continue update</button></form>';
-                    if (growthUpdateCanRollback($root,$config,$op))
-                        $html.=growthOwnerPostStart($route,$csrf,'rollback_update').
-                            growthOwnerHidden(['update_id'=>$view['id']]).'<button class="secondary">'.
-                            (growthUpdateUnapplied($root,$config,$op)?'Discard unapplied update':'Recover previous runtime').'</button></form>';
-                }
-                if ($phase==='awaiting_web') $html.='<p class="muted">Activation completed. Refresh to verify this serving runtime.</p>';
-            }
-        }
-        if (!$active&&!$maintenance) {
-            if ($outcome!==null&&array_key_exists('available',$outcome)) {
-                $available=$outcome['available'];
-                if ($available===null) $html.=growthOwnerNotice('No newer published Stable release is available.');
-                else {
-                    $html.='<h3>Available Stable '.growthOwnerEscape($available['version']).'</h3><p class="value">'.
-                        growthOwnerEscape($available['notes']).'</p>';
-                    if ($allowed&&($installed['verified']??false))
-                        $html.=growthOwnerPostStart($route,$csrf,'start_update').
-                            growthOwnerHidden(['release_id'=>$available['release_id'],'selection_sha256'=>$available['selection_sha256']]).
-                            '<p class="muted">The selected release is verified before activation. CRM writers pause only for migration and replacement.</p>'.
-                            '<button>Update</button></form>';
-                }
-            }
-            $html.=growthOwnerPostStart($route,$csrf,'check_updates').'<button class="secondary">Check for updates</button></form>';
-        }
-    } catch(Throwable $e) {$html.=growthOwnerNotice(growthError($e,'update_status')['code'],true);}
-    return $html.'</section>';
-}
 function growthOwnerUpdateAction(string $root,array $config,array $principal,array $post,bool $maintenance=false): ?array {
     $action=$post['web_action']??null;
     if ($action==='check_updates'&&!$maintenance) return growthUpdateCheck($root,$config);
@@ -530,9 +446,9 @@ function growthOwnerWebAction(array $config,array $principal,array $route,array 
 }
 function growthOwnerStateBadge(string $state): string {
     $tone=match($state) {
-        'crm_committed','native_committed','completed','success'=>'success',
-        'ready','prepared','in_progress','executing'=>'active',
-        'failed','uncertain','review_required','dependency_pending','input_required'=>'attention',
+        'crm_committed','native_committed','completed','success','verified','authorized','complete','rolled_back'=>'success',
+        'ready','prepared','in_progress','executing','update_available'=>'active',
+        'failed','uncertain','review_required','dependency_pending','input_required','attention_required','unverified','unadopted'=>'attention',
         default=>'neutral'
     };
     return '<span class="state-pill '.$tone.'">'.growthOwnerEscape(growthOwnerLabel($state)).'</span>';
@@ -561,7 +477,7 @@ function growthOwnerNavigation(array $route): string {
     foreach (growthOwnerNavGroups() as $group=>$links) {
         $html.='<div class="nav-group"><p class="nav-label">'.growthOwnerEscape($group).'</p>';
         foreach ($links as $view=>$label) {
-            $target=$view==='plans'?['view'=>'inbox','kind'=>'plans']:['view'=>$view];
+            $target=match($view) {'plans'=>['view'=>'inbox','kind'=>'plans'],'settings'=>['view'=>'settings','section'=>'account'],default=>['view'=>$view]};
             $html.='<a'.($active===$view?' aria-current="page"':'').' href="'.growthOwnerEscape(growthOwnerHref($target)).'" title="'.growthOwnerEscape($label).'">'.growthOwnerIcon($view).'<span>'.growthOwnerEscape($label).'</span></a>';
         }
         $html.='</div>';
@@ -579,7 +495,7 @@ function growthOwnerRender(string $content,?array $principal,string $csrf,array 
             growthOwnerBreadcrumb($route).'</div><div class="account">'.
             '<div class="theme-switch" data-theme-controls hidden><button type="button" class="icon-button" data-theme-toggle aria-label="Switch appearance" title="Switch appearance"><span data-theme-icon="light">'.growthOwnerIcon('moon').'</span><span data-theme-icon="dark" hidden>'.growthOwnerIcon('sun').'</span></button>'.
             '<details class="theme-options"><summary class="icon-button" aria-label="Appearance options" title="Appearance options">'.growthOwnerIcon('chevron-down').'</summary><label class="theme-control">Theme<select data-theme-select aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></details></div>'.
-            '<a class="icon-button account-button" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'settings'])).'" aria-label="Account settings" title="'.growthOwnerEscape('Account settings · '.$principal['name']).'">'.growthOwnerIcon('account').'</a>'.
+            '<a class="icon-button account-button" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'settings','section'=>'account'])).'" aria-label="Account settings" title="'.growthOwnerEscape('Account settings · '.$principal['name']).'">'.growthOwnerIcon('account').'</a>'.
             growthOwnerPostStart($route,$csrf,'logout').'<button class="icon-button" aria-label="Sign out" title="Sign out">'.growthOwnerIcon('logout').'</button></form></div></div></header>'.
             growthOwnerNavigation($route).'<div class="nav-overlay" data-nav-overlay hidden></div>'.
             '<main id="main-content" tabindex="-1">'.$content.'</main></div>';

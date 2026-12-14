@@ -149,7 +149,7 @@ Playwright and Chromium test runtime in the documented Agent-style directory
 layout, set `CRM_BROWSER_RUNTIME` to that directory when running
 `python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
 This optional browser test adds no application dependency.
-The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
+Settings separates Account & access, Appearance and Updates. Account and instance permissions remain installation-owned. The Appearance choices share the existing browser-local theme preference with the header. The direct Settings URL continues to open Updates; explicit Settings tabs preserve their own links. Release notes use a safe text/heading/list/HTTPS-link presentation with the original notes available, and update progress and recovery controls reflect actual updater phases, verified identities and current permission. The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
 
 ### Initialize the independent database
 
