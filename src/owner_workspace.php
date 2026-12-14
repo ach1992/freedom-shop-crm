@@ -54,7 +54,7 @@ function growthOwnerWorkspaceRequest(array $route,array $post): array {
     [$descriptor,$schema,$method]=growthOwnerWorkspaceSchema($route,$command);
     return growthOwnerFormRequest($command,$method,$schema,$post,'ws');
 }
-function growthOwnerWorkspaceForm(array $config,array $principal,array $route,string $csrf,?array $request,array $submitted,bool $collapsed=false,array $extraFields=[]): string {
+function growthOwnerWorkspaceForm(array $config,array $principal,array $route,string $csrf,?array $request,array $submitted,bool $collapsed=false,array $extraFields=[],array $presentation=[]): string {
     $command=growthOwnerWorkspaceCommand($route);
     [$descriptor,$schema,$method,$route,$variants]=growthOwnerWorkspaceSchema($route,$command);
     $route['command']=$command;
@@ -117,6 +117,18 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
             '<div><small>Working operation reference</small><span class="reference">'.growthOwnerEscape($values['operation_id']??'Not supplied').'</span></div></div>'.
             growthOwnerHidden(['instance'=>$instance]);
         $fields=(array)$schema['properties'];
+        if (isset($presentation['stage_template'])) $values['draft']['_stage_template']=growthJson($presentation['stage_template']);
+        // The copy fingerprint and key map travel unchanged through the
+        // ordinary durable preview form, never a separate execution path.
+        if (isset($presentation['copy_source'])) $values['copy_source']=['_exact_json'=>growthJson($presentation['copy_source'])];
+        if (isset($values['copy_source']['_exact_json'])) {
+            $html.=growthOwnerHidden(['ws[copy_source][_exact_json]'=>$values['copy_source']['_exact_json']]);
+            unset($fields['copy_source']);
+            $fields['action']['enum']=['save'];
+            $values['action']=growthJson('save');
+            $html.='<p class="muted">Copy as draft: save this independent definition before a separate activation. Remove unwanted stages here and resolve any missing prerequisites.</p>';
+        }
+
         foreach (['operation','operation_id','saved_key','saved_revision'] as $key) {
             if (is_string($values[$key]??null)) {
                 $html.=growthOwnerHidden(['ws['.$key.']'=>$values[$key]]);

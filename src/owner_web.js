@@ -59,6 +59,8 @@
         const next = Number(repeat.dataset.next);
         const fragment = document.createElement('template');
         fragment.innerHTML = source.innerHTML.replaceAll(repeat.dataset.token, String(next));
+        const key = fragment.content.querySelector('[data-stage-key]');
+        if (key) key.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
         items.append(fragment.content);
         repeat.dataset.next = String(next + 1);
         items.lastElementChild?.querySelector('select,input,textarea,button')?.focus();

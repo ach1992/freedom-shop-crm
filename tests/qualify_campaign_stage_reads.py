@@ -1,6 +1,7 @@
 """Actual linked-stage source/detail parity, using the owned Native fixture."""
 import copy
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -17,7 +18,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_digest, native_result):
     app = work / "stage-read-api"
     app.mkdir()
-    shutil.copy2(ROOT / "api.php", app / "api.php")
+    for name in ("api.php","owner.php"):
+        shutil.copy2(ROOT / name, app / name)
     shutil.copytree(ROOT / "src", app / "src")
     shutil.copytree(ROOT / "scripts", app / "scripts")
     (app / "config").mkdir(mode=0o700)
@@ -28,9 +30,18 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
     configure_principal(cfg, SECOND_ACTOR_TOKEN, "second", ("read", "coordinate"),
                         {"fixture": {"actor": 9001, "primary": 9001}})
 
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if runtime:
+        password_hash=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);","synthetic-owner-password"],text=True)
+        cfg["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,
+            capabilities=["read","maintain","coordinate"],instances={"fixture":{"actor":9002,"primary":9001}},
+            public_url="https://fixture.local/owner.php")
     config = app / "config/config.json"
     config.write_text(json.dumps(cfg))
     config.chmod(0o600)
+    if runtime:
+        init=r"require $argv[1].'/src/runtime_gate.php'; growthGateMaintenance($argv[1],['kind'=>'fixture_init'],fn()=>true);"
+        subprocess.run(["php","-r",init,str(app)],env=env,check=True,capture_output=True)
     supported = (pathlib.Path(payload["native"]) / "src/Broadcast/CampaignStages.php").is_file()
     if supported:
         p = subprocess.run(["php", str(ROOT / "tests/fixtures/native_operation_outcomes.php")],
@@ -112,6 +123,12 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
             result=ok(call(dict(q,action="execute",approval=p["approval"])))
             assert result["receipt"]["native_commit_acknowledged"],result
         peer_before=peer_digest()
+        if runtime:
+            from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+            source_before=source_digest()
+            with owner_browser_bridge(work,env,app) as base:
+                run_browser_fixture(runtime,"owner_stage_browser.cjs",base,json.dumps(dict(ids=ids,supported=supported)))
+            assert source_digest()==source_before and peer_digest()==peer_before
         if not supported:
             draft=prepare("campaign")["draft"]
             assert "stages" not in draft
