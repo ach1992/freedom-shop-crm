@@ -54,6 +54,7 @@ DOMAINS = {
     **{p: INTEL | PILOT for p in ("src/intelligence.php", "scripts/intelligence_queries.php")},
     **{p: PILOT for p in ("src/campaign_value.php", "scripts/read_pilot_outcomes.php",
         "tests/qualify_native_pilot_outcomes.py", "tests/qualify_growth_measurements.py",
+        "tests/qualify_growth_reward_measurement.py",
         "tests/qualify_growth_long_value.py", "src/campaign_journey_native.php", "tests/qualify_growth_journeys.py")},
     "src/planning.php": GROWTH | PILOT | COORD,
     "scripts/prepare_planning_policy.py": {"unit:planning_policy"},

@@ -3,7 +3,7 @@
 Reuse AChBot's owned, socket-only MariaDB fixture and canonical schema. All
 identities and ledger facts below are synthetic; the adapter runs as SELECT-only
 with a synthetic baseInfo, never with production configuration or credentials.
-Usage: python3 tests/qualify_native_pilot_outcomes.py <source.zip>
+Usage: python3 tests/qualify_native_pilot_outcomes.py <source.zip> [--reward-measurement-only]
 """
 import hashlib
 import json
@@ -209,7 +209,7 @@ def qualify_ordinary_reports(work,env,native,db,crm_db,sql,crm_sql,start,operati
     print("PASS ordinary never-registered Native reports via full/read-only FPM and CLI: exact ACK/rejection/unknown, funded/completed/refund/net, measured zero vs missing/compacted, populated list and rule continuation, subprocess contract, unchanged source and CRM",flush=True)
 
 
-def run(archive):
+def run(archive, reward_measurement_only=False):
     with tempfile.TemporaryDirectory(prefix="ach-pilot-native-") as tmp:
         root=Path(tmp)
         with zipfile.ZipFile(archive) as z:
@@ -236,7 +236,12 @@ def run(archive):
             (source/"baseInfo.php").write_text(
                 "<?php $dbName=getenv('PILOT_FIXTURE_DB');$dbUserName='pilot_read';$dbPassword='fixture-only';")
             sql_command(work,env,"CREATE USER 'pilot_crm'@'localhost' IDENTIFIED BY 'fixture-only'")
-            for db in ("sample_alpha_db","sample_beta_db","synthetic_new_bot"):
+            reward_supported=(source/"src/Finance/ServiceRewards.php").is_file()
+            if reward_measurement_only and not reward_supported:
+                raise ValueError("reward measurement requires a reward-capable Native source")
+            databases=(["reward_measurement_fixture"] if reward_supported else [])
+            if not reward_measurement_only:databases.extend(["sample_alpha_db","sample_beta_db","synthetic_new_bot"])
+            for db in databases:
                 (source/"baseInfo.php").write_text("<?php $dbName="+repr(db)+";$dbUserName='pilot_read';$dbPassword='fixture-only';")
                 crm_db="growth_measure_"+db
                 sql_command(work,env,"CREATE DATABASE "+crm_db+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
@@ -246,6 +251,10 @@ def run(archive):
                 subprocess.run(cli+[db],input=schema,env=env,check=True,capture_output=True,timeout=40)
                 sql_command(work,env,"GRANT SELECT ON "+db+".* TO 'pilot_read'@'localhost'")
                 def sql(q):return sql_command(work,env,q,db)
+                if db=="reward_measurement_fixture":
+                    from qualify_growth_reward_measurement import qualify_reward_measurement
+                    qualify_reward_measurement(work,env,source,db,crm_db,sql,start,literal)
+                    continue
                 treatment=[101,102,103,104,105,106]; control=[201,202]
                 definition=dict(kind="all",conditions=[dict(kind="users",ids=treatment)])
                 snapshot=literal(dict(kind="segment",id=5,definition=definition))
@@ -449,9 +458,10 @@ def run(archive):
                 if db=="sample_alpha_db":
                     qualify_ordinary_reports(work,env,source,db,crm_db,sql,
                         lambda q:sql_command(work,env,q,crm_db),start,operation)
-        print("NATIVE_FIXTURE_PASS: two standalone fixture schemas plus arbitrary configured instance; isolated private socket and SELECT-only user")
+        if not reward_measurement_only:
+            print("NATIVE_FIXTURE_PASS: two standalone fixture schemas plus arbitrary configured instance; isolated private socket and SELECT-only user")
 
 
 if __name__=="__main__":
-    if len(sys.argv)!=2:raise SystemExit(__doc__)
-    run(Path(sys.argv[1]).resolve())
+    if len(sys.argv) not in (2,3) or len(sys.argv)==3 and sys.argv[2]!="--reward-measurement-only":raise SystemExit(__doc__)
+    run(Path(sys.argv[1]).resolve(),len(sys.argv)==3)
