@@ -8,11 +8,13 @@ declare(strict_types=1);
 const GROWTH_TRANSITION_ACTIONS=[
     'segment'=>['archive','restore'],'campaign'=>['enable','pause','end','archive'],
     'gift'=>['enable','pause','end','archive'],'topup'=>['enable','pause','end','archive'],
+    'reward'=>['enable','pause','end','archive'],
     'broadcast'=>['pause','resume','reapprove','end','archive'],'dispatch'=>['cancel'],'draft'=>['discard']
 ];
 function growthTransitionFacts(mysqli $db,array $ctx,array $q,int $now,bool $locked=false): array {
     $id=$q['id']??null;$mode=$q['mode'];$action=$q['transition'];$suffix=$locked?' FOR UPDATE':'';
     $actor=$ctx['actor']['actor'];$primary=$ctx['actor']['primary'];$dependencies=null;$definition=null;$purpose=null;$nativeExpected=null;
+    growthNativeRequireReward($db,$mode);
     $facts=null;$allowed=[];
     if ($mode==='segment') {
         $r=achbotSegmentAdminRecord($db,$id,$now,$locked);

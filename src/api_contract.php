@@ -120,7 +120,7 @@ function growthApiCommercialRequest(bool $template=false): array {
 }
 function growthApiCommercialSchemas(): array {
     $id=growthApiInteger(1);$num=growthApiInteger();
-    $scenario=growthApiObject(['mode'=>growthApiEnum(['campaign','coupon']),
+    $scenario=growthApiObject(['mode'=>growthApiEnum(['campaign','coupon','reward']),
         'rule_id'=>$id,'expected_revision'=>['type'=>'string'],'evaluation_at'=>$id,
         'terms'=>['type'=>'object','description'=>'Native prospective authoring terms: title, config, type, amount, min, cap, start, end, priority, remaining, limit; new coupon code or new-rule relative_duration where supported. Use Native draft/report terms.'],
         'prospective_group'=>growthApiAudienceDefinition()],['mode','terms']);
@@ -236,7 +236,7 @@ function growthApiCommands(): array {
         'review_status'=>['GET',false,'Read retained review, planned cadence and attempt state.'],
         'analytics'=>['GET',true,'Composable retained purchase evidence, observed sequences and operational records; discover datasets, dimensions, metrics and typed filters.'],
         'catalogue'=>['GET',false,'Current stored Native plan, category and server facts; not a checkout quote.'],
-        'commercial_quote'=>['GET',true,'Read-only Native commercial quote or prospective campaign/coupon simulation for exact requests or a dynamic audience.'],
+        'commercial_quote'=>['GET',true,'Read-only Native commercial quote or prospective campaign/coupon/service reward simulation for exact requests or a dynamic audience.'],
         'audience_preview'=>['GET',true,'Read-only Native proposed audience count, unknown membership, deliverability, group revisions and CRM protected-arm overlap; no saved group.']
     ] as $name=>[$method,$native,$description]) {
         $params=['command'=>['required'=>$name!=='status','schema'=>growthApiEnum([$name])]];
@@ -365,7 +365,7 @@ function growthApiOperationSchemas(): array {
     $str=['type'=>'string'];$id=growthApiInteger(1);$num=growthApiInteger();
     $opId=['type'=>'string','pattern'=>'^[a-f0-9]{32}$'];
     $approval=['type'=>'string','pattern'=>'^[a-f0-9]{64}$'];
-    $mode=growthApiEnum(['segment','campaign','coupon','gift','topup','broadcast']);
+    $mode=growthApiEnum(['segment','campaign','coupon','gift','topup','reward','broadcast']);
     $intent=['operation_id'=>$opId,'draft'=>['type'=>'object','description'=>'Complete Native definition returned by prepare; retain identity/revision fields.'],
         'action'=>growthApiEnum(['save','apply','activate']),'saved_key'=>$opId,'saved_revision'=>$opId,
         'copy_source'=>growthApiObject(['mode'=>growthApiEnum(['campaign','broadcast','dispatch']),'id'=>$id,
@@ -423,7 +423,7 @@ function growthApiOperationSchemas(): array {
             'stage_keys'=>growthApiList($opId)+['description'=>'Optional original campaign stage keys to include in a copy; omit for all.']])+
             ['description'=>'Supply mode and optional existing Native id, or saved_key for an open saved draft. For copies, preserve returned copy_source and use action=save before any separate activation.'],
         'list'=>['oneOf'=>[
-            $schema('list',['mode'=>growthApiEnum(['campaign','coupon','gift','topup']),'page'=>$id,
+            $schema('list',['mode'=>growthApiEnum(['campaign','coupon','gift','topup','reward']),'page'=>$id,
                 'search'=>$str,'archived'=>['type'=>'boolean']],['mode']),
             $schema('list',['mode'=>growthApiEnum(['segment','broadcast','dispatch']),'after'=>$num,
                 'search'=>$str,'archived'=>['type'=>'boolean']],['mode']),
@@ -466,7 +466,7 @@ function growthApiOperations(): array {
             'discover'=>'Use the same Bearer for capabilities, customer, catalogue, decision evidence, Native list/detail/report and authorized coordination. Inspect access.capabilities, access.instances and access.coordinate_instances before acting. For smaller discovery use GET capabilities query={"index":true}, then query={"command":"campaign_operations","operation":"report"}.',
             'select'=>'Send select with customer_ids, customers query, decision_intelligence query or reservation arm. Result selection is the handle; put it in segment draft.definition using segment_selection_definition. Counts/digest are not eligibility.',
             'plan'=>'Registry preview: kind, record_id, change, record (upsert only), fresh operation_id. Use registry_records. Allocation uses approved proposal, campaign_id, seed and treatment_basis_points. Execute by changing action to execute and adding preview.approval after explicit authorization.',
-            'author'=>'Prepare returns draft. Preserve its mode/id/revision and all fields; edit only intended Native terms. For new segment apply; new campaign/coupon/gift/topup/broadcast activate; existing edit apply; save stores a working draft only. For saved drafts send saved_key and saved_revision from prepare.',
+            'author'=>'Prepare returns draft. Preserve its mode/id/revision and all fields; edit only intended Native terms. For new segment apply; new campaign/coupon/gift/topup/reward/broadcast activate; existing edit apply; save stores a working draft only. For saved drafts send saved_key and saved_revision from prepare.',
             'promotion'=>'Use a named segment ID in draft.config.segments. Explicit schedule replacement uses schedule_changed=true, start/end epoch seconds. Preserve retained immutable fields. For service pricing use commercial_quote; sample is only for Wallet gift/recharge benefit arithmetic.',
             'broadcast'=>'Use group=seg_<segment id>, content type=text with text and text_html for text drafts; preserve other content fields. buttons can be [[{"kind":"buy","text":"View offer"}]]. Null schedule is immediate admission; scheduled mode schedule or condition uses start_at, period_seconds, grace_seconds, cooldown_seconds. Native owns eligibility and delivery.',
             'execute'=>'Send preview with draft, action, fresh random 32-hex operation_id. Check preview.scope, facts and approval; after explicit authorization resend unchanged except operation=execute and approval. Receipt id is Native object identity, not delivery. Use prepare(mode,id) to reread actual persisted editable terms.',

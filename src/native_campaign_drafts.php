@@ -6,6 +6,7 @@ declare(strict_types=1);
 // approval/receipt lifecycle; no Native state is written during preparation.
 
 function growthOpPrepare(mysqli $db,string $mode,?int $id,int $now,bool $stageOnly=false,bool $locked=false): array {
+    growthNativeRequireReward($db,$mode);
     if ($mode==='segment') {
         if ($id===null) return ['mode'=>$mode,'id'=>null,'revision'=>null,'title'=>'','definition'=>['kind'=>'everyone']];
         $row=achbotSegmentRead($db,$id,$now,$locked);
@@ -143,6 +144,7 @@ function growthOpStageDrafts(array $stages,array $live,array $baseline,bool $dra
 /** Validate draft identity and immutable retained terms. Return Native's
  * actual unchanged stage structure when necessary for terminal equality. */
 function growthOpDraft(mysqli $db,array $draft,int $now,?array $saved=null,?array $copy=null,bool $locked=false,bool $draftOnly=false): array {
+    growthNativeRequireReward($db,(string)($draft['mode']??''));
     [$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);growthOpMode($mode);
     $stageOnly=($draft['stage_only']??false)===true;
     if (isset($draft['stage_only'])&&!$stageOnly) throw new DomainException('campaign_stage_definition');
@@ -153,7 +155,7 @@ function growthOpDraft(mysqli $db,array $draft,int $now,?array $saved=null,?arra
         throw new DomainException('promotion_draft_stale');
     $isCopy=!empty($base['copy_new']);
     $required=array_diff(array_keys($live),['stages','schedule_start_on_activation']);
-    $optional=in_array($mode,['campaign','coupon','gift','topup'],true)?['relative_duration']:['schedule_start_on_activation'];
+    $optional=in_array($mode,['campaign','coupon','gift','topup','reward'],true)?['relative_duration']:['schedule_start_on_activation'];
     if ($mode==='campaign'&&array_key_exists('stages',$live)) $optional[]='stages';
     if ($isCopy) $optional=array_merge($optional,['copy_new','copy_stage_selection','copy_schedule_unknown']);
     $allowed=array_unique(array_merge(array_keys($live),array_keys($base),$optional));

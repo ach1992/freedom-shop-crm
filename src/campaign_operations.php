@@ -161,13 +161,13 @@ function growthOperationInput(mixed $raw): array {
         $mode=$q['mode']??null;
         $fields=match($mode) {
             'drafts'=>['draft_mode','cursor','search'],
-            'campaign','coupon','gift','topup'=>['page','search','archived'],
+            'campaign','coupon','gift','topup','reward'=>['page','search','archived'],
             'segment','broadcast','dispatch'=>['after','search','archived'],
             default=>throw new RuntimeException('operation_mode_invalid')
         };
         if (array_diff(array_keys($q),['operation','mode',...$fields]))
             throw new RuntimeException('operation_list_filter_invalid');
-        if (isset($q['draft_mode'])&&!in_array($q['draft_mode'],['segment','campaign','coupon','gift','topup','broadcast'],true))
+        if (isset($q['draft_mode'])&&!in_array($q['draft_mode'],['segment','campaign','coupon','gift','topup','reward','broadcast'],true))
             throw new RuntimeException('operation_mode_invalid');
     }
     if ($q['operation']==='report') {
@@ -184,7 +184,7 @@ function growthOperationInput(mixed $raw): array {
             throw new RuntimeException('operation_report_filter_invalid');
     }
     if ($q['operation']==='detail'&&(!isset($q['id'])||
-        !in_array($q['mode']??null,['segment','campaign','coupon','gift','topup','broadcast','dispatch'],true)))
+        !in_array($q['mode']??null,['segment','campaign','coupon','gift','topup','reward','broadcast','dispatch'],true)))
         throw new RuntimeException('operation_detail_invalid');
     if (isset($q['archived'])&&!is_bool($q['archived']))
         throw new RuntimeException('operation_archived_invalid');

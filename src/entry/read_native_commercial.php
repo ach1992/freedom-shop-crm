@@ -34,7 +34,7 @@ function growthCommercialSemanticRow(array $row,?array $scenario): array {
     $semantic=array_diff_key($row,array_flip(['observed_at','evaluated_at','scenario_revision']));
     if ($scenario===null||array_key_exists('rule_id',$scenario)||array_key_exists('evaluation_at',$scenario)||
         ($scenario['terms']['start']??0)!==0) return $semantic;
-    foreach (['campaign','coupon'] as $kind) {
+    foreach (['campaign','coupon','reward'] as $kind) {
         $rule=$semantic['prospective'][$kind]??null;
         if (($rule['prospective']??false)!==true||($rule['rule_id']??null)!==null||
             ($rule['terms']['start']??null)!==$row['evaluated_at']) continue;
@@ -116,6 +116,8 @@ try {
         $result=['scope'=>growthCampaignScopeEvidence($db,$q['definition'],$now,$in['policy'],$q['purpose'])];
     } else {
         require_once getcwd().'/src/Finance/CommercialQuote.php';
+        $rewardSupport=growthNativeRewardSupport($db);
+        growthNativeRequireReward($db,(string)($q['scenario']['mode']??''));
         [$primary,$configuration]=growthCommercialInstallation($instance);
         $audience=null;$preflight=null;$members=[];
         if (isset($q['definition'])) {
@@ -165,12 +167,14 @@ try {
         $empty=['statuses'=>[],'reasons'=>[],'known_price_requests'=>0,'unknown_price_requests'=>0,'sum_toman'=>0,'min_toman'=>null,'max_toman'=>null];
         $ordinary=$empty;$prospective=$empty;$savings=0;$comparable=0;
         $ordinaryUnits=growthCommercialUnitsInitial();$prospectiveUnits=$ordinaryUnits;
+        $ordinaryRewards=growthCommercialRewardInitial();$prospectiveRewards=$ordinaryRewards;
+        $rewardPairs=['comparable_requests'=>0,'unknown_comparison'=>0,'paired_ordinary_total_toman'=>0,'paired_prospective_total_toman'=>0];
         $groups=[];$groupBy=$q['group_by']??[];
         $economic=isset($q['economics'])?growthCommercialEconomicState():null;
         $comparison=['lower_price'=>0,'equal_price'=>0,'higher_price'=>0,'unknown_comparison'=>0,
             'paired_ordinary_total_toman'=>0,'paired_prospective_total_toman'=>0];
         $summary=achbotCommercialQuoteVisit($db,$primary,$requests,
-            static function(array $row)use(&$page,&$n,$digest,&$ordinary,&$prospective,&$savings,&$comparable,&$ordinaryUnits,&$prospectiveUnits,&$comparison,&$preflight,$members,$q,&$groups,$groupBy,&$economic):void {
+            static function(array $row)use(&$page,&$n,$digest,&$ordinary,&$prospective,&$savings,&$comparable,&$ordinaryUnits,&$prospectiveUnits,&$comparison,&$ordinaryRewards,&$prospectiveRewards,&$rewardPairs,&$preflight,$members,$q,&$groups,$groupBy,&$economic):void {
                 // Observation timestamps and the time-bound hypothetical
                 // revision belong to each fresh read, not its comparable
                 // substantive price/eligibility projection.
@@ -188,9 +192,18 @@ try {
                 hash_update($digest,growthJson($semantic)."\n");
                 growthCommercialMoney($ordinary,$row['ordinary']);
                 growthCommercialUnitsAdd($ordinaryUnits,$row['ordinary']);
+                growthCommercialRewardAdd($ordinaryRewards,$row['ordinary']);
                 if (isset($row['prospective'])) {
                     growthCommercialMoney($prospective,$row['prospective']);
                     growthCommercialUnitsAdd($prospectiveUnits,$row['prospective']);
+                    growthCommercialRewardAdd($prospectiveRewards,$row['prospective']);
+                    if (($row['incremental_maximum_reward_toman']??null)!==null) {
+                        ++$rewardPairs['comparable_requests'];
+                        foreach (['ordinary','prospective'] as $arm) {
+                            $key='paired_'.$arm.'_total_toman';
+                            $rewardPairs[$key]=growthPurchaseAddExact($rewardPairs[$key],growthCommercialRewardMaximum($row[$arm]));
+                        }
+                    } else ++$rewardPairs['unknown_comparison'];
                     if (($row['incremental_saving_toman']??null)!==null) {
                         $delta=$row['incremental_saving_toman'];
                         if (($delta>0&&$savings>PHP_INT_MAX-$delta)||($delta<0&&$savings<PHP_INT_MIN-$delta))
@@ -217,7 +230,7 @@ try {
         $queryHash=hash('sha256',growthJson([$semanticQuery,$selection['membership_sha256']??null]));
         $scopeSemantic=$preflight===null?null:array_diff_key($preflight['scope'],['as_of'=>true]);
         hash_update($digest,growthJson([array_diff_key($summary,array_flip(['observed_at','evaluated_at','scenario_revision'])),
-            $audience,$scopeSemantic,$queryHash,$native['sha256'],growthSourceId($instance)]));
+            $audience,$scopeSemantic,$queryHash,$native['sha256'],growthSourceId($instance),$rewardSupport]));
         $hash=hash_final($digest);$expected=$q['expected_result_sha256']??null;
         $changed=$expected!==null&&!hash_equals($expected,$hash);
         $total=$n;
@@ -231,12 +244,17 @@ try {
             }
         }
         $economicReport=$economic===null?null:growthCommercialEconomicReport($economic,$q['economics']);
+        $rewardPairs['incremental_maximum_reward_toman']=$rewardPairs['comparable_requests']?
+            growthEconomicProductSum([[$rewardPairs['paired_prospective_total_toman']],[-1,$rewardPairs['paired_ordinary_total_toman']]]):null;
         $returned=count($page['rows']);$next=$q['offset']<$total?$q['offset']+$returned:$total;
         $result=['quote'=>['native_summary'=>$summary,'audience'=>$audience,
             'ordinary_prices'=>$ordinary,'prospective_prices'=>isset($q['scenario'])?$prospective:null,
             'comparable_requests'=>$comparable,'incremental_saving_toman'=>$comparable?$savings:null,
             'ordinary_units'=>$ordinaryUnits,'prospective_units'=>isset($q['scenario'])?$prospectiveUnits:null,
             'price_comparison'=>isset($q['scenario'])?$comparison:null,'preflight'=>$preflight,
+            'reward_evidence'=>['support'=>$rewardSupport,'basis'=>'quoted_maximum_not_earned_or_credited',
+                'ordinary'=>$ordinaryRewards,'prospective'=>isset($q['scenario'])?$prospectiveRewards:null,
+                'comparison'=>isset($q['scenario'])?$rewardPairs:null],
             'economic_comparison'=>$economicReport,'distribution_dimensions'=>$groupBy?:null,
             'query_sha256'=>$queryHash,'result_sha256'=>$hash,'page'=>$changed||$q['view']==='summary'?null:
                 ['offset'=>$q['offset'],'returned'=>$returned,'total'=>$total,'next_offset'=>$next<$total?$next:null,

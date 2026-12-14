@@ -175,12 +175,35 @@ function growthCommercialReservationEvidence(array $config,string $instance,stri
 
 /** Optional distribution over the same Native visitor. Registry keys map
  * to normalized observations, never a second price or eligibility model. */
+function growthCommercialRewardMaximum(array $quote): ?int {
+    return match($quote['reward_qualification']??null) {
+        'none'=>0,
+        'known_under_stated_terms'=>$quote['reward']['maximum_reward_toman'],
+        default=>null
+    };
+}
+function growthCommercialRewardInitial(): array {
+    return ['known_requests'=>0,'none_requests'=>0,'unknown_requests'=>0,'conditional_requests'=>0,
+        'maximum_total_toman'=>null];
+}
+function growthCommercialRewardAdd(array &$stats,array $quote): void {
+    $maximum=growthCommercialRewardMaximum($quote);
+    if ($maximum===null) {
+        ++$stats['unknown_requests'];
+        if (($quote['reward_qualification']??null)==='conditional') ++$stats['conditional_requests'];
+        return;
+    }
+    ++$stats['known_requests'];
+    if (($quote['reward_qualification']??null)==='none') ++$stats['none_requests'];
+    $stats['maximum_total_toman']=growthPurchaseAddExact($stats['maximum_total_toman']??0,$maximum);
+}
 function growthCommercialDistributionFields(): array {
     $fields=['route'=>'Native request route','offer_outcome'=>'Native prospective outcome (null without scenario or outcome evidence)',
         'offer_eligible'=>'Native prospective eligibility; null if unknown/not evaluated',
         'offer_reason'=>'Native prospective outcome reason; null if not evaluated',
         'offer_capped_fields'=>'Native capped fields; null without outcome evidence',
-        'incremental_saving_toman'=>'Paired known price reduction; null for non-comparable quotes'];
+        'incremental_saving_toman'=>'Paired known price reduction; null for non-comparable quotes',
+        'incremental_maximum_reward_toman'=>'Paired Native maximum reward difference; not credited Wallet value'];
     foreach (['ordinary','prospective'] as $arm) {
         foreach (['status'=>'Native quote status','reason'=>'Native quote reason','plan_id'=>'Native quote plan',
             'server_id'=>'Native quote server','order_id'=>'Exact target order','offer_id'=>'Exact configured add-on offer',
@@ -189,7 +212,9 @@ function growthCommercialDistributionFields(): array {
             'payment_network'=>'Native selected incoming network','payment_network_known'=>'Native selected network known marker (false is explicit unknown)',
             'payment_availability'=>'Native selected payment availability',
             'quantity'=>'Native quoted item quantity','units_qualification'=>'Native units qualification',
-            'unlimited_volume'=>'Native unlimited volume marker'] as $name=>$description)
+            'unlimited_volume'=>'Native unlimited volume marker','reward_qualification'=>'Native reward qualification',
+            'maximum_reward_toman'=>'Qualified Native maximum Wallet reward (not credited)',
+            'reward_delivery'=>'Native service reward delivery policy'] as $name=>$description)
             $fields[$arm.'_'.$name]=$description.'; null if not observed';
         foreach (['duration_seconds','volume_bytes'] as $unit)
             foreach (['purchased_total','effective_total','bonus_total'] as $basis)
@@ -200,7 +225,7 @@ function growthCommercialDistributionFields(): array {
 function growthCommercialDistributionValues(array $row,array $keys): array {
     $values=[];
     foreach ($keys as $key) {
-        if (in_array($key,['route','incremental_saving_toman'],true)) {$values[$key]=$row[$key]??null;continue;}
+        if (in_array($key,['route','incremental_saving_toman','incremental_maximum_reward_toman'],true)) {$values[$key]=$row[$key]??null;continue;}
         if (str_starts_with($key,'offer_')) {
             $field=substr($key,6);$field=$field==='outcome'?'status':$field;
             $v=$row['prospective']['offer_outcome'][$field]??null;
@@ -210,6 +235,8 @@ function growthCommercialDistributionValues(array $row,array $keys): array {
         [$arm,$field]=explode('_',$key,2);$quote=$row[$arm]??[];
         $values[$key]=match($field) {
             'offer_id'=>$quote['offer']['id']??null,
+            'maximum_reward_toman'=>growthCommercialRewardMaximum($quote),
+            'reward_delivery'=>$quote['reward']['delivery']??null,
             'payment_method'=>$quote['payment']['selected']['method']??null,
             'payment_network'=>$quote['payment']['selected']['network']??null,
             'payment_network_known'=>$quote['payment']['selected']['network_known']??null,

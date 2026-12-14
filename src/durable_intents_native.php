@@ -57,7 +57,7 @@ function growthIntentCall(mysqli $crm,mysqli $db,array $ctx,array $request,int $
     }
     return match($request['operation']) {
         'preview'=>['ok'=>true,'preview'=>growthOpTx($db,fn()=>growthOpPreview($db,$ctx,
-            growthOpWorking($ctx,$request,$owner),$owner,$now,growthPlanningPolicy($ctx)))],
+            growthOpWorking($db,$ctx,$request,$owner),$owner,$now,growthPlanningPolicy($ctx)))],
         'execute'=>growthOpExecute($crm,$db,$ctx,$request,$owner,$now),
         'transition'=>growthTransitionRun($crm,$db,$ctx,$request,$owner,$now),
         'registry','allocation'=>growthCrmRecordRun($crm,$db,$ctx,$request,$owner),

@@ -91,6 +91,42 @@ def qualify_commercial_contracts(request, cli, native, source_digest, peer_diges
                 tree={"kind":"all","conditions":[{"kind":"users","ids":[1001]},dict(leaf,negated=True) if negated else leaf]}
                 observed=request("audience_preview","fixture",method="POST",auth=READ_TOKEN,body={"definition":tree})
                 assert observed["ok"],observed
+    reward_supported=(native/"src/Finance/ServiceRewards.php").is_file()
+    expected_support="supported" if reward_supported else "unsupported"
+    assert contract["service_rewards"]["support"]==expected_support,contract
+    assert normal["reward_evidence"]["support"]==expected_support,normal
+    reward_list={"operation":"list","mode":"reward"}
+    listed=request("campaign_operations","fixture",method="POST",auth=READ_TOKEN,body=reward_list)
+    prepared=cli({"operation":"prepare","mode":"reward"})
+    scenario={"mode":"reward","terms":{"title":"Synthetic reward tiers","type":"amount","amount":0,
+        "priority":100,"remaining":100,"limit":1,"config":{"routes":["standard"],"stack":True,
+        "benefit_pattern":{"kind":"tiers","metric":"price","tiers":[
+            {"threshold":0,"effects":{"money":{"type":"amount","amount":3}}},
+            {"threshold":60,"effects":{"money":{"type":"amount","amount":12}}}]}}},
+        "prospective_group":{"kind":"users","ids":[1001]}}
+    query={"requests":[base],"view":"rows","scenario":scenario}
+    if reward_supported:
+        assert listed["ok"] and prepared["ok"],(listed,prepared)
+        assert prepared["draft"]["mode"]=="reward",prepared
+        query["requests"]=[dict(base,payment={"method":"wallet","network":None})]
+        answer=quotes(query["requests"],scenario)
+        row=answer["page"]["rows"][0]
+        assert row["ordinary"]["final_price_toman"]==row["prospective"]["final_price_toman"]==60,row
+        assert row["prospective"]["reward_qualification"]=="known_under_stated_terms",row
+        assert row["prospective"]["reward"]["maximum_reward_toman"]==12,row
+        assert row["incremental_maximum_reward_toman"]==12,row
+        evidence=answer["reward_evidence"]
+        assert evidence["ordinary"]["maximum_total_toman"]==0 and evidence["prospective"]["maximum_total_toman"]==12,evidence
+        assert evidence["comparison"]["incremental_maximum_reward_toman"]=="12",evidence
+        grouped=request(
+            "commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=dict(query,view="distribution",group_by=["prospective_maximum_reward_toman"]))
+        assert grouped["ok"] and grouped["quote"]["page"]["rows"][0]["dimensions"]["prospective_maximum_reward_toman"]==12,grouped
+    else:
+        assert not listed["ok"] and listed["error"]["code"]=="service_rewards_unsupported",listed
+        assert not prepared["ok"] and prepared["error"]["code"]=="service_rewards_unsupported",prepared
+        rejected=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=query)
+        assert not rejected["ok"] and rejected["error"]["code"]=="service_rewards_unsupported",rejected
+        assert normal["reward_evidence"]["ordinary"]["maximum_total_toman"] is None,normal
     assert (source_digest(),peer_digest(),journal_digest())==before,"commercial contract reads mutated fixture state"
     print("COMMERCIAL_CONTRACTS_PASS "+json.dumps({"conditions":conditions["support"],"payment":payment["support"],"lifecycle":lifecycle["support"]}),flush=True)
 

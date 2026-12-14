@@ -77,7 +77,7 @@ function growthPlanReceiptValue(array $row,string $kind,?string $draftMode=null)
     } else {
         $expected=match($kind) {
             'segment_id','segment_group'=>['segment','segment'],
-            'campaign_id','gift_id','topup_id'=>[substr($kind,0,-3),'promotion'],
+            'campaign_id','gift_id','topup_id','reward_id'=>[substr($kind,0,-3),'promotion'],
             'dispatch_id'=>['broadcast','dispatch'],'rule_id'=>['broadcast','rule'],
             default=>throw new DomainException('plan_reference_type_invalid')
         };

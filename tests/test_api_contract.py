@@ -205,13 +205,14 @@ class OperationContractTests(unittest.TestCase):
             $verify(str_contains($html,'<dt>Delivery purpose</dt><dd>'.growthOwnerDisplayValue($expected).'</dd>'),'purpose mapping');
             $verify($detail===$original,'exact source unchanged');
         }
-        echo growthJson(['checks'=>$checks]);
+        echo growthJson(['checks'=>$checks,'modes'=>growthOwnerCampaignModes()]);
         """
         values=["ordinary سلام","Summer\ncampaign سلام","Summer\rcampaign 日本","Summer\r\ncampaign 🙂",
                 "leading \x00 and \t control", "\x7f", ""]
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(values),
             text=True,capture_output=True,check=True).stdout)
-        self.assertEqual(result["checks"],8*(len(values)+2)+12)
+        self.assertIn("reward",result["modes"])
+        self.assertEqual(result["checks"],len(result["modes"])*(len(values)+2)+12)
 
     def test_owner_analytics_contract_and_evidence(self):
         php=r"""
