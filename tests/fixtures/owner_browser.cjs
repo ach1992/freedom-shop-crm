@@ -102,6 +102,11 @@ const { chromium } = require(modulePath);
     await page.getByRole('heading',{name:'Updates',exact:true}).waitFor();
     assert.equal(await page.getByRole('link',{name:'Updates',exact:true}).getAttribute('aria-current'),'page');
     await page.setViewportSize({width:1280,height:900});
+    // A viewport change dispatches the media-query event asynchronously.
+    // Wait for the real desktop navigation state before invoking navLink;
+    // otherwise a visibility read can race restore() and toggle it closed.
+    await page.getByRole('navigation',{name:'Primary'}).waitFor({state:'visible'});
+    await page.waitForFunction(() => document.querySelector('[data-nav-toggle]').getAttribute('aria-expanded')==='true');
     await navLink('Overview');
     await page.getByRole('heading',{name:'Overview',exact:true}).waitFor();
     await page.getByRole('heading',{name:'Retained service net by route'}).waitFor();

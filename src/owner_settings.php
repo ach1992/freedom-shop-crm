@@ -134,7 +134,7 @@ function growthOwnerUpdateVerification(array $installed): string {
         ['Schema status',$schema,'Recorded applied migrations'],
         ['Installed source',$provenance==='official'?'official':($provenance==='manual'?'manual':'not_available'),'Verified identity is required before a managed update']
     ] as [$label,$status,$help])
-        $html.='<li><strong>'.growthOwnerEscape($label).'</strong>'.growthOwnerStateBadge($status).'<small class="muted">'.
+        $html.='<li><span class="settings-verification-label">'.growthOwnerEscape($label).'</span>'.growthOwnerStateBadge($status).'<small class="muted">'.
             growthOwnerEscape($help).'</small></li>';
     $html.='</ul>';
     if (isset($installed['error'])) $html.=growthOwnerNotice($installed['error']['code'],true);
@@ -152,7 +152,7 @@ function growthOwnerUpdateSummary(array $installed,?array $outcome,bool $allowed
             $available['version']??($checked?'No newer release':'Not checked'),
             $available!==null?'update_available':null,$available!==null).'</div>';
     if ($installed['state']==='unadopted')
-        $html.=growthOwnerNotice('No verified installed identity. Use the documented one-time local adoption before managed updates.',true).
+        $html.=growthOwnerNotice('No verified installed identity. Use the documented one-time local adoption before managed updates.').
             '<p><a href="https://github.com/ach1992/freedom-shop-crm/blob/main/docs/INSTALL.md" rel="noreferrer noopener">Installation and update guide</a></p>';
     elseif (!$installed['verified']) $html.=growthOwnerNotice('Installed identity is not verified. Inspect the installation verification before updating.',true);
     if ($checked&&$available===null) $html.=growthOwnerNotice('No newer published Stable release is available.');

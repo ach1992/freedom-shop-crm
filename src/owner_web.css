@@ -583,6 +583,7 @@ textarea.plain-text { font-family: inherit; }
 .settings-theme-choice input { inline-size:1rem; block-size:1rem; min-block-size:0; flex:none; margin:0; accent-color:var(--accent); }
 .settings-theme-choice strong { overflow-wrap:anywhere; }
 .settings-section-title { margin-block:1.1rem .65rem; }
+.settings-verification-label { font-weight:650; }
 .settings-versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; margin-block:1rem; }
 .settings-version { display:flex; flex-direction:column; align-items:flex-start; gap:.4rem; border:1px solid var(--line); padding:.9rem; border-radius:var(--radius); background:var(--surface-2); min-inline-size:0; }
 .settings-version.target { background:var(--accent-bg); border-color:var(--accent); }
