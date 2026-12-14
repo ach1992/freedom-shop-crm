@@ -101,6 +101,7 @@ DOMAINS = {
     "src/owner_customers.php": COORD | {"unit:api_contract"},
     "src/owner_campaigns.php": COORD | {"unit:api_contract"},
     "src/owner_analytics.php": COORD | {"unit:api_contract"},
+    "src/owner_settings.php": COORD | {"unit:api_contract"},
     "src/owner_continuation.php": COORD | {"unit:api_contract"},
     "src/owner_forms.php": COORD | {"unit:api_contract"},
     "src/entry/owner.php": COORD,

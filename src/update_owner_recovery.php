@@ -8,7 +8,7 @@ if (PHP_SAPI==='cli'||!isset($root,$control)||!($GLOBALS['growth_update_recovery
     http_response_code(404);exit;
 }
 require_once __DIR__.'/owner_web.php';
-$nonce=base64_encode(random_bytes(18));$route=['view'=>'settings'];
+$nonce=base64_encode(random_bytes(18));$route=['view'=>'settings','section'=>'updates'];
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
@@ -56,7 +56,7 @@ try {
     $diagnostic=$GLOBALS['growth_update_recovery_error']??null;
     if (is_string($diagnostic)&&$diagnostic!=='runtime_maintenance_in_progress') $message.=growthOwnerNotice($diagnostic,true);
     growthOwnerRender('<h1>Settings</h1>'.$message.
-        growthOwnerUpdateSection($root,$config,$principal,$route,$csrf,null,true),$principal,$csrf,$route,$nonce);
+        growthOwnerUpdateSection($root,$config,$principal,$csrf,null,true),$principal,$csrf,$route,$nonce);
 } catch(Throwable $e) {
     if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
     http_response_code(503);

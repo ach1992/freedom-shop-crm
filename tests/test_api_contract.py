@@ -94,6 +94,77 @@ class OperationContractTests(unittest.TestCase):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
 
+    def test_owner_settings_actual_state_and_safe_notes(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $principal=['name'=>'Owner <fixture>','capabilities'=>['read','coordinate'],
+            'instances'=>['fixture'=>['actor'=>9002,'primary'=>9001],'observer'=>[]]];
+        $config=['instances'=>['fixture'=>['name'=>'Fixture <source>'],'observer'=>['name'=>'Read source'],
+            'denied'=>['name'=>'Unauthorized source','source'=>['password'=>'do-not-expose']]]];
+        $route=['view'=>'settings','section'=>'updates'];$csrf=str_repeat('a',64);
+        $installed=['state'=>'verified','version'=>'v0.2.0','verified'=>true,'provenance'=>'official',
+            'files'=>['verified'=>true],'schema'=>[]];
+        $available=['version'=>'v0.2.1','release_id'=>7,'selection_sha256'=>str_repeat('b',64),
+            'published_at'=>'2026-12-14T00:00:00Z','notes'=>"## Highlights\n\n- [Guide](https://example.com/a?b=1&c=2)\n- [Bad](javascript:alert(1))\n- [User info](https://name@example.com)\n<script>alert(1)</script>\n[Broken](https://example.com\\x)"];
+        $outcome=['available'=>$available];
+        $view=['phase'=>'awaiting_web','version'=>'v0.2.1','running'=>true,'id'=>str_repeat('c',32),
+            'error'=>null,'maintenance_pending'=>false,'cli_verified'=>['at'=>'fixture'],'web_verified'=>null];
+        echo growthJson([
+            'access'=>growthOwnerSettingsAccess($config,$principal),
+            'appearance'=>growthOwnerSettingsAppearance(),
+            'available'=>growthOwnerUpdateSummary($installed,$outcome,true,$route,$csrf),
+            'readonly'=>growthOwnerUpdateSummary($installed,$outcome,false,$route,$csrf),
+            'unchecked'=>growthOwnerUpdateSummary($installed,null,true,$route,$csrf),
+            'no_newer'=>growthOwnerUpdateSummary($installed,['available'=>null],true,$route,$csrf),
+            'unadopted'=>growthOwnerUpdateSummary(['state'=>'unadopted','version'=>null,'verified'=>false],$outcome,true,$route,$csrf),
+            'unverified'=>growthOwnerUpdateSummary(array_replace($installed,['state'=>'unverified','verified'=>false,'error'=>['code'=>'update_installed_files_changed']]),$outcome,true,$route,$csrf),
+            'active'=>growthOwnerUpdateActivity('/unused',[],['phase'=>'awaiting_web'],$view,true,$route,$csrf),
+            'recovery'=>growthOwnerUpdateProgress(array_replace($view,['phase'=>'rolling_back'])),
+            'discarded'=>growthOwnerUpdatePhaseLabel('rolled_back',['recovery'=>'discarded_unapplied']),
+            'complete'=>growthOwnerUpdateProgress(array_replace($view,['phase'=>'complete','running'=>false,'web_verified'=>['at'=>'fixture']])),
+            'notes'=>$available['notes']
+        ]);
+        """
+        import html
+        from html.parser import HTMLParser
+        actual=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,capture_output=True,text=True,check=True).stdout)
+        self.assertIn("Owner &lt;fixture&gt;",actual["access"])
+        self.assertIn("Fixture &lt;source&gt;",actual["access"])
+        self.assertNotIn("Unauthorized source",actual["access"])
+        self.assertNotIn("do-not-expose",actual["access"])
+        self.assertIn('data-theme-choices',actual["appearance"])
+        self.assertEqual(actual["appearance"].count('data-theme-choice value='),3)
+        self.assertIn("Update to v0.2.1",actual["available"])
+        self.assertIn('name="release_id" value="7"',actual["available"])
+        self.assertIn('name="selection_sha256" value="'+"b"*64+'"',actual["available"])
+        self.assertIn('name="csrf" value="'+"a"*64+'"',actual["available"])
+        for state in ("readonly","unadopted","unverified","unchecked","no_newer"):
+            self.assertNotIn('value="start_update"',actual[state],state)
+        self.assertIn("Check for updates",actual["unchecked"])
+        self.assertIn("Not checked",actual["unchecked"])
+        self.assertIn("No newer release",actual["no_newer"])
+        self.assertIn("No verified installed identity",actual["unadopted"])
+        self.assertIn("update_installed_files_changed",actual["unverified"])
+        class Links(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.links=[]; self.tags=[]
+            def handle_starttag(self,tag,attrs):
+                self.tags.append(tag)
+                if tag=="a": self.links.append(dict(attrs).get("href"))
+        parsed=Links();parsed.feed(actual["available"])
+        self.assertEqual(parsed.links,["https://example.com/a?b=1&c=2"])
+        self.assertNotIn("script",parsed.tags)
+        self.assertIn(html.escape(actual["notes"],quote=False).replace("&#x27;","&#039;"),actual["available"])
+        self.assertIn('aria-current="step"',actual["active"])
+        self.assertIn("CLI runtime verified.",actual["active"])
+        self.assertNotIn("HTTP serving runtime verified.",actual["active"])
+        self.assertNotIn("Continue update",actual["active"])
+        self.assertNotIn("Update verified",actual["active"])
+        self.assertEqual(actual["recovery"],"")
+        self.assertEqual(actual["discarded"],"Unapplied update discarded")
+        self.assertEqual(actual["complete"].count('class="done"'),5)
+        self.assertNotIn('aria-current="step"',actual["complete"])
+
     def test_owner_campaign_exact_search_and_purpose(self):
         php=r"""
         require 'src/owner_web.php';
