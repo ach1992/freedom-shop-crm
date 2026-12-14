@@ -250,8 +250,9 @@ Routine activation currently requires byte-compatible stable admission and
 control entrypoints; an incompatible boundary transition must be qualified
 separately, not bypassed or assumed to work. The workflow has been exercised
 against synthetic official release identities on disposable databases and
-PHP-FPM; this is not a published Stable release or production hosting
-acceptance. A pre-gate legacy installation requires the one-time local bootstrap below.
+PHP-FPM, and an [actual public-to-public update](https://github.com/ach1992/freedom-shop-crm/issues/5#issuecomment-7683449235)
+has passed on representative isolated hosting. Each deployed installation
+requires its own authorized adoption and serving verification. A pre-gate legacy installation requires the one-time local bootstrap below.
 It is not a routine updater or an HTTP/remote installation action.
 
 ### One-time bootstrap of a verified pre-gate installation
