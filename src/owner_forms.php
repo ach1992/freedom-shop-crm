@@ -316,8 +316,11 @@ function growthOwnerFormValue(array $schema,mixed $value): mixed {
         return $out;
     }
     if (growthOwnerFormIsList($schema)&&!isset($schema['items']['enum'])&&is_array($value)) {
+        // Line mode cannot encode an empty item or embedded line breaks.
+        // HTML parsing also replaces literal NUL with U+FFFD. Keep the
+        // established exact JSON list path for those supported values.
         foreach ($value as $item)
-            if (is_string($item)&&($item===''||str_contains($item,"\n")||str_contains($item,"\r"))) return growthJson($value);
+            if (is_string($item)&&($item===''||preg_match('/[\x00\r\n]/',$item))) return growthJson($value);
         return ['_form_include'=>'1','lines'=>implode("\n",array_map(static fn($x)=>is_string($x)?$x:growthJson($x),$value))];
     }
     if (growthOwnerFormIsList($schema)&&isset($schema['items']['enum'])&&is_array($value)) {

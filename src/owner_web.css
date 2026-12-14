@@ -524,6 +524,7 @@ textarea.plain-text { font-family: inherit; }
 .series-previous { background: var(--muted); }
 .analytics-previous-fill { fill: var(--muted); }
 .analytics-line-scroll { overflow-x: auto; }
+.analytics-scroll-hint { display:none; }
 .analytics-line-scroll svg { display: block; width: 100%; }
 .analytics-axis { stroke: var(--line); stroke-width: 1; }
 .analytics-axis-label { fill: var(--muted); font-size: 11px; }
@@ -545,7 +546,11 @@ textarea.plain-text { font-family: inherit; }
 }
 @media(max-width: 520px) {
  .analytics-config .field-grid { grid-template-columns: minmax(0,1fr); }
- .analytics-axis-label { font-size:22px; }
+ /* Preserve legible chart geometry; the existing labelled keyboard-
+    focusable region scrolls locally instead of shrinking text. */
+ .analytics-line-scroll svg { min-inline-size: 34rem; }
+ .analytics-axis-label { font-size:18px; }
+ .analytics-scroll-hint { display:inline; }
  .analytics-bar-row { grid-template-columns: minmax(0,1fr) auto; }
  .analytics-bar-row svg { grid-column: 1/-1; grid-row: 2; }
 }

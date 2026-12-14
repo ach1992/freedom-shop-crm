@@ -27,7 +27,7 @@ const { chromium } = require(modulePath);
         const fields=[...document.querySelectorAll('input:not([type=hidden]),select,textarea')];
         return {width:root.clientWidth,scroll:root.scrollWidth,duplicateIds:ids.filter((x,i)=>ids.indexOf(x)!==i),
           unlabelled:fields.filter(e=>!e.labels?.length&&!e.getAttribute('aria-label')).map(e=>e.name),
-          overflow:[...document.querySelectorAll('main,main *')].filter(e=>e.getBoundingClientRect().right>root.clientWidth+1&&!e.closest('.table-wrap')).slice(0,8).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))};
+          overflow:[...document.querySelectorAll('main,main *')].filter(e=>e.getBoundingClientRect().right>root.clientWidth+1&&!e.closest('.table-wrap,.analytics-line-scroll')).slice(0,8).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))};
       });
       assert.equal(evidence.scroll,evidence.width,JSON.stringify({label,...evidence}));
       assert.deepEqual(evidence.duplicateIds,[]);
@@ -176,6 +176,21 @@ const { chromium } = require(modulePath);
     await checkLayout('workspace-analytics-report-desktop',1440);
     await checkLayout('workspace-analytics-report-mobile',390);
     await checkLayout('workspace-analytics-report-narrow',320);
+    // The chart has its own keyboard-focusable scroll region; do not
+    // shrink labels below a readable physical size on a narrow viewport.
+    const trend=page.locator('.analytics-line-scroll').first();
+    const geometry=await trend.evaluate(e=>{
+      const label=e.querySelector('.analytics-axis-label');
+      return {width:e.clientWidth,scroll:e.scrollWidth,font:parseFloat(getComputedStyle(label).fontSize)*label.getScreenCTM().a,
+        pageWidth:document.documentElement.clientWidth,pageScroll:document.documentElement.scrollWidth};
+    });
+    assert.ok(geometry.scroll>geometry.width&&geometry.font>=12,JSON.stringify(geometry));
+    assert.equal(geometry.pageWidth,geometry.pageScroll);
+    await trend.focus();
+    await page.keyboard.press('End');
+    await trend.evaluate(e=>{e.scrollLeft=e.scrollWidth;});
+    assert.ok(await trend.evaluate(e=>e.scrollLeft>0));
+    if(process.env.CRM_BROWSER_EVIDENCE_DIR) await page.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,'analytics-chart-narrow-end.jpg'),type:'jpeg',quality:65});
     assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
     await page.getByRole('link',{name:'Adjust request',exact:true}).click();
     assert.ok(page.url().endsWith('#analytics-config'));

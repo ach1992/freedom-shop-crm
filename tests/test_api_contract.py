@@ -184,6 +184,64 @@ class OperationContractTests(unittest.TestCase):
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
         self.assertGreaterEqual(result["checks"],36)
 
+    def test_owner_exact_primitive_list_representation(self):
+        php=r"""
+        require 'src/owner_web.php';
+        require_once 'src/analytics_native.php';
+        $cases=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);
+        $checks=0;
+        foreach ($cases as $case) {
+            $dataset=$case->dataset;$field=$case->field;
+            $q=(object)['dataset'=>$dataset,'mode'=>'aggregate','start'=>1,'end_exclusive'=>1000,
+                'group_by'=>[$field],'filters'=>(object)[$field=>$case->values]];
+            $schema=growthAnalyticsSchema($dataset,'aggregate')['oneOf'][0];
+            $list=$schema['properties']->filters['properties']->$field;
+            $value=growthOwnerFormValue($list,$case->values);
+            if ($case->representation==='lines'&&(!is_array($value)||!isset($value['lines'])))
+                throw new RuntimeException('ordinary line editing lost: '.$field);
+            if ($case->representation==='json'&&!is_string($value)&&!isset($value['_exact_json']))
+                throw new RuntimeException('exact list fallback missing: '.$field);
+            $html=growthOwnerFormFields(growthApiObject(['filter'=>$list]),'ws',['filter'=>$value]);
+            if (str_contains($html,"\0")) throw new RuntimeException('literal NUL crossed HTML boundary');
+            $round=growthOwnerFormRead($schema,growthOwnerFormValue($schema,$q));
+            if ($round->filters->$field!==$case->values) throw new RuntimeException('list order/value changed');
+            $a=growthAnalyticsInput($q);$b=growthAnalyticsInput($round);
+            if ($a!==$b) throw new RuntimeException('query identity changed');
+            $state=growthAnalyticsInit($a);$original=growthAnalyticsFinish($state);
+            $state=growthAnalyticsInit($b+['expected_result_sha256'=>$original['result_sha256']]);
+            $same=growthAnalyticsFinish($state);
+            if ($same['page']===null||$same['result_sha256']!==$original['result_sha256'])
+                throw new RuntimeException('unchanged observation drifted');
+            ++$checks;
+        }
+        // A genuine additional matching observation must still invalidate
+        // continuation. Exercise the actual accumulator, not a forged digest.
+        $q=growthAnalyticsInput((object)['dataset'=>'payment_attempts','mode'=>'aggregate',
+            'start'=>1,'end_exclusive'=>1000,'filters'=>(object)['provider'=>["fixture\0provider"]],
+            'group_by'=>['provider'],'metrics'=>['records']]);
+        $empty=growthAnalyticsInit($q);$prior=growthAnalyticsFinish($empty);
+        $new=growthAnalyticsInit($q+['expected_result_sha256'=>$prior['result_sha256']]);
+        growthAnalyticsEmit($new,['provider'=>"fixture\0provider",'request_at'=>5],null);
+        $after=growthAnalyticsFinish($new);
+        if ($after['page']!==null||$after['result_sha256']===$prior['result_sha256']||$after['matched_observations']!==1)
+            throw new RuntimeException('real observation drift not detected');
+        echo growthJson(['checks'=>$checks,'drift'=>true]);
+        """
+        cases=[
+            dict(dataset="purchase_events",field="day",values=["2026-12-01","2026-12-02"],representation="lines"),
+            dict(dataset="purchase_events",field="day",values=["2026-12-01\x00"],representation="json"),
+            dict(dataset="payment_attempts",field="provider",values=["synthetic\x00provider"],representation="json"),
+            dict(dataset="payment_attempts",field="provider",values=["</textarea> &amp;","null"," سلام 日本 🙂","\t"],representation="lines"),
+            dict(dataset="payment_attempts",field="provider",values=["","\r","\n","\r\n","\x00","\x01\x7f","سلام"],representation="json"),
+            dict(dataset="purchase_events",field="day",values=[],representation="lines"),
+            dict(dataset="purchase_events",field="current_cohort",values=[None,"null","","\x00","سلام"],representation="json"),
+            dict(dataset="purchase_events",field="customer_id",values=[None,1001],representation="json"),
+        ]
+        proc=subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(cases),
+            text=True,capture_output=True)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertEqual(json.loads(proc.stdout),{"checks":len(cases),"drift":True})
+
     def test_owner_catalog_covers_registered_shapes(self):
         # Discover routes from the authoritative registry, not a copied
         # command list. This is rendering/field coverage, not effect execution.

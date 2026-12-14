@@ -259,7 +259,7 @@ function growthOwnerAnalyticsLine(string $title,string $dimension,array $points,
         $previous=$t;
     }
     foreach ([$first,$last] as $t) $html.='<text class="analytics-axis-label" x="'.$coord($x($t)).'" y="196" text-anchor="'.($t===$first?'start':'end').'">'.growthOwnerEscape($series[$t]['label']).'</text>';
-    return $html.'</svg></div><p class="help">Axis labels are abbreviated; exact values and every observed bucket are in the table.</p></figure>';
+    return $html.'</svg></div><p class="help">Axis labels are abbreviated; exact values and every observed bucket are in the table.<span class="analytics-scroll-hint"> Scroll the chart horizontally when needed.</span></p></figure>';
 }
 function growthOwnerAnalyticsMetricProjection(string $metric,mixed $value): mixed {
     $v=(array)$value;
