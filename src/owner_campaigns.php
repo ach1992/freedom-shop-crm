@@ -483,7 +483,7 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
         $long=(array)($r['long_value']??$out['long_horizon']??[]);
         if ($long) $html.=growthOwnerCampaignLongValue($long);
         $html.=growthOwnerCampaignFacts($m,['binding'=>'Measurement binding','start'=>'Registered start','admission_days'=>'Admission days','rule_id'=>'Native rule ID','broadcast_id'=>'Original dispatch ID']).
-            growthOwnerCampaignExtra('Retained outcome, long-horizon and exact measurement evidence',$r,['campaign_id','instance','measurement_status']).'</article>';
+            growthOwnerDetails('Additional exact measurement evidence',array_diff_key($r,['campaign_id'=>true,'instance'=>true,'measurement_status'=>true])).'</article>';
     }
     return $html;
 }
