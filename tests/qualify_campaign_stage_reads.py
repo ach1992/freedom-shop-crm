@@ -172,6 +172,7 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
         d["start"]=0;d["end"]=None;d["relative_duration"]=600
         q,p=preview(d,"save",copy_source=source["copy_source"])
         assert p["facts"]["draft_only"] and p["facts"]["business_validation_pending"]
+        assert p["facts"]["copy_review"]["unresolved_prerequisites"]==[{"stage_key":d["stages"][0]["key"],"prerequisite_key":ids["first_key"]}]
         saved=execute(q,p)
         assert saved["kind"]=="draft"
         readback=ok(call(dict(operation="prepare",saved_key=saved["working_key"])))

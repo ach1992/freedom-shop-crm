@@ -83,6 +83,7 @@ const path=require('node:path');
     const provenance=JSON.parse(await editor.locator('input[name="ws[copy_source][_exact_json]"]').inputValue());
     assert.equal(provenance.id,fixture.ids.campaign);
     assert.equal(provenance.stage_map.length,2);
+    await rows().first().locator('summary').first().click();
     await rows().first().getByRole('button',{name:'Remove stage',exact:true}).click();
     await layout('stage-copy-desktop',1280);
     await editor.getByRole('button',{name:'Prepare review',exact:true}).click();
@@ -95,6 +96,8 @@ const path=require('node:path');
     assert.deepEqual(result.intent.request.copy_source,provenance);
     assert.equal(result.intent.preview.facts.draft_only,true);
     assert.equal(result.intent.preview.facts.business_validation_pending,true);
+    assert.equal(result.intent.preview.facts.copy_review.unresolved_prerequisites.length,1);
+    await page.getByRole('heading',{name:'Unresolved stage references',exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     console.log('OWNER_STAGE_BROWSER_PASS actual stage-only form, unique new identities, escaped literal text, retained stages, copy draft provenance and omission; responsive layouts');
   } finally {await browser.close();}

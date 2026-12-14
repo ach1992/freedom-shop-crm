@@ -62,13 +62,20 @@
         const key = fragment.content.querySelector('[data-stage-key]');
         if (key) key.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
         items.append(fragment.content);
+        if (items.lastElementChild?.matches('details.stage-editor')) items.lastElementChild.open = true;
         repeat.dataset.next = String(next + 1);
-        items.lastElementChild?.querySelector('select,input,textarea,button')?.focus();
+        const last = items.lastElementChild;
+        (last?.querySelector('textarea[name$="[title][_text]"]') || last?.querySelector('select,input,textarea,button'))?.focus();
       } else if (remove) {
         const repeat = remove.closest('[data-repeat]');
         remove.closest('[data-repeat-row]')?.remove();
         repeat.querySelector(':scope > [data-repeat-add]')?.focus();
       }
+    });
+    document.addEventListener('input', event => {
+      const title = event.target.closest?.('textarea[name$="[title][_text]"]');
+      const stage = title?.closest('.stage-editor');
+      if (stage) stage.querySelector('[data-stage-title]').textContent = title.value.trim() || 'New or untitled stage';
     });
     // Friendly common choices progressively enhance the existing exact
     // one-value-per-line input. No customer state is stored in the browser.

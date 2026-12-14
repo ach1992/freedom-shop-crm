@@ -368,6 +368,39 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
         $html.=growthOwnerCampaignStages($csrf,$instance,(array)$detail['campaign_stages'],$context,$coordinate);
     return $html;
 }
+/** Shared summary for both immediate preview and retained operation.
+ * All figures come from the Native plan or explicit CRM draft review. */
+function growthOwnerCampaignIntentReview(array $intent): ?string {
+    $preview=(array)($intent['preview']??[]);$facts=(array)($preview['facts']??[]);
+    if (!empty($facts['draft_only'])) {
+        $review=(array)($facts['copy_review']??[]);$selection=(array)($facts['copy_stage_selection']??[]);
+        $html='<div class="campaign-panel"><h3>Independent working draft</h3><p>This review saves the authored definition only. No campaign, recipient admission, or delivery is activated. Business validation remains pending.</p>';
+        if ($selection) $html.=growthOwnerCampaignFacts($selection,['included'=>'Copied stages retained','omitted'=>'Source stages omitted']);
+        foreach (['quota_unknown'=>'Original quota is unknown. Set the intended quota before activation.',
+            'schedule_unknown'=>'Original schedule is unknown. Review the intended schedule before activation.',
+            'schedule_in_past'=>'The retained schedule contains a past time. Review timing before activation.'] as $key=>$message)
+            if (!empty($review[$key])) $html.='<p class="notice">'.growthOwnerEscape($message).'</p>';
+        if (($review['prerequisite_review_status']??null)==='unavailable') $html.='<p class="notice">Some symbolic prerequisites could not be inspected. Native validation is still required.</p>';
+        if (!empty($review['unresolved_prerequisites']))
+            $html.='<h4>Unresolved stage references</h4><p>Resolve missing or later prerequisites before activation. Saving the draft is still possible.</p>'.growthOwnerReadable($review['unresolved_prerequisites']);
+        return $html.'</div>';
+    }
+    if (!isset($facts['campaign_stages'])) return null;
+    $plan=(array)$facts['campaign_stages'];
+    $html='<div class="campaign-panel"><h3>Reviewed campaign stages</h3><p class="muted">These are Native plan observations, not frozen recipients or proof of dispatch.</p><ol class="timeline">';
+    foreach ($plan['items']??[] as $item) {
+        $row=(array)$item;
+        $html.='<li><div class="panel-heading"><h4>'.growthOwnerEscape($row['title']).'</h4><small>'.(!empty($row['terminal'])?'Terminal · retained':'Proposed').'</small></div>'.
+            growthOwnerCampaignFacts(['purpose'=>$row['purpose'],'group'=>$row['group'],
+                'deliverable'=>$row['observed_deliverable']],
+                ['purpose'=>'Purpose','group'=>'Authored group','deliverable'=>'Observed deliverable']).
+            '<p>Estimated start: '.growthOwnerCampaignTime($row['estimated_start_at']).'</p>'.
+            (isset($row['conditions'])?'<details><summary>Prerequisites</summary>'.growthOwnerCampaignDefinition($row['conditions']).'</details>':'').'</li>';
+    }
+    $html.='</ol>';
+    if (!empty($plan['removals'])) $html.='<h4>Pending rules to end</h4>'.growthOwnerReadable($plan['removals']);
+    return $html.'</div>';
+}
 function growthOwnerPreparedDraft(array $config,array $principal,string $csrf,string $instance,array $result,?array $context=null): string {
     $draft=$result['draft']??null;
     if (!$draft instanceof stdClass) $draft=json_decode(growthJson($draft),false,512,JSON_THROW_ON_ERROR);

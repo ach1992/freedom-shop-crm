@@ -62,7 +62,7 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $leaves[]=$kind('campaign_unused');
         $leaves[]=$kind('campaign_eligible');
     }
-    $exact=array_diff_key($schema,['owner_stage_conditions'=>true])+['title'=>$stage?'Exact conditions / null (JSON)':'Complete Native audience (JSON)'];
+    $exact=array_diff_key($schema,['owner_stage_conditions'=>true])+['title'=>$stage?'Exact conditions (JSON)':'Complete Native audience (JSON)'];
     // An ordinary group edits any number of direct conditions. Arbitrary
     // nested or future Native shapes retain their exact JSON path, not a
     // new nesting/condition limit in the underlying contract.
@@ -125,9 +125,17 @@ function growthOwnerFormChoiceFields(array $schema,string $name,array $value,boo
     return $html.'</div>';
 }
 function growthOwnerFormRepeatItem(array $schema,string $prefix,array $value=[]): string {
-    $stage=($schema['owner_campaign_stage']??false)===true;
-    return '<div class="repeat-item" data-repeat-row>'.($stage?'<h3>Campaign stage</h3>':'').growthOwnerFormFields(growthOwnerFormItemSchema($schema),$prefix,$value,true).
-        '<button class="secondary" type="button" data-repeat-remove>'.($stage?'Remove stage':'Remove item').'</button></div>';
+    if (($schema['owner_campaign_stage']??false)&&is_array($value['value']??null)) {
+        $v=$value['value'];
+        $title=$v['message']['title']['_text']??null;
+        if (!is_string($title)||$title==='') $title='New or untitled stage';
+        return '<details class="repeat-item stage-editor" data-repeat-row><summary><strong data-stage-title>'.
+            growthOwnerEscape($title).'</strong><small class="muted">Edit stage</small></summary>'.
+            growthOwnerFormFields($schema,$prefix.'[value]',is_array($v)?$v:[],true).
+            '<button class="secondary" type="button" data-repeat-remove>Remove stage</button></details>';
+    }
+    return '<div class="repeat-item" data-repeat-row>'.growthOwnerFormFields(growthOwnerFormItemSchema($schema),$prefix,$value,true).
+        '<button class="secondary" type="button" data-repeat-remove>Remove item</button></div>';
 }
 function growthOwnerFormRepeatFields(array $schema,string $name,array $value,bool $required): string {
     $items=$value['items']??[];
@@ -170,26 +178,26 @@ function growthOwnerDraftField(mixed $value): array {
  * message and immutable identities need presentation metadata. */
 function growthOwnerStageSchema(?stdClass $template=null): array {
     $retained=['type'=>'object','nullable'=>true,'owner_retained'=>true];
-    $nullable=['type'=>'integer','nullable'=>true];
+    $nullable=['type'=>'integer','nullable'=>true,'owner_nullable_number'=>true];
     $message=growthApiObject([
         'mode'=>$retained,'id'=>$retained,'revision'=>$retained,
         'title'=>['type'=>'string','owner_exact_text'=>true],
         'group'=>['type'=>'string','owner_label'=>'Audience group','description'=>'campaign uses the parent audience; other values use Native group references.'],
         'purpose'=>growthApiEnum(['marketing','service']),
         'content'=>['type'=>'object','owner_stage_content'=>true,'owner_label'=>'Message content'],
-        'buttons'=>['type'=>'object','nullable'=>true,'description'=>'Exact Native button definitions; null retains the default.'],
+        'buttons'=>['type'=>'object','nullable'=>true,'owner_advanced_field'=>true,'description'=>'Exact Native button definitions; null retains the default.'],
         'schedule'=>$retained,
-        'tracking'=>$nullable+['owner_label'=>'Tracking seconds'],
-        'attribution'=>$nullable+['owner_label'=>'Attribution seconds']
+        'tracking'=>$nullable+['owner_label'=>'Tracking seconds','owner_advanced_field'=>true],
+        'attribution'=>$nullable+['owner_label'=>'Attribution seconds','owner_advanced_field'=>true]
     ],['mode','id','revision','title','group','purpose','content','buttons','schedule','tracking','attribution']);
     $item=growthApiObject([
         'key'=>['type'=>'string','owner_stage_key'=>true,'owner_label'=>'Stage key (reference for prerequisites)'],
-        'revision'=>$retained,'message'=>$message,
+        'revision'=>$retained,'message'=>$message+['owner_label'=>'Message & audience','owner_flat'=>true],
         'timing'=>growthApiObject(['anchor'=>growthApiEnum(['absolute','start','end']),
             'value'=>['type'=>'integer','owner_label'=>'Time or signed offset (seconds)'],
-            'grace_seconds'=>['type'=>'integer','owner_label'=>'Grace period (seconds)']],['anchor','value','grace_seconds']),
+            'grace_seconds'=>['type'=>'integer','owner_label'=>'Grace period (seconds)']],['anchor','value','grace_seconds'])+['owner_label'=>'Timing','owner_flat'=>true],
         'conditions'=>['type'=>'object','nullable'=>true,'owner_stage_conditions'=>true,
-            'description'=>'Null means no additional condition. Stage references must refer to an earlier retained stage.']
+            'description'=>'Use null for no additional condition. Stage references must refer to an earlier retained stage.']
     ],['key','revision','message','timing','conditions'])+['owner_campaign_stage'=>true];
     $result=growthApiList($item)+['owner_label'=>'Ordered stages','description'=>'One Native rule per stage. Removing a pending stage ends that rule; delivery evidence is retained. Review unresolved prerequisites before activation.'];
     if ($template!==null) $result['owner_item_template']=$template;
@@ -343,6 +351,7 @@ function growthOwnerStagePlainContent(string $text): array {
 }
 function growthOwnerFormValue(array $schema,mixed $value): mixed {
     if ($schema['owner_retained']??false) return ['_exact_json'=>growthJson($value)];
+    if (($schema['owner_nullable_number']??false)&&($value===null||is_int($value))) return ['_nullable_number'=>$value===null?'':(string)$value];
     if ($schema['owner_stage_content']??false) {
         $c=(array)$value;$text=$c['text']??null;
         $plain=is_string($text)&&!preg_match('/[\x00-\x08\x0b-\x1f\x7f]/',$text)&&
@@ -434,11 +443,21 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
             $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
             continue;
         }
+        if (($field['owner_advanced_field']??false)) {
+            $part=$field;unset($part['owner_advanced_field']);
+            $html.='<details class="field-group wide"><summary>'.growthOwnerEscape($label).'</summary>'.
+                growthOwnerFormFields(growthApiObject([$key=>$part],$required?[$key]:[]),$prefix,[$key=>$value],$requiredParent).'</details>';
+            continue;
+        }
+        if (($field['owner_nullable_number']??false)&&is_array($value)&&is_string($value['_nullable_number']??null)) {
+            $html.='<label class="field"'.$path.'><span>'.growthOwnerEscape($label).'</span><input type="number" name="'.growthOwnerEscape($name).'[_nullable_number]" value="'.growthOwnerEscape($value['_nullable_number']).'"><small class="help">Empty means not configured.</small></label>';
+            continue;
+        }
         if (($field['owner_retained']??false)&&is_array($value)&&is_string($value['_exact_json']??null)) {
             $html.=growthOwnerHidden([$name.'[_exact_json]'=>$value['_exact_json']]);continue;
         }
         if ($field['owner_stage_key']??false) {
-            $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).'</span><input name="'.growthOwnerEscape($name).'" readonly data-stage-key value="'.growthOwnerEscape($value??'').'"></label>';
+            $html.='<details class="field-group wide"'.$path.'><summary>Stage reference</summary><label class="field wide"><span>'.growthOwnerEscape($label).'</span><input name="'.growthOwnerEscape($name).'" readonly data-stage-key value="'.growthOwnerEscape($value??'').'"></label></details>';
             continue;
         }
         if (($field['owner_stage_content']??false)&&is_array($value)&&isset($value['_content_base'])) {
@@ -475,6 +494,10 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         }
         if (growthOwnerFormIsObject($field)) {
             $children=is_array($value)?$value:[];
+            if ($field['owner_flat']??false) {
+                $html.='<fieldset class="draft-group wide"><legend>'.growthOwnerEscape($label).'</legend>'.growthOwnerFormFields($field,$name,$children,$required).growthOwnerHidden([$name.'[_form_include]'=>'1']).'</fieldset>';
+                continue;
+            }
             $html.='<details class="field-group wide"'.$path.($required||growthOwnerFormHasInput(array_diff_key($children,['_form_include'=>true]))?' open':'').'><summary>'.
                 growthOwnerEscape($label).($required?' *':'').'</summary>'.
                 (is_string($field['description']??null)?'<p class="help">'.growthOwnerEscape($field['description']).'</p>':'').
@@ -573,6 +596,10 @@ function growthOwnerFormRead(array $schema,array $values): stdClass {
         $field=growthOwnerFormPresentationSchema($original);
         $required=in_array($key,$schema['required']??[],true);
         $value=$values[$key]??null;
+        if (($original['owner_nullable_number']??false)&&is_array($value)&&is_string($value['_nullable_number']??null)) {
+            $out->$key=$value['_nullable_number']===''?null:json_decode($value['_nullable_number'],false,512,JSON_THROW_ON_ERROR);
+            continue;
+        }
         if (($original['owner_stage_content']??false)&&is_array($value)&&is_string($value['_content_base']??null)&&is_string($value['_plain']??null)) {
             $base=growthOwnerConsoleObject($value['_content_base']);
             $text=str_replace(["\r\n","\r"],"\n",$value['_plain']);

@@ -210,7 +210,9 @@ function growthOwnerOperationPage(array $config,array $principal,array $route,st
     $html.='<p class="muted">'.growthOwnerEscape('Updated: '.$i['updated_at'].' UTC').'</p>';
     if ($i['receipt']!==null) $html.=growthOwnerNotice('A recorded commit is not proof of downstream delivery, payment or Telegram acknowledgment.');
     $html.='<section><h2>Requested change</h2>'.growthOwnerFacts($i['request']).'</section>';
-    $html.='<section><h2>Preview and evidence</h2>'.growthOwnerFacts($i['preview']).'</section>';
+    $summary=growthOwnerCampaignIntentReview($i);
+    $html.='<section><h2>Preview and evidence</h2>'.($summary===null?growthOwnerFacts($i['preview']):
+        $summary.growthOwnerDetails('Exact preview evidence',$i['preview'])).'</section>';
     if ($i['available_actions']) {
         $html.='<section><h2>Available actions</h2><p>Execution applies the exact reviewed revision using your current configured authority.</p><div class="actions">';
         $primary=null;
@@ -228,6 +230,9 @@ function growthOwnerOperationPage(array $config,array $principal,array $route,st
         $html.='</div></section>';
     }
     if ($i['plan_id']!==null) $html.='<p>'.growthOwnerLink('Open associated plan',growthOwnerRef($instance,$i['plan_id'],true)).'</p>';
+    $receipt=(array)($i['receipt']??[]);
+    if (($receipt['kind']??null)==='draft'&&is_string($receipt['working_key']??null)&&growthOwnerCampaignCanCoordinate($principal,$instance))
+        $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','saved_key'=>$receipt['working_key']],'Resume saved draft',null,true);
     return $html.'<section><h2>Result and history</h2>'.growthOwnerFacts($i['receipt']).
         growthOwnerAttemptTimeline($i['attempts']).growthOwnerDetails('Technical record',$i).'</section>';
 }

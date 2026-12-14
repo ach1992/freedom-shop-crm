@@ -569,3 +569,10 @@ textarea.plain-text { font-family: inherit; }
 @media(max-width:1150px) {
  .analytics-adjust { display:inline-block; font-size:.86rem; }
 }
+
+.stage-editor { padding: .8rem; }
+.stage-editor > summary { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; cursor: pointer; }
+.stage-editor > summary strong { min-width: 0; overflow-wrap: anywhere; }
+.stage-editor > summary small { flex: 0 0 auto; }
+.stage-editor[open] > summary { margin-block-end: .8rem; }
+.stage-editor .draft-group { margin: .25rem 0; padding: .65rem; }

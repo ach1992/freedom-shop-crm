@@ -204,6 +204,27 @@ function growthOpValidatedWorking(mysqli $db,array $ctx,array $spec,int $now,boo
     $w['draft']=growthOpDraft($db,$w['draft'],$now,$saved,$copy,$locked,$draftOnly);
     return [$w,$draftOnly];
 }
+/** Report symbolic prerequisite ordering only, not audience eligibility.
+ * Use Native's reference extractor. An incomplete draft remains saveable;
+ * the later Native business preview is still the activation authority. */
+function growthOpCopyDraftReview(array $draft,int $now): array {
+    $missing=[];$seen=[];$status='available';
+    foreach ($draft['stages']??[] as $stage) {
+        try {
+            foreach (achbotCampaignStageReferences($stage['conditions']) as $reference)
+                if (!isset($seen[$reference])) $missing[]=['stage_key'=>$stage['key'],'prerequisite_key'=>$reference];
+        } catch (Throwable $e) {$status='unavailable';}
+        $seen[$stage['key']]=true;
+    }
+    $campaign=$draft['mode']==='campaign';
+    return ['copy_stage_selection'=>$draft['copy_stage_selection']??null,
+        'unresolved_prerequisites'=>$missing,'prerequisite_review_status'=>$status,
+        'quota_unknown'=>$campaign&&$draft['remaining']===null,
+        'schedule_unknown'=>!empty($draft['copy_schedule_unknown']),
+        'schedule_in_past'=>$campaign?
+            (($draft['start']??0)>0&&$draft['start']<=$now||isset($draft['end'])&&$draft['end']<=$now):
+            (($draft['schedule']['start_at']??0)>0&&$draft['schedule']['start_at']<=$now)];
+}
 function growthOpCopySaveToken(array $w,int $owner): string {
     return substr(hash('sha256',growthJson(growthOpCanonical(['draft-only',$owner,$w['working_key'],
         $w['working_revision'],$w['saved_revision'],$w['draft']]))),0,24);

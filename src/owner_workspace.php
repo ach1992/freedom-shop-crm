@@ -135,6 +135,8 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
                 unset($fields[$key]);
             }
         }
+        foreach (['saved_key','saved_revision','copy_source'] as $optional)
+            if (!isset($values[$optional])) unset($fields[$optional]);
         $displaySchema=$schema;
         $displaySchema['properties']=(object)$fields;
         $displaySchema['required']=array_values(array_intersect($schema['required']??[],array_keys($fields)));
@@ -338,6 +340,11 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
         $plan=(array)($result['plan']??[]);
         $id=$intent['operation_id']??$result['operation_id']??null;
         if (is_string($id)) $html.='<p>'.growthOwnerLink('Open operation',growthOwnerRef($instance,$id)).'</p>';
+        if ($intent&&($summary=growthOwnerCampaignIntentReview($intent))!==null) {
+            $html.=$summary;
+            unset($rest['intent']);
+            $html.=growthOwnerDetails('Retained operation evidence',$intent);
+        }
         if (isset($plan['plan_id'])) $html.='<p>'.growthOwnerLink('Open plan',growthOwnerRef($instance,$plan['plan_id'],true)).'</p>';
     }
     $html.=growthOwnerReadable($rest);

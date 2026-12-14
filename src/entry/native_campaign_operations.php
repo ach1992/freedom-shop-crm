@@ -100,6 +100,7 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
         if ($spec['sample']!==null) throw new RuntimeException('operation_sample_mode_invalid');
         $token=growthOpCopySaveToken($w,$owner);$scope=null;$sample=null;
         $detail=['draft_only'=>true,'business_validation_pending'=>true,'copy_source'=>$spec['copy_source'],
+            'copy_review'=>growthOpCopyDraftReview($w['draft'],$now),
             'copy_stage_selection'=>$w['draft']['copy_stage_selection']??null];
     } elseif ($spec['mode']==='broadcast') {
         $facts=growthCampaignBroadcastPreview($db,$actor,$primary,$w,$now,$policy);
