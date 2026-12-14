@@ -27,7 +27,7 @@ const { chromium } = require(modulePath);
         const fields=[...document.querySelectorAll('input:not([type=hidden]),select,textarea')];
         return {width:root.clientWidth,scroll:root.scrollWidth,duplicateIds:ids.filter((x,i)=>ids.indexOf(x)!==i),
           unlabelled:fields.filter(e=>!e.labels?.length&&!e.getAttribute('aria-label')).map(e=>e.name),
-          overflow:[...document.querySelectorAll('main,main *')].filter(e=>e.getBoundingClientRect().right>root.clientWidth+1&&!e.closest('.table-wrap')).slice(0,8).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))};
+          overflow:[...document.querySelectorAll('main,main *')].filter(e=>e.getBoundingClientRect().right>root.clientWidth+1&&!e.closest('.table-wrap,.analytics-line-scroll')).slice(0,8).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))};
       });
       assert.equal(evidence.scroll,evidence.width,JSON.stringify({label,...evidence}));
       assert.deepEqual(evidence.duplicateIds,[]);
@@ -166,6 +166,70 @@ const { chromium } = require(modulePath);
     await checkLayout('workspace-analytics-mobile',390);
     await page.setViewportSize({width:1280,height:900});
     await checkLayout('workspace-analytics-desktop',1280);
+    const report=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+    await report.locator('select[name="instance"]').selectOption('fixture');
+    const day=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+    await report.locator('input[name="ws[start]"]').fill(day);
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.locator('.analytics-result .analytics-line').first().waitFor();
+    assert.ok(await page.locator('.analytics-result .analytics-table tbody tr').count()>=2);
+    await checkLayout('workspace-analytics-report-desktop',1440);
+    await checkLayout('workspace-analytics-report-mobile',390);
+    await checkLayout('workspace-analytics-report-narrow',320);
+    // The chart has its own keyboard-focusable scroll region; do not
+    // shrink labels below a readable physical size on a narrow viewport.
+    const trend=page.locator('.analytics-line-scroll').first();
+    const geometry=await trend.evaluate(e=>{
+      const label=e.querySelector('.analytics-axis-label');
+      return {width:e.clientWidth,scroll:e.scrollWidth,font:parseFloat(getComputedStyle(label).fontSize)*label.getScreenCTM().a,
+        pageWidth:document.documentElement.clientWidth,pageScroll:document.documentElement.scrollWidth};
+    });
+    assert.ok(geometry.scroll>geometry.width&&geometry.font>=12,JSON.stringify(geometry));
+    assert.equal(geometry.pageWidth,geometry.pageScroll);
+    await trend.focus();
+    await page.keyboard.press('End');
+    await trend.evaluate(e=>{e.scrollLeft=e.scrollWidth;});
+    assert.ok(await trend.evaluate(e=>e.scrollLeft>0));
+    if(process.env.CRM_BROWSER_EVIDENCE_DIR) await page.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,'analytics-chart-narrow-end.jpg'),type:'jpeg',quality:65});
+    assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await page.getByRole('link',{name:'Adjust request',exact:true}).click();
+    assert.ok(page.url().endsWith('#analytics-config'));
+    assert.equal(await page.locator('.analytics-line-scroll').first().getAttribute('tabindex'),'0');
+    await page.setViewportSize({width:1440,height:900});
+    await chooseTheme('dark');
+    await checkLayout('workspace-analytics-report-dark',1440);
+    await chooseTheme('light');
+    await report.locator('summary').filter({hasText:'Advanced paging & query echo'}).click();
+    await report.locator('input[name="ws[limit]"]').fill('1');
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
+    await page.getByRole('button',{name:'First page · fixture',exact:true}).waitFor();
+    assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await page.locator('.analytics-shape select[name="variant"]').selectOption('1');
+    await page.getByRole('button',{name:'Configure',exact:true}).click();
+    await report.locator('input[name="ws[start]"]').fill(day);
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.getByText('Exact values · Projected records',{exact:false}).waitFor();
+    assert.equal(await page.locator('.analytics-result .analytics-chart').count(),0);
+    await checkLayout('workspace-analytics-rows-desktop',1440);
+    for(const [tab,heading,label,button] of [
+      ['Customer intelligence','Registration cohorts','intelligence','Run report'],
+      ['Purchased allowance','Exact allowance by window','allowance','Run report'],
+      ['Native catalogue','Stored Native plans','catalogue','View catalogue']
+    ]) {
+      await page.locator('.workspace-tabs').getByRole('link',{name:tab,exact:true}).click();
+      await page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:button,exact:true})}).locator('select[name="instance"]').selectOption('fixture');
+      await page.getByRole('button',{name:button,exact:true}).click();
+      await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      if(label==='allowance') {
+        const region=page.locator('.analytics-result .analytics-table').first();
+        assert.equal(await region.getAttribute('tabindex'),'0');
+        await region.getByRole('cell',{name:'Purchased volume bytes',exact:true}).first().waitFor();
+      }
+      await checkLayout('workspace-analytics-'+label+'-desktop',1440);
+      await checkLayout('workspace-analytics-'+label+'-mobile',390);
+      await page.setViewportSize({width:1440,height:900});
+    }
     await navLink('Campaigns');
     await checkLayout('workspace-campaigns-desktop',1280);
     await page.locator('select[name="ws[mode]"]').selectOption('"segment"');

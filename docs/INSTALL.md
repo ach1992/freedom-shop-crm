@@ -89,7 +89,20 @@ deduplication. Local order and marketing flags do not establish live provider
 entitlement or consent. Tables and charts use the returned evidence, not
 estimated or invented totals; the report builder retains pagination and exact
 result continuity where the API supports it. All responses remain available as
-JSON. The common guided forms support nested fields, repeated requests, selection
+JSON. Analytics provides source-scoped Report builder, Customer intelligence,
+Purchased allowance and Native catalogue workspaces. Report builder starts
+with editable UTC boundaries for the last seven complete days; no source
+read occurs before Run report. Dataset/mode choices and optional presets use
+the registered semantic query contract; date fields accept UTC dates or exact
+epochs, while timezone controls calendar grouping. Result charts distinguish
+observed sparse periods, compatible metrics and current/previous windows;
+charts of paged groups are marked as page-only. Exact values, unknown and
+unlimited evidence, per-source coverage, projected-result identity and raw
+JSON remain available. Continuation carries the originating request and result
+digest; a detected change requires a fresh report rather than combining pages
+from different results. Cohorts and recorded stages are not a causal funnel,
+purchased allowance is not consumed traffic, and stored catalogue prices and
+flags are not live quotes or eligibility. The common guided forms support nested fields, repeated requests, selection
 lists and ordinary Native audience predicates, including compound ALL/ANY
 conditions and rich activity/subscription/promotion/delivery facts. Other guided workspace requests show results
 with the submitted controls collapsed but available for adjustment. The Campaign
