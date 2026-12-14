@@ -282,7 +282,8 @@ class OperationContractTests(unittest.TestCase):
                     $errors[]=[$route,'schema_mismatch'];
                 if($actual===null) {$advanced++;continue;}
                 $guided++;
-                if(!str_contains($html,'Run guided request'))
+                $label=$route['command']==='operations'&&($route['subaction']??'')==='plan_prepare'?'Prepare plan':'Run guided request';
+                if(!str_contains($html,'<button>'.$label.'</button>')||!str_contains($html,'name="web_action" value="run_guided"'))
                     $errors[]=[$route,'guided_form_missing'];
                 foreach((array)$actual['properties'] as $key=>$field)
                     if(!str_contains($html,'data-schema-path="typed['.growthOwnerEscape($key).']"'))

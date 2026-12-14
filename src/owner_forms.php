@@ -134,8 +134,9 @@ function growthOwnerFormRepeatItem(array $schema,string $prefix,array $value=[])
             growthOwnerFormFields($schema,$prefix.'[value]',is_array($v)?$v:[],true).
             '<button class="secondary" type="button" data-repeat-remove>Remove stage</button></details>';
     }
-    return '<div class="repeat-item" data-repeat-row>'.growthOwnerFormFields(growthOwnerFormItemSchema($schema),$prefix,$value,true).
-        '<button class="secondary" type="button" data-repeat-remove>Remove item</button></div>';
+    $plan=($schema['owner_plan_step']??false)===true;
+    return '<div class="repeat-item" data-repeat-row>'.($plan?'<h3>Plan step</h3>':'').growthOwnerFormFields(growthOwnerFormItemSchema($schema),$prefix,$value,true).
+        '<button class="secondary" type="button" data-repeat-remove>'.($plan?'Remove step':'Remove item').'</button></div>';
 }
 function growthOwnerFormRepeatFields(array $schema,string $name,array $value,bool $required): string {
     $items=$value['items']??[];
@@ -154,7 +155,7 @@ function growthOwnerFormRepeatFields(array $schema,string $name,array $value,boo
         return $html.'<small class="help">Load a working definition to add a stage, or use the exact request.</small></div>';
     $new=isset($schema['owner_item_template'])?['value'=>growthOwnerFormValue($schema['items'],$schema['owner_item_template'])]:[];
     return $html.'<template data-repeat-template>'.growthOwnerFormRepeatItem($schema['items'],$name.'[items]['.$token.']',$new).
-        '</template><button class="secondary" type="button" data-repeat-add>'.($stage?'Add stage':'Add item').'</button></div>';
+        '</template><button class="secondary" type="button" data-repeat-add>'.($stage?'Add stage':(!empty($schema['items']['owner_plan_step'])?'Add step':'Add item')).'</button></div>';
 }
 function growthOwnerFormNativeDraft(array $schema): bool {
     static $native=null;
@@ -553,7 +554,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         } else {
             $isTime=$type==='integer'&&in_array($key,['start','end_exclusive'],true);
             $html.='<input name="'.$escaped.'" type="'.($type==='string'||$isTime||($value!==null&&$value!==''&&!is_numeric($value))?'text':'number').'"'.
-                ($type==='number'?' step="any"':'').($required?' required':'').
+                ($type==='number'?' step="any"':'').($required?' required':'').(!empty($field['owner_generated_reference'])?' data-generated-reference':'').
                 (isset($field['default'])&&is_scalar($field['default'])?' placeholder="'.growthOwnerEscape(is_bool($field['default'])?($field['default']?'true':'false'):$field['default']).'"':'').
                 ' value="'.growthOwnerEscape($value??'').'">'.
                 ($isTime?'<small class="help">Unix seconds or UTC date/time (YYYY-MM-DD HH:MM:SS).</small>':'');

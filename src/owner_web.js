@@ -59,7 +59,7 @@
         const next = Number(repeat.dataset.next);
         const fragment = document.createElement('template');
         fragment.innerHTML = source.innerHTML.replaceAll(repeat.dataset.token, String(next));
-        const key = fragment.content.querySelector('[data-stage-key]');
+        const key = fragment.content.querySelector('[data-stage-key],[data-generated-reference]');
         if (key) key.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
         items.append(fragment.content);
         if (items.lastElementChild?.matches('details.stage-editor')) items.lastElementChild.open = true;

@@ -122,6 +122,23 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
             p=ok(call(q))["preview"]
             result=ok(call(dict(q,action="execute",approval=p["approval"])))
             assert result["receipt"]["native_commit_acknowledged"],result
+        def qualify_operations_browser():
+            if not runtime:
+                return
+            from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+            source_before=(source_digest(),peer_digest())
+            with owner_browser_bridge(work,env,app) as base:
+                output=run_browser_fixture(runtime,"owner_operations_browser.cjs",base)
+            result=json.loads(next(line.removeprefix("OWNER_OPERATIONS_BROWSER_RESULT ")
+                for line in output.splitlines() if line.startswith("OWNER_OPERATIONS_BROWSER_RESULT ")))
+            p=request("operations","fixture",method="GET",auth=TOKEN,
+                extra_query={"query":json.dumps({"action":"plan_inspect","plan_id":result["planId"]})})
+            assert p["ok"] and p["plan"]["state"]=="completed" and p["plan"]["completed_steps"]==2,p
+            steps=p["plan"]["steps"]
+            assert [s["operation_id"] for s in steps]==[result["a"],result["b"]]
+            assert steps[1]["intent"]["request"]["record"]["proposal_id"]==result["proposal"]
+            assert all(s["intent"]["executed_by"]["transport"]=="web" and len(s["intent"]["attempts"])==1 for s in steps),steps
+            assert source_before==(source_digest(),peer_digest())
         peer_before=peer_digest()
         if runtime:
             from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
@@ -136,6 +153,7 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
             assert not failed["ok"] and failed["error"]["code"]=="operation_copy_unavailable",failed
             assert (source_digest(),peer_digest(),crm_digest())==before
             print("CAMPAIGN_STAGE_AUTHORING_OLD_PASS explicit unsupported with no writes",flush=True)
+            qualify_operations_browser()
             return
         assert call(dict(operation="prepare",mode="campaign",id=ids["campaign"],copy=True),auth=READ_TOKEN,status=403)["error"]["code"]=="capability_not_authorized"
         parent=ids["campaign"]
@@ -208,3 +226,4 @@ def qualify_stage_reads(work, env, payload, source_digest, peer_digest, crm_dige
             assert execute(q,p)["kind"]=="draft"
         assert peer_digest()==peer_before
         print("CAMPAIGN_STAGE_AUTHORING_PASS actual stage-only edit, terminal identity, copy provenance and stale source, omitted dependency, draft receipt replay, distinct activation and stage lifecycle",flush=True)
+        qualify_operations_browser()

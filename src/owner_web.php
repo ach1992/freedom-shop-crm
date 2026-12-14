@@ -13,6 +13,7 @@ require_once __DIR__.'/owner_overview.php';
 require_once __DIR__.'/owner_customers.php';
 require_once __DIR__.'/owner_campaigns.php';
 require_once __DIR__.'/owner_analytics.php';
+require_once __DIR__.'/owner_operations.php';
 
 // Keep the dispatcher's typed JSON objects intact in technical records.
 // Only cast individual presentation envelopes when accessing their fields.
@@ -138,144 +139,6 @@ function growthOwnerSelect(string $name,array $values,string $selected='',?strin
 function growthOwnerLink(string $label,array $route): string {
     return '<a href="'.growthOwnerEscape(growthOwnerHref($route)).'">'.growthOwnerEscape($label).'</a>';
 }
-function growthOwnerInbox(array $config,array $principal,array $route): string {
-    $history=$route['view']==='history';$plan=($route['kind']??'')==='plans';
-    $instances=array_keys(array_filter($principal['instances']));
-    if (!in_array('coordinate',$principal['capabilities'],true)||!$instances)
-        return growthOwnerNotice('No current Native coordination binding is configured for this Owner.');
-    $instance=$route['instance']??$instances[0];
-    $states=$plan?growthPlanStates():growthIntentStates();
-    $state=$route['state']??($plan&&$history?'completed':'');
-    if ($state!==''&&!in_array($state,$states,true)) $state='';
-    if ($plan) unset($route['mode'],$route['after_operation_id']);
-    else unset($route['after_plan_id']);
-    if ($state==='') unset($route['state']); else $route['state']=$state;
-    $html='<div class="page-heading"><div><h1>'.($history?'History':($plan?'Plans':'Operations Inbox')).'</h1><p class="muted">Open a stored operation or plan to review its current state and available actions.</p></div>';
-    if (!$history&&in_array($instance,$instances,true)) {
-        $target=['view'=>'catalog','command'=>'operations','subaction'=>$plan?'plan_prepare':'prepare','instance'=>$instance];
-        $html.='<a class="button-link" href="'.growthOwnerEscape(growthOwnerHref($target)).'">'.($plan?'Create plan':'Prepare operation').'</a>';
-    }
-    $html.='</div>';
-    $html.='<div class="record-tabs" aria-label="Record type">';
-    foreach (['operations','plans'] as $kind)
-        $html.='<a'.(($kind==='plans')===$plan?' aria-current="page"':'').' href="'.
-            growthOwnerEscape(growthOwnerHref(array_replace(array_diff_key($route,array_flip(['state','mode','after_plan_id','after_operation_id'])),['kind'=>$kind,'instance'=>$instance]))).'">'.
-            growthOwnerEscape(growthOwnerLabel($kind)).'</a>';
-    $html.='</div><form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>$route['view'],'kind'=>$plan?'plans':'operations']).
-        '<label>Instance'.growthOwnerInstanceSelect($config,$principal,$instance).'</label>'.
-        '<label>Search by title or reference<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
-        ($plan?'':'<label>Type<input name="mode" value="'.growthOwnerEscape($route['mode']??'').'"></label>').
-        '<label>Status'.growthOwnerSelect('state',$states,$state,'All').'</label><button>Filter</button></form>';
-    $q=['action'=>$plan?'plan_list':'list'];
-    $cursor=$plan?'after_plan_id':'after_operation_id';
-    foreach (['search',$cursor] as $k) if (isset($route[$k])) $q[$k]=$route[$k];
-    if ($plan) {if ($state!=='') $q['state']=$state;}
-    else {
-        if (isset($route['mode'])) $q['mode']=$route['mode'];
-        if ($state!=='') $q['states']=[$state];
-        elseif ($history) $q['states']=['crm_committed','native_committed','cancelled','uncertain','failed'];
-    }
-    $result=growthOwnerDispatch($config,$principal,$instance,$q);
-    if (!$result['ok']) return $html.growthOwnerNotice(growthOwnerError($result),true);
-    if (!$result['items']) return $html.growthOwnerNotice('No matching records in this scope.');
-    $html.='<div class="table-wrap"><table><thead><tr><th scope="col">Title / reference</th><th scope="col">Instance</th><th scope="col">State</th><th scope="col">Updated</th><th scope="col">Action</th></tr></thead><tbody>';
-    foreach ($result['items'] as $row) {
-        $row=(array)$row;
-        $id=$row[$plan?'plan_id':'operation_id'];$target=growthOwnerWithReturn(growthOwnerRef($instance,$id,$plan),$route);
-        $title=$row['title']??(($row['mode']??'').' '.($row['operation_action']??''));
-        $state=$row['state']??'';
-        $html.='<tr><td>'.growthOwnerLink($title,$target).'<small class="reference">'.growthOwnerEscape($id).'</small></td><td>'.
-            growthOwnerEscape($instance).'</td><td>'.growthOwnerStateBadge($state).($plan?'<small class="muted"> '.growthOwnerEscape($row['completed_steps'].' / '.$row['total_steps']).'</small>':'').'</td><td>'.
-            growthOwnerEscape($row['intent_updated_at']??$row['updated_at']??$row['completed_at']??$row['created_at']).'</td><td>'.
-            growthOwnerLink('Open',$target).'</td></tr>';
-    }
-    $html.='</tbody></table></div>';
-    $next=$result[$plan?'next_after_plan_id':'next_after_operation_id'];
-    if ($next!==null) $html.='<p>'.growthOwnerLink('Next page',array_replace($route,[$cursor=>$next])).'</p>';
-    return $html;
-}
-function growthOwnerOperationPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
-    $instance=$route['instance']??'';$id=$route['operation_id']??'';
-    $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'inspect','operation_id'=>$id]);
-    $html='<p>'.growthOwnerLink('Back to records',growthOwnerReturn($route,$instance)).'</p>';
-    if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
-    $i=(array)$r['intent'];$request=(array)($i['request']??[]);
-    $title=((array)($request['draft']??[]))['title']??$request['record_id']??growthOwnerLabel($i['mode']).' / '.growthOwnerLabel($i['operation_action']);
-    $html.='<h1>'.growthOwnerEscape($title).'</h1>'.growthOwnerReference($config,$instance,$id).
-        '<p><strong>'.growthOwnerEscape(growthOwnerLabel($i['state'])).'</strong> &middot; '.growthOwnerEscape($instance).'</p>';
-    if ($outcome!==null) $html.=growthOwnerNotice(($outcome['ok']??false)?'Request processed. Review the current operation state.':growthOwnerError($outcome),!($outcome['ok']??false));
-    if ($i['last_error']!==null) $html.=growthOwnerNotice(growthOwnerError(['intent'=>$i]),true);
-    if (isset($i['dependency_error'])) $html.=growthOwnerNotice('Plan dependency: '.growthOwnerError(['error'=>$i['dependency_error']]),true);
-    if ($i['state']==='uncertain') $html.=growthOwnerNotice('The outcome is unconfirmed. Reconcile evidence before deciding whether to retry.');
-    $html.='<p class="muted">'.growthOwnerEscape('Updated: '.$i['updated_at'].' UTC').'</p>';
-    if ($i['receipt']!==null) $html.=growthOwnerNotice('A recorded commit is not proof of downstream delivery, payment or Telegram acknowledgment.');
-    $html.='<section><h2>Requested change</h2>'.growthOwnerFacts($i['request']).'</section>';
-    $summary=growthOwnerCampaignIntentReview($i);
-    $html.='<section><h2>Preview and evidence</h2>'.($summary===null?growthOwnerFacts($i['preview']):
-        $summary.growthOwnerDetails('Exact preview evidence',$i['preview'])).'</section>';
-    if ($i['available_actions']) {
-        $html.='<section><h2>Available actions</h2><p>Execution applies the exact reviewed revision using your current configured authority.</p><div class="actions">';
-        $primary=null;
-        foreach (['reconcile','execute','preview','retry','cancel'] as $candidate)
-            if (in_array($candidate,$i['available_actions'],true)) {$primary=$candidate;break;}
-        $actions=$i['available_actions'];
-        if ($primary!==null) $actions=array_merge([$primary],array_values(array_diff($actions,[$primary])));
-        foreach ($actions as $action) {
-            $fields=['action'=>$action,'operation_id'=>$id];
-            if (in_array($action,['preview','cancel','execute','retry'],true)) $fields['revision']=$i['revision'];
-            if (in_array($action,['execute','retry'],true)) $fields['approval']=$i['approval'];
-            $html.=growthOwnerPostStart($route,$csrf,'operation_action').growthOwnerHidden($fields).
-                '<button class="'.($action===$primary?'primary':'secondary').'">'.growthOwnerEscape(growthOwnerLabel($action)).'</button></form>';
-        }
-        $html.='</div></section>';
-    }
-    if ($i['plan_id']!==null) $html.='<p>'.growthOwnerLink('Open associated plan',growthOwnerRef($instance,$i['plan_id'],true)).'</p>';
-    $receipt=(array)($i['receipt']??[]);
-    if (($receipt['kind']??null)==='draft'&&is_string($receipt['working_key']??null)&&growthOwnerCampaignCanCoordinate($principal,$instance))
-        $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','saved_key'=>$receipt['working_key']],'Resume saved draft',null,true);
-    return $html.'<section><h2>Result and history</h2>'.growthOwnerFacts($i['receipt']).
-        growthOwnerAttemptTimeline($i['attempts']).growthOwnerDetails('Technical record',$i).'</section>';
-}
-function growthOwnerAttemptTimeline(array $attempts): string {
-    if (!$attempts) return '<p class="muted">No execution or reconciliation attempts recorded.</p>';
-    $html='<h3>Attempt history</h3><ol class="timeline">';
-    foreach ($attempts as $a) {
-        $a=(array)$a;$actor=(array)($a['actor']??[]);$outcome=isset($a['outcome'])?(array)$a['outcome']:null;
-        $label=$actor['principal']??$actor['authority']??'Unknown principal';
-        $html.='<li><strong>'.growthOwnerEscape(growthOwnerLabel($a['action'])).'</strong><p>'.
-            growthOwnerEscape($label.' / '.($actor['transport']??'unknown').' / '.$a['started_at'].' UTC').'</p>'.
-            '<p>'.growthOwnerEscape($outcome===null?'Outcome not recorded':growthOwnerLabel($outcome['state']??(($outcome['ok']??false)?'Recorded':'Unconfirmed'))).'</p>'.
-            growthOwnerDetails('Attempt evidence',$a).'</li>';
-    }
-    return $html.'</ol>';
-}
-function growthOwnerPlanPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
-    $instance=$route['instance']??'';$id=$route['plan_id']??'';
-    $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'plan_inspect','plan_id'=>$id]);
-    $html='<p>'.growthOwnerLink('Back to plans',growthOwnerReturn($route,$instance,true)).'</p>';
-    if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
-    $p=(array)$r['plan'];$definition=(array)$p['definition'];
-    $html.='<h1>'.growthOwnerEscape($definition['title']??'Plan').'</h1>'.growthOwnerReference($config,$instance,$id,true).
-        '<p>'.growthOwnerEscape($p['completed_steps'].' of '.$p['total_steps'].' completed').'</p>';
-    if ($outcome!==null) $html.=growthOwnerNotice(($outcome['ok']??false)?'Plan updated.':growthOwnerError($outcome),!($outcome['ok']??false));
-    if ($p['state']!=='completed') $html.=growthOwnerPostStart($route,$csrf,'plan_action').growthOwnerHidden(['action'=>'plan_continue','plan_id'=>$id,'revision'=>$p['revision']]).
-        '<button>Continue plan</button><p class="muted">Prepares eligible steps; does not execute them.</p></form>';
-    foreach ($p['steps'] as $index=>$step) {
-        $step=(array)$step;
-        $oid=$step['operation_id'];$spec=(array)$definition['steps'][$index];
-        $html.='<section><h2>Step '.($index+1).' &middot; '.growthOwnerEscape(growthOwnerLabel($step['state'])).'</h2><p class="reference">'.growthOwnerEscape($oid).'</p>';
-        if ($step['intent']!==null) $html.='<p>'.growthOwnerLink('Open operation',growthOwnerRef($instance,$oid)).'</p>';
-        if ($step['blocked_by']) $html.=growthOwnerDetails('Blocked by',$step['blocked_by']);
-        if ($step['error']!==null) $html.=growthOwnerFacts($step['error']);
-        if ($step['state']==='input_required') {
-            $html.='<p>'.growthOwnerEscape($spec['missing_input']??'Provide the missing request.').'</p>'.
-                growthOwnerPostStart($route,$csrf,'plan_action').growthOwnerHidden(['action'=>'plan_supply','plan_id'=>$id,'revision'=>$p['revision'],'operation_id'=>$oid]).
-                '<label>Exact typed preview request<textarea name="request" rows="6" required></textarea></label><label>Bindings JSON (optional)<textarea name="bindings" rows="2">[]</textarea></label><button>Supply input</button></form>';
-        }
-        $html.='</section>';
-    }
-    return $html.growthOwnerDetails('Plan definition and technical evidence',$p);
-}
 function growthOwnerConsoleForm(array $config,array $principal,array $route,string $csrf,array $r,?array $schema=null): string {
     $commands=growthApiCommands();$command=$r['command']??'status';$method=$r['method']??'GET';$params=$r['params']??[];
     $html=growthOwnerPostStart($route,$csrf,'run_request').'<div class="filters"><label>Command'.
@@ -333,9 +196,16 @@ function growthOwnerGuidedForm(array $config,array $principal,array $route,strin
     $html.='</div>';
     $values=is_array($submitted['typed']??null)?$submitted['typed']:[];
     if (!$submitted) $values=growthOwnerFormInitialValues($schema)+$values;
+    $plan=$route['command']==='operations'&&($route['subaction']??'')==='plan_prepare';
+    if ($plan) {
+        $schema=growthOwnerPlanEditorSchema($schema);
+        $steps=$schema['properties']->steps;
+        if (!$submitted) $values['steps']=growthOwnerFormValue($steps,[$steps['owner_item_template']]);
+        $html.='<p class="notice">Plan preparation stores the ordered requests and references only. Continue prepares eligible steps; execution requires a separate reviewed action.</p>';
+    }
     return $html.growthOwnerFormFields($schema,'typed',$values).
         growthOwnerHidden(['form_complete'=>'1']).
-        '<p class="muted">The shared domain validators remain authoritative. Use the advanced request for exact arbitrary JSON.</p><button>Run guided request</button></form></section>';
+        '<p class="muted">The shared domain validators remain authoritative. Use the advanced request for exact arbitrary JSON.</p><button>'.($plan?'Prepare plan':'Run guided request').'</button></form></section>';
 }
 function growthOwnerGuidedRequest(array $route,array $post): array {
     $schema=growthOwnerGuidedSchema($route);
