@@ -106,6 +106,8 @@ def qualify(older,newer):
                 pc,pv=optional_insert_fields(fixture,"payment_attempts",order_hash="'"+ref+"'")
                 fixture(f"INSERT INTO payment_attempts(id,pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,stage,created_at{pc}) VALUES({attempt},{pay},'nextpay','{ref}',100,'toman','https://fixture.invalid/receipt','pending',FROM_UNIXTIME({ts}){pv})")
                 if support and pay==52:
+                    # Native's current receipt pin requires an original invoice deadline.
+                    fixture(f"UPDATE payment_attempts SET invoice_expires_at={now+86400},issued_at_us={ts*1000000+123456} WHERE id=62")
                     pin=subprocess.run(["php","-r","require 'src/Finance/PaymentCredit.php';$db=new mysqli('localhost',$argv[2],'fixture-only',$argv[3],0,$argv[1]);$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=52','',[]);$a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE id=62','',[]);echo achbotCreditInvoiceFingerprint($p,$a);",
                         socket,user,db],cwd=root,env=env,check=True,text=True,capture_output=True,timeout=20).stdout
                     assert len(pin)==64 and all(c in "0123456789abcdef" for c in pin),pin
