@@ -124,7 +124,9 @@ def qualify_subject_quotes(request, sql, source_digest, peer_digest, native):
         def quote():
             got=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body={"requests":cases,"view":"rows","scenario":scenario})
             assert got["ok"],got
-            return got["quote"]["page"]["rows"]
+            rows=got["quote"]["page"]["rows"]
+            assert all("final_price_toman" in r["ordinary"] and "final_price_toman" in r["prospective"] for r in rows),rows
+            return rows
         rows=quote()
         assert rows[0]["prospective"]["final_price_toman"]==30 and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
         scenario["terms"]["config"]["subject_conditions"]={"kind":"subject_continuous","operator":"at_least","value":3600}

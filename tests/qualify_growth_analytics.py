@@ -173,16 +173,15 @@ def qualify_analytics(invoke, detail, user, pay, operation, sql, writer, custom,
             ref=f"fixture-original-{pid}"
             sql(f"UPDATE pays SET payid='{ref}',local_transition_known=1,local_expired_at_us={(now-3*DAY)*1000000} WHERE id={pid}",db)
             sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,stage,
-                wallet_invoice_sha256,invoice_expires_at,issued_at_us,local_verified_at_us,created_at,wallet_credit_basis,wallet_funding_result)
+                wallet_invoice_sha256,invoice_expires_at,issued_at_us,local_verified_at_us,created_at)
                 VALUES({pid},'{provider}','{ref}',{quote_amount},'{currency}','https://fixture.invalid/{ref}','done','',{now-3*DAY},
-                {(now-4*DAY)*1000000},{(now-2*DAY)*1000000},FROM_UNIXTIME({now-4*DAY}),'manual','wallet_only')""",db)
+                {(now-4*DAY)*1000000},{(now-2*DAY)*1000000},FROM_UNIXTIME({now-4*DAY}))""",db)
             sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
                 VALUES('payment_credit','{pid}',0,{seq_owner},{uid},100,1000,1100,9001,FROM_UNIXTIME({now-DAY}))""",db)
-            sql(f"""UPDATE payment_attempts a JOIN wallet_entries w ON w.source_kind='payment_credit' AND w.source_ref=CAST(a.pay_row_id AS CHAR)
-                SET a.wallet_credit_entry_id=w.id WHERE a.pay_row_id={pid}""",db)
             pin=subprocess.run(["php","-r", "require 'src/Finance/PaymentCredit.php';$db=new mysqli('localhost','customer_fixture_reader','fixture-only','customer_fixture',0,$argv[1]);$id=(int)$argv[2];$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$id]);$a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=?','i',[$id]);echo achbotCreditInvoiceFingerprint($p,$a);",str(work/"mysql.sock"),str(pid)],cwd=native,env=env,check=True,text=True,capture_output=True,timeout=10).stdout
             assert len(pin)==64 and all(c in "0123456789abcdef" for c in pin),pin
-            sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}",db)
+            sql(f"""UPDATE payment_attempts a JOIN wallet_entries w ON w.source_kind='payment_credit' AND w.source_ref=CAST(a.pay_row_id AS CHAR)
+                SET a.wallet_invoice_sha256='{pin}',a.wallet_credit_entry_id=w.id,a.wallet_credit_basis='manual',a.wallet_funding_result='wallet_only' WHERE a.pay_row_id={pid}""",db)
             proof_cases[pid]=(provider,known)
     snapshot=dumps()
     def q(dataset="purchase_events",mode="aggregate",**kw):
