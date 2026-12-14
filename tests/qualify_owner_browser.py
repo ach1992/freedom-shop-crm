@@ -191,7 +191,7 @@ def qualify_update_browser(work,env,app,operation_id):
     return True
 
 
-def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_digest):
+def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_digest,native_result):
     """Run focused Owner web and browser suites on a fresh Native fixture, without
     repeating unrelated durable-operation and migration qualification."""
     import copy
@@ -217,6 +217,8 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
     config=app/"config/config.json";config.write_text(json.dumps(cfg));config.chmod(0o600)
     init=r"require $argv[1].'/src/runtime_gate.php'; growthGateMaintenance($argv[1],['kind'=>'fixture_init'],fn()=>true);"
     subprocess.run(["php","-r",init,str(app)],env=env,check=True,capture_output=True)
+    from qualify_owner_campaigns import seed_campaign_measurement,qualify_campaign_views
+    seed_campaign_measurement(app,env,cfg,native_result,sql)
     def ok(r):
         assert r["ok"],r
         return r
@@ -250,6 +252,7 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         cookie=headers["Set-Cookie"].split(";",1)[0]
         token=csrf(web(route,cookie=cookie)[1])
         qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)),populated=True)
+        qualify_campaign_views(web,cookie,token,request,native_result)
         qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
         qualify_customer_browser(work,env,app,populated=True)
         assert before==(source_digest(),peer_digest())

@@ -427,3 +427,56 @@ textarea.plain-text { font-family: inherit; }
   .customer-kpis .overview-number { font-size: 1.2rem; }
   .customer-kpis .overview-number>.muted { font-size: .9rem; }
 }
+
+
+/* Native campaign library, task-specific evidence and single-form editor.
+   Inherit shared cards, fields, theme, table and focus primitives. */
+.campaign-panel { padding: 1.15rem 1.25rem; }
+.campaign-panel h2 { margin-block-end: .35rem; }
+.campaign-library-controls { padding-block: .65rem 1rem; border-block-end: 1px solid var(--line); margin-block-end: 1rem; }
+.campaign-filter-grid { display: grid; grid-template-columns: minmax(8rem,.85fr) minmax(10rem,1fr) minmax(12rem,1.7fr) minmax(10rem,1fr); gap: .65rem; align-items: end; }
+.campaign-filter-grid label { font-size: .84rem; margin: 0; }
+.campaign-library-controls .form-footer { margin-block-start: .8rem; }
+.campaign-list-heading,.campaign-detail-heading { flex-wrap: wrap; align-items: center; }
+.campaign-list-heading h2 { margin-block-end: .25rem; }
+.campaign-list-heading p { font-size: .82rem; }
+.campaign-table { margin-block: .75rem; }
+.campaign-table table { min-inline-size: 37rem; font-size: .86rem; }
+.campaign-table th,.campaign-table td { padding: .65rem .7rem; vertical-align: top; }
+.campaign-table tbody th { background: var(--surface); color: var(--text); font-size: inherit; font-weight: 650; overflow-wrap: anywhere; }
+.campaign-table .state-pill { white-space: nowrap; max-inline-size: none; }
+.campaign-table .campaign-records { min-inline-size: 43rem; }
+.campaign-records th:last-child,.campaign-records td:last-child { min-inline-size: 9rem; }
+.campaign-records td button { font-size: .82rem; min-block-size: 34px; padding: .42rem .65rem; }
+.campaign-back { margin-block: 0 .85rem; }
+.campaign-back form { margin: 0; }
+.campaign-back a { text-decoration: none; font-weight: 650; font-size: .9rem; }
+.campaign-kpis { grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+.campaign-split { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: .9rem; align-items: start; margin-block: .9rem; }
+.campaign-split>.campaign-panel { margin: 0; min-inline-size: 0; }
+.campaign-facts { align-items: baseline; }
+.campaign-facts dd { font-weight: 550; min-inline-size: 0; }
+.campaign-related { display: grid; gap: .6rem; }
+.campaign-related button { inline-size: 100%; }
+.campaign-message { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
+.campaign-evidence { font-size: .86rem; margin-block: .75rem 0; }
+.campaign-result-heading { margin-block-end: .75rem; }
+.campaign-result-heading p { margin-block-end: 0; }
+.campaign-report { min-inline-size: 0; margin-block: 1rem; border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; background: var(--surface); }
+.draft-group { min-inline-size: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem .25rem; margin: .9rem 0; }
+.draft-group>legend { font-size: .95rem; font-weight: 680; padding-inline: .3rem; }
+.draft-group>.field-grid { margin: .4rem 0; }
+.draft-group .field-group { margin-block: .3rem; }
+@media(max-width: 1150px) {
+    .campaign-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .campaign-split { grid-template-columns: minmax(0,1fr); }
+}
+@media(max-width: 520px) {
+    .campaign-panel,.campaign-report { padding: 1rem; }
+    .campaign-filter-grid { grid-template-columns: minmax(0,1fr); }
+    .campaign-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; }
+    .campaign-kpis .overview-kpi { padding: .7rem; }
+    .campaign-kpis .overview-number { font-size: 1.15rem; }
+    .campaign-detail-heading>.actions { width: 100%; }
+    .draft-group { padding-inline: .65rem; }
+}

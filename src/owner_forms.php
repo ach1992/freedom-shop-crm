@@ -226,8 +226,28 @@ function growthOwnerDraftFields(string $name,array $value): string {
         '<span>'.growthOwnerEscape(isset($draft->id)?'Native ID '.$draft->id:'New working definition').'</span></div>'.
         growthOwnerHidden([$name.'[_native_base]'=>$base]).
         '<p class="muted">Edit the working definition returned by Native. Preview prepares a durable operation, without applying it.</p>'.
-        growthOwnerFormFields($schema,$name.'[edits]',$edits).
+        growthOwnerDraftGroupedFields($schema,$name.'[edits]',$edits).
         growthOwnerDetails('Original Native definition and identity',$draft).'</div>';
+    return $html;
+}
+// Presentation groups partition actual returned fields. Unknown future
+// Native fields remain in the terms group, not omitted or reconstructed.
+function growthOwnerDraftGroupedFields(array $schema,string $prefix,array $edits): string {
+    $groups=['Basics'=>[],'Audience & terms'=>[],'Schedule & content'=>[]];
+    foreach ((array)$schema['properties'] as $key=>$field) {
+        $group=match($key) {
+            'title','code'=>'Basics',
+            'schedule_edit','schedule','start','end','relative_duration','content','buttons','tracking_seconds','attribution_seconds'=>'Schedule & content',
+            default=>'Audience & terms'
+        };
+        $groups[$group][$key]=$field;
+    }
+    $html='';
+    foreach ($groups as $title=>$fields) {
+        if (!$fields) continue;
+        $part=growthApiObject($fields,array_values(array_intersect($schema['required']??[],array_keys($fields))));
+        $html.='<fieldset class="draft-group"><legend>'.growthOwnerEscape($title).'</legend>'.growthOwnerFormFields($part,$prefix,$edits).'</fieldset>';
+    }
     return $html;
 }
 function growthOwnerDraftRead(array $value): stdClass {
