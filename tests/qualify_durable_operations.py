@@ -612,6 +612,17 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert not {x["operation_id"] for x in lp["items"]}&{x["operation_id"] for x in lp2["items"]}
         assert before_local==(source_digest(),peer_digest())
         print("LOCAL_IMPORT_PASS four registry owners, exact replay, trusted-local identity, no API access, read-only preview, immutable arms, stale revision, atomic rollback, reconcile, cancel and pagination",flush=True)
+        # The trend browser requires two actual dated service purchases.
+        # The focused Owner fixture already supplies these; durable allocation
+        # evidence is historical and not guaranteed to fall in the trend window.
+        # Seed the owned fixture only here, after the operation assertions and
+        # before the Owner read-only digest, with the shared fixture owner.
+        from qualify_owner_customers import seed_customer_browser_history
+        from qualify_owner_campaigns import seed_campaign_measurement
+        seed_customer_browser_history(sql)
+        # Bind the same real initial dispatch and immutable arms as the
+        # focused browser fixture; preserve all other durable registrations.
+        seed_campaign_measurement(app,env,cfg,native_result,sql)
         from qualify_owner_web import qualify_owner_web
         qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_digest,peer_digest,sql,CRM,request,scheduled)
         page=ok(operation(dict(action="list",limit=2)));assert len(page["items"])==2 and page["next_after_operation_id"]

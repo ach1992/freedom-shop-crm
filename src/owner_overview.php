@@ -199,8 +199,8 @@ function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $se
         [$value,$known]=growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,[$key]));
         $coverage[]='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerFormatNumber($value).'</strong><small class="muted">'.growthOwnerEscape($known.' of '.$expected.' sources').'</small></li>';
     }
-    $html.='<div class="overview-split">'.growthOwnerOverviewSales($rows,$selected).growthOwnerOverviewSignals($segments,$segmentError,$expected,$selected).'</div>';
-    $html.='<div class="overview-split overview-secondary"><section class="overview-panel"><div class="panel-heading"><div><h2>Instance health</h2><p class="muted">Latest retained snapshot · not a live provider check</p></div>'.
+    $html.='<div class="workspace-split">'.growthOwnerOverviewSales($rows,$selected).growthOwnerOverviewSignals($segments,$segmentError,$expected,$selected).'</div>';
+    $html.='<div class="workspace-split overview-secondary"><section class="overview-panel"><div class="panel-heading"><div><h2>Instance health</h2><p class="muted">Latest retained snapshot · not a live provider check</p></div>'.
         growthOwnerLink('Details',array_filter(['view'=>'overview','command'=>'status','instance'=>$selected],static fn($v)=>$v!==null)).'</div>'.
         growthOwnerOverviewHealth($rows,'lifecycle').'</section><section class="overview-panel"><h2>Evidence coverage</h2><p class="muted">Recorded exceptions, not a guarantee of financial completeness.</p><ul class="coverage-list">'.
         implode('',$coverage).'</ul><details><summary>Per-source account and coverage values</summary>';
@@ -299,7 +299,7 @@ function growthOwnerOverview(array $config,array $principal,array $route,string 
         $statusCommand=$command==='refresh'?'status':'review_status';$actionLabel=$command==='refresh'?'Refresh snapshots':'Run review';
         $status=$outcome;$statusFailure=null;
         if ($status===null) [$status,$statusFailure]=growthOwnerOverviewRead($config,$principal,$statusCommand,$selected);
-        $html.='<div class="overview-split maintenance-split"><section class="overview-panel"><h2>'.$actionLabel.'</h2><p class="muted">'.
+        $html.='<div class="workspace-split maintenance-split"><section class="overview-panel"><h2>'.$actionLabel.'</h2><p class="muted">'.
             ($command==='refresh'?'Rebuild the CRM snapshot from read-only Native source observations.':'Publish the independent retained decision review from read-only Native observations.').
             ' Only CRM retained evidence is written; no campaign or provider action is executed.</p>';
         if (in_array('maintain',$principal['capabilities']??[],true)) {

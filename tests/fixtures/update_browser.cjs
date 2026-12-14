@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const [modulePath,base,id] = process.argv.slice(2);
 const { chromium } = require(modulePath);
 (async () => {
@@ -25,6 +27,11 @@ const { chromium } = require(modulePath);
     assert.equal(evidence.width,evidence.scroll,JSON.stringify(evidence));
     assert.deepEqual(evidence.duplicateIds,[]);
     console.log('UPDATE_BROWSER_LAYOUT '+JSON.stringify({label,...evidence}));
+    const dir=process.env.CRM_BROWSER_EVIDENCE_DIR;
+    if(dir) {
+      fs.mkdirSync(dir,{recursive:true,mode:0o700});
+      await page.screenshot({path:path.join(dir,label+'.jpg'),type:'jpeg',quality:65});
+    }
   }
   try {
     let context=await browser.newContext(options);

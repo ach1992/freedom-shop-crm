@@ -13,6 +13,7 @@
     const theme = document.querySelector('[data-theme-select]');
     const themeToggle = document.querySelector('[data-theme-toggle]');
     const themeOptions = theme?.closest('details');
+    const themeChoices = [...document.querySelectorAll('[data-theme-choice]')];
     const preference = matchMedia('(prefers-color-scheme: dark)');
     const resolvedTheme = () => root.dataset.theme || (preference.matches ? 'dark' : 'light');
     const syncTheme = () => {
@@ -21,6 +22,7 @@
       themeToggle.setAttribute('aria-label', label);
       themeToggle.title = label;
       for (const icon of themeToggle.querySelectorAll('[data-theme-icon]')) icon.hidden = icon.dataset.themeIcon !== active;
+      for (const choice of themeChoices) choice.checked = choice.value === theme.value;
     };
     if (theme && themeToggle) {
       theme.closest('[data-theme-controls]').hidden = false;
@@ -32,6 +34,8 @@
         syncTheme();
       };
       theme.addEventListener('change', () => choose(theme.value));
+      for (const choice of themeChoices) choice.addEventListener('change', () => { if (choice.checked) choose(choice.value); });
+      for (const group of document.querySelectorAll('[data-theme-choices]')) group.hidden = false;
       themeToggle.addEventListener('click', () => choose(resolvedTheme() === 'dark' ? 'light' : 'dark'));
       preference.addEventListener('change', syncTheme);
       syncTheme();
