@@ -130,7 +130,7 @@ def qualify(older,newer):
                 $q=achbotServiceQuoteRequest($v['request']);$rule=achbotPromotionAdminRule($db,91,'reward');
                 $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=7','',[]);
                 $why=null;$unknown=false;
-                $f=achbotPromotionEvaluate($db,$rule,$v['uid'],achbotServiceRewardBase($q),$plan,$v['now'],true,false,$v['owner'],$why,$unknown);
+                $db->begin_transaction();$f=achbotServiceRewardChooseLocked($db,$v['uid'],$q,$plan,$v['now'],true,[$rule]);$db->rollback();
                 if (($f['reward']??null)!==15) throw new RuntimeException('fixture_reward:'.($why??'unknown'));
                 $q['policy']['service_reward']=$f;achbotServiceRewardQuoteFact($q,$v['uid'],true);
                 echo json_encode($f,JSON_THROW_ON_ERROR);"""
