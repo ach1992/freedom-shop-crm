@@ -296,7 +296,7 @@ function growthOwnerFormValue(array $schema,mixed $value): mixed {
         // HTML parsing/form submission normalizes CR, LF and NUL. An exact
         // JSON string escapes these characters before the HTML boundary.
         // Ordinary text remains easy to edit; exact mode retains all bytes.
-        return preg_match('/[\x00-\x1f\x7f]/',(string)$value)
+        return (($schema['owner_empty_text_omits']??false)&&$value==='')||preg_match('/[\x00-\x1f\x7f]/',(string)$value)
             ?['_exact_json'=>growthJson($value)]:['_text'=>(string)$value];
     }
     $schema=growthOwnerFormPresentationSchema($schema);
@@ -341,6 +341,23 @@ function growthOwnerFormInitialValues(array $schema): array {
     if (isset($p['plan_id'])&&$action===['plan_prepare']) $values['plan_id']=bin2hex(random_bytes(16));
     return $values;
 }
+// Share the exact-string control across Native draft and task-specific
+// forms. A one-row textarea accepts intentional LF edits without the
+// newline stripping of a single-line input; escaped JSON is lossless.
+function growthOwnerExactTextField(string $name,string $label,array $value,string $class='field',bool $compact=false): string {
+    $escaped=growthOwnerEscape($name);
+    $path=' data-schema-path="'.$escaped.'"';
+    if (isset($value['_exact_json'])) {
+        return '<label class="'.growthOwnerEscape($class.($compact?'':' wide')).'"'.$path.'><span>'.
+            growthOwnerEscape($label).' (exact JSON)</span><textarea name="'.$escaped.'[_exact_json]" rows="2" required>'.
+            growthOwnerEscape($value['_exact_json']).'</textarea>'.
+            '<small class="help">JSON string: keep quotes and escape exact line breaks or control characters. Empty string: &quot;&quot;.</small></label>';
+    }
+    return '<label class="'.growthOwnerEscape($class).'"'.$path.'><span>'.growthOwnerEscape($label).'</span>'.
+        '<textarea class="plain-text" name="'.$escaped.'[_text]" rows="1"'.($compact?' title="Plain text uses LF line breaks; exact JSON is available in Advanced request."':'').'>'. "\n".
+        growthOwnerEscape($value['_text']??'').'</textarea>'.
+        ($compact?'':'<small class="help">Plain text uses LF line breaks. For exact CR/CRLF or control characters, use Advanced JSON.</small>').'</label>';
+}
 function growthOwnerFormFields(array $schema,string $prefix,array $values=[],bool $requiredParent=true): string {
     $html='<div class="field-grid">';
     foreach ((array)($schema['properties']??[]) as $key=>$field) {
@@ -353,14 +370,14 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
             $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
             continue;
         }
-        if (($field['owner_exact_text']??false)&&is_array($value)&&array_key_exists('_text',$value)) {
-            $html.='<label class="field"'.$path.'><span>'.growthOwnerEscape($label).'</span><textarea class="plain-text" name="'.growthOwnerEscape($name).'[_text]" rows="1">'."\n".growthOwnerEscape($value['_text']).'</textarea>'.
-                '<small class="help">Plain text uses LF line breaks. For exact CR/CRLF or control characters, use Advanced JSON.</small></label>';
+        if (($field['owner_exact_text']??false)&&is_array($value)&&
+            (isset($value['_exact_json'])||array_key_exists('_text',$value))) {
+            $html.=growthOwnerExactTextField($name,$label,$value);
             continue;
         }
         if (is_array($value)&&isset($value['_exact_json'])) {
             $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).' (exact JSON)</span><textarea name="'.growthOwnerEscape($name).'[_exact_json]" rows="2" required>'.growthOwnerEscape($value['_exact_json']).'</textarea>'.
-                (($field['owner_exact_text']??false)?'<small class="help">JSON string: keep quotes and escape exact line breaks or control characters. Empty string: &quot;&quot;.</small>':'').'</label>';
+                '</label>';
             continue;
         }
         $field=growthOwnerFormPresentationSchema($field);
@@ -491,6 +508,9 @@ function growthOwnerFormRead(array $schema,array $values): stdClass {
         if (($original['owner_exact_text']??false)&&is_array($value)&&is_string($value['_text']??null)) {
             // Native form submission encodes textarea line endings as CRLF.
             // Plain text explicitly uses LF; exact JSON is never normalized.
+            // An optional blank filter means no filter; an explicitly
+            // supplied empty string retains the exact JSON representation.
+            if (!$required&&($original['owner_empty_text_omits']??false)&&$value['_text']==='') continue;
             $out->$key=str_replace(["\r\n","\r"],"\n",$value['_text']);continue;
         }
         if (growthOwnerFormNativeDraft($original)&&is_array($value)&&isset($value['_native_base'])) {

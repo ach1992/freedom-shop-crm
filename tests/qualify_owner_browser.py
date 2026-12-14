@@ -144,9 +144,31 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
                     config={"routes":["standard"],"stack":False,"segments":[segments[0]["id"]]},
                     remaining=20)
     assert campaign["code"]=="",campaign
+    # Exercise exact literal searches on actual Native promotion and
+    # broadcast-library records, not just an isolated form serializer.
+    search_campaigns=[]
+    for title in ("Search LF\ncampaign سلام","Search CR\rcampaign 日本","Search CRLF\r\ncampaign 🙂"):
+        record=create("campaign",title=title,type="percent",amount=5,
+                      config={"routes":["standard"],"stack":False,"segments":[segments[0]["id"]]},
+                      remaining=20)
+        assert record["title"]==title,record
+        search_campaigns.append(record)
+    search_cases=[]
+    for record in [campaign,*search_campaigns,*segments]:
+        q=dict(operation="list",mode=record["mode"],search=record["title"],archived=False)
+        result=api_request("campaign_operations","fixture",method="POST",body=q)
+        assert result["ok"] and record["id"] in [r["id"] for r in result["list"]["items"]],(q,result)
+        search_cases.append(dict(query=q,expected=result["list"],identity=record["id"]))
+    for q in (dict(operation="list",mode="campaign",search="",archived=False),
+              dict(operation="list",mode="drafts",search="Search\r\nسلام",draft_mode="segment"),
+              dict(operation="list",mode="campaign",search="Missing\x00\t\x7f",archived=True)):
+        result=api_request("campaign_operations","fixture",method="POST",body=q)
+        assert result["ok"],result
+        search_cases.append(dict(query=q,expected=result["list"]))
     before=(source_digest(),peer_digest())
     assert before[1]==peer_before
     with owner_browser_bridge(work,env,app) as base:
+        run_browser_fixture(runtime,"owner_campaign_search_browser.cjs",base,json.dumps(search_cases))
         stdout=run_browser_fixture(runtime,"owner_draft_browser.cjs",base,
             json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign)))
     observed=json.loads(next(line.removeprefix("DRAFT_BROWSER_RESULTS ")

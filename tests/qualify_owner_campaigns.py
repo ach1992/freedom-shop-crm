@@ -47,11 +47,18 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
         eq(q,r)
         assert 'class="campaign-panel campaign-library"' in body
     for mode,id_key in (("campaign","campaign"),("coupon","coupon"),("gift","gift"),("topup","topup"),
-                        ("segment","segment"),("broadcast","automation"),("dispatch","broadcast")):
+                        ("segment","segment"),("broadcast","automation"),("dispatch","broadcast"),
+                        ("broadcast","service_rule"),("dispatch","service_dispatch")):
         q=dict(operation="detail",mode=mode,id=native_result[id_key])
         r,body=request(q)
         assert r["ok"] and "campaign-detail-heading" in body,(q,r)
         eq(q,r)
+        if mode in ("broadcast","dispatch"):
+            purpose="service" if id_key.startswith("service_") else "marketing"
+            authoritative=r["detail"]["template_detail"] if mode=="broadcast" else r["detail"]
+            assert authoritative["purpose"]==purpose,(q,r)
+            assert f'<dt>Delivery purpose</dt><dd><span class="value">{purpose}</span></dd>' in body,(q,body[-1800:])
+    print("OWNER_CAMPAIGN_PURPOSE_PASS actual marketing/service automation and direct dispatch evidence",flush=True)
     for kind,id_key in (("promotion","campaign"),("promotion","gift"),("rule","automation"),("dispatch","broadcast")):
         q=dict(operation="report",kind=kind,id=native_result[id_key])
         r,body=request(q)
@@ -77,4 +84,4 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
         assert r["campaigns"] and heading in body,(command,r,body[-1600:])
         assert r["campaigns"][0]["campaign_id"]=="existing-pilot"
         assert r["campaigns"][0]["measurement_status"]==("registered" if command=="measurements" else "reported"),(command,r)
-    print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, seven details, four reports, scoped return, actual fixed-arm and journey evidence",flush=True)
+    print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, scoped return, actual fixed-arm and journey evidence",flush=True)

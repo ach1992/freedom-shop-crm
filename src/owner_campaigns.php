@@ -24,7 +24,12 @@ function growthOwnerCampaignModeLabel(string $mode,bool $plural=false): string {
 }
 function growthOwnerCampaignLibraryBranch(string $mode): array {
     foreach (growthApiOperationSchemas()['list']['oneOf'] as $branch)
-        if (in_array($mode,$branch['properties']->mode['enum'],true)) return $branch;
+        if (in_array($mode,$branch['properties']->mode['enum'],true)) {
+            // Presentation metadata only. Keep Native's registered search
+            // schema unchanged; reuse the shared lossless string control.
+            $branch['properties']->search+=['owner_exact_text'=>true,'owner_empty_text_omits'=>true];
+            return $branch;
+        }
     throw new RuntimeException('operation_mode_invalid');
 }
 function growthOwnerCampaignVariant(array $q): ?string {
@@ -109,11 +114,15 @@ function growthOwnerCampaignLibraryFilters(array $config,array $principal,array 
         '<label>Record type<select name="ws[mode]" data-campaign-mode>';
     foreach (growthOwnerCampaignModes() as $choice)
         $html.='<option value="'.growthOwnerEscape(growthJson($choice)).'"'.($mode===$choice?' selected':'').'>'.growthOwnerEscape(growthOwnerCampaignModeLabel($choice,true)).'</option>';
-    $search=$values['search']??$q['search']??'';
-    if (!is_string($search)) $search='';
+    $searchSchema=growthOwnerCampaignLibraryBranch($mode)['properties']->search;
+    // Successful submissions re-render the accepted exact value; retain raw
+    // edits only for repair if reconstruction failed before dispatch.
+    if (is_string($q['search']??null)) $search=growthOwnerFormValue($searchSchema,$q['search']);
+    elseif ($request===null&&is_array($values['search']??null)) $search=$values['search'];
+    else $search=['_text'=>''];
     $archive=$values['archived']??(array_key_exists('archived',$q)?growthJson($q['archived']):'');
     $draftMode=$values['draft_mode']??(isset($q['draft_mode'])?growthJson($q['draft_mode']):'');
-    $html.='</select></label><label class="campaign-search">Search by title or reference<input type="text" name="ws[search]" value="'.growthOwnerEscape($search).'"></label>'.
+    $html.='</select></label>'.growthOwnerExactTextField('ws[search]','Search by title or reference',$search,'field campaign-search',true).
         '<label data-campaign-archive>Archive scope (stored records)<select name="ws[archived]">';
     foreach ([''=>'Current and archived','false'=>'Current','true'=>'Archived'] as $value=>$label)
         $html.='<option value="'.$value.'"'.($archive===$value?' selected':'').'>'.$label.'</option>';
@@ -280,7 +289,12 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
         $html.=growthOwnerCampaignFacts($detail,['archived'=>'Archived']).
             (isset($detail['definition'])?growthOwnerCampaignDefinition($detail['definition']).growthOwnerDetails('Exact audience definition',$detail['definition']):'<p class="muted">No definition returned.</p>');
     } else {
-        $html.=growthOwnerCampaignFacts($detail,['purpose'=>'Delivery purpose','template_id'=>'Template ID','automation_id'=>'Automation ID','occurrence_at'=>'Actual occurrence','next_due_at'=>'Next due time','reason'=>'Native reason','skipped_occurrences'=>'Skipped occurrences','revision'=>'Revision']).
+        // Automation purpose belongs to the returned message template;
+        // an actual dispatch has its own direct Native purpose. Never infer
+        // either from schedule, tracking or state.
+        $facts=$detail;
+        if ($mode==='broadcast') $facts['purpose']=((array)($detail['template_detail']??[]))['purpose']??null;
+        $html.=growthOwnerCampaignFacts($facts,['purpose'=>'Delivery purpose','template_id'=>'Template ID','automation_id'=>'Automation ID','occurrence_at'=>'Actual occurrence','next_due_at'=>'Next due time','reason'=>'Native reason','skipped_occurrences'=>'Skipped occurrences','revision'=>'Revision']).
             (isset($detail['schedule'])?'<h3>Native schedule</h3>'.growthOwnerReadable($detail['schedule']):'');
         $content=(array)($detail['content']??((array)($detail['template_detail']??[]))['content']??[]);
         if (isset($content['text'])&&is_string($content['text']))

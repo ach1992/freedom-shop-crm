@@ -111,6 +111,7 @@ DOMAINS = {
     "tests/qualify_owner_browser.py": COORD,
     "tests/fixtures/owner_browser.cjs": COORD,
     "tests/fixtures/owner_draft_browser.cjs": COORD,
+    "tests/fixtures/owner_campaign_search_browser.cjs": COORD,
     "scripts/maintenance.php": ALL,
     "src/durable_intents.php": ALL,
     "src/durable_plans.php": ALL,

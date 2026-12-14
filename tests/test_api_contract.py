@@ -94,6 +94,54 @@ class OperationContractTests(unittest.TestCase):
                 self.assertEqual(len(forms(q)),int(valid),q)
                 self.assertEqual(actual is True,valid,(q,actual))
 
+    def test_owner_campaign_exact_search_and_purpose(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $checks=0;
+        $verify=static function(bool $ok,string $label)use(&$checks) {
+            if (!$ok) throw new RuntimeException($label);
+            ++$checks;
+        };
+        $in=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+        foreach (growthOwnerCampaignModes() as $mode) {
+            $schema=growthOwnerCampaignLibraryBranch($mode)['properties']->search;
+            $base=['operation'=>'list','mode'=>$mode];
+            if ($mode==='drafts') $base['draft_mode']='segment';
+            else $base['archived']=false;
+            $post=['instance'=>'fixture','form_complete'=>'1','ws'=>['mode'=>growthJson($mode),
+                'archived'=>'false','draft_mode'=>'"segment"']];
+            foreach ($in as $text) {
+                $post['ws']['search']=growthOwnerFormValue($schema,$text);
+                $r=growthOwnerCampaignLibraryRequest($post);
+                $q=growthOperationInput($r['body']);
+                $verify($q==($base+['search'=>$text]),'exact search '.$mode);
+            }
+            $post['ws']['search']=['_text'=>''];
+            $verify(growthOperationInput(growthOwnerCampaignLibraryRequest($post)['body'])==$base,'blank filter');
+            $post['ws']['search']=['_text'=>"New\r\nsearch"];
+            $verify(growthOperationInput(growthOwnerCampaignLibraryRequest($post)['body'])==($base+['search'=>"New\nsearch"]),'plain LF intent');
+        }
+        foreach ([
+            ['broadcast',['template_detail'=>['purpose'=>'service']],'service'],
+            ['broadcast',['purpose'=>'marketing','template_detail'=>['purpose'=>'service']],'service'],
+            ['broadcast',['purpose'=>'marketing','template_detail'=>null],null],
+            ['broadcast',['template_detail'=>['title'=>'Marketing notice']],null],
+            ['dispatch',['purpose'=>'marketing','template_detail'=>['purpose'=>'service']],'marketing'],
+            ['dispatch',['template_detail'=>['purpose'=>'marketing']],null]
+        ] as [$mode,$detail,$expected]) {
+            $original=$detail;
+            $html=growthOwnerCampaignDetail(str_repeat('a',64),'fixture',['mode'=>$mode,'id'=>1],$detail,false,null);
+            $verify(str_contains($html,'<dt>Delivery purpose</dt><dd>'.growthOwnerDisplayValue($expected).'</dd>'),'purpose mapping');
+            $verify($detail===$original,'exact source unchanged');
+        }
+        echo growthJson(['checks'=>$checks]);
+        """
+        values=["ordinary سلام","Summer\ncampaign سلام","Summer\rcampaign 日本","Summer\r\ncampaign 🙂",
+                "leading \x00 and \t control", "\x7f", ""]
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(values),
+            text=True,capture_output=True,check=True).stdout)
+        self.assertEqual(result["checks"],8*(len(values)+2)+12)
+
     def test_owner_catalog_covers_registered_shapes(self):
         # Discover routes from the authoritative registry, not a copied
         # command list. This is rendering/field coverage, not effect execution.
