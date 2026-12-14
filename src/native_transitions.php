@@ -8,7 +8,7 @@ declare(strict_types=1);
 const GROWTH_TRANSITION_ACTIONS=[
     'segment'=>['archive','restore'],'campaign'=>['enable','pause','end','archive'],
     'gift'=>['enable','pause','end','archive'],'topup'=>['enable','pause','end','archive'],
-    'broadcast'=>['pause','resume','end','archive'],'dispatch'=>['cancel'],'draft'=>['discard']
+    'broadcast'=>['pause','resume','reapprove','end','archive'],'dispatch'=>['cancel'],'draft'=>['discard']
 ];
 function growthTransitionFacts(mysqli $db,array $ctx,array $q,int $now,bool $locked=false): array {
     $id=$q['id']??null;$mode=$q['mode'];$action=$q['transition'];$suffix=$locked?' FOR UPDATE':'';
@@ -34,20 +34,49 @@ function growthTransitionFacts(mysqli $db,array $ctx,array $q,int $now,bool $loc
             $facts['revision']=hash('sha256',growthJson($facts));$allowed=in_array((int)$r['state'],[1,2],true)?['cancel']:[];
         }
     } elseif ($mode==='broadcast') {
+        // Linked automation owners lock the parent before its stage rule.
+        $parent=null;$prior=null;
+        if ($locked) {
+            $prior=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (($prior['campaign_id']??null)!==null)
+                $parent=achbotPromotionAdminRule($db,(int)$prior['campaign_id'],'campaign',true);
+        }
         $r=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?'.$suffix,'i',[$id]);
         if ($r!==null) {
+            if ($locked&&($r['campaign_id']??null)!==($prior['campaign_id']??null))
+                throw new DomainException('automation_state_stale');
+            $linked=($r['campaign_id']??null)!==null;
+            if ($linked&&!$locked) $parent=achbotPromotionAdminRule($db,(int)$r['campaign_id'],'campaign');
+
             $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?'.$suffix,'i',[(int)$r['template_job_id']]);
             $facts=['id'=>$id,'state'=>$r['state'],'revision'=>hash('sha256',$r['revision']),
                 'schedule'=>achbotAutomationRuleConfig($r),'template_id'=>(int)$r['template_job_id'],
-                'template'=>$job===null?null:growthOpBroadcastEvidence($job)];
+                'template'=>$job===null?null:growthOpBroadcastEvidence($job)]+growthOpStageRuleBinding($r);
+            if ($linked) $facts['parent_revision']=$parent===null?null:achbotPromotionRuleRevision($parent);
             $nativeExpected=$r['revision'];
             $allowed=match($r['state']) {'active'=>['pause','end'],'paused'=>['resume','end'],
                 'review'=>['end'],'finished','ended'=>['archive'],default=>[]};
-            if ($action==='resume'&&$job!==null) {
+            if (in_array($r['state'],['paused','review'],true)&&function_exists('achbotAutomationReapproveLocked')&&
+                function_exists('achbotAutomationReviewFacts')) $allowed[]='reapprove';
+            if (in_array($action,['resume','reapprove'],true)&&in_array($action,$allowed,true)&&$job!==null) {
                 $snapshot=achbotBroadcastDraftSnapshot($job);
-                $current=$snapshot===null?null:achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,$locked);
-                if ($snapshot===null||$current!==$snapshot) $allowed=array_values(array_diff($allowed,['resume']));
-                else {$definition=$snapshot['definition'];$purpose=$job['delivery_purpose'];}
+                if ($action==='reapprove'||$linked) {
+                    // The Native review owner knows linked stage dependency,
+                    // parent, schedule and source identity. Do not flatten a
+                    // symbolic prerequisite into an ordinary audience query.
+                    $review=achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,$locked);
+                    if ($action==='reapprove') $nativeExpected=$review['token'];
+                    elseif ($snapshot===null||$review['snapshot']!==$snapshot)
+                        $allowed=array_values(array_diff($allowed,['resume']));
+                    $dependencies=['native_review_token'=>$review['token'],
+                        'stage_references'=>$review['snapshot']['stage_references']??null,
+                        'observed_deliverable'=>$linked?null:($review['count']??null)];
+                    if (!$linked) {$definition=$review['snapshot']['definition'];$purpose=$job['delivery_purpose'];}
+                } else {
+                    $current=$snapshot===null?null:achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,$locked);
+                    if ($snapshot===null||$current!==$snapshot) $allowed=array_values(array_diff($allowed,['resume']));
+                    else {$definition=$snapshot['definition'];$purpose=$job['delivery_purpose'];}
+                }
             }
         }
     } else {
@@ -85,7 +114,7 @@ function growthTransitionPreview(mysqli $db,array $ctx,array $q,int $owner,int $
     // remaining quota are observations, not a second scheduling contract.
     $facts=array_diff_key($f['current'],['terms'=>true]);
     $approval=hash('sha256',growthJson(growthOpCanonical([$ctx['instance'],$ctx['source_id'],$ctx['actor'],$owner,
-        growthCrmDigest($q),$facts,$f['native_expected'],$f['dependencies'],$policy['summary']['sha256'],
+        growthCrmDigest($q),$facts,$f['native_expected'],$f['dependencies']===null?null:array_diff_key($f['dependencies'],['observed_deliverable'=>true]),$policy['summary']['sha256'],
         growthNativeIncludedFiles()])));
     return ['approval'=>$approval,'before'=>$f['current'],'transition'=>$q['transition'],'dependencies'=>$f['dependencies'],
         'scope'=>$scope,'launch_authorized'=>false,'native_expected'=>$f['native_expected'],
@@ -103,7 +132,10 @@ function growthTransitionApply(mysqli $db,array $ctx,array $q,array $p,int $now)
                 achbotSegmentWriteLocked($db,$actor,$primary,$id,$expected,$r['title'],achbotSegmentSourceDefinition($r),$now,true);
             }
             break;
-        case 'broadcast': achbotAutomationStateLocked($db,$actor,$primary,$id,$expected,$action,$now);break;
+        case 'broadcast':
+            if ($action==='reapprove') achbotAutomationReapproveLocked($db,$actor,$primary,$id,$expected,$now);
+            else achbotAutomationStateLocked($db,$actor,$primary,$id,$expected,$action,$now);
+            break;
         case 'dispatch': if (!achbotBroadcastCancelLocked($db,$actor,$primary,$id)) throw new DomainException('transition_unavailable');break;
         case 'draft': achbotPromotionDraftDiscardLocked($db,$actor,$primary,$q['saved_key'],$expected);break;
         default: achbotPromotionAdminStateLocked($db,$actor,$primary,$id,$action,$expected,$now);

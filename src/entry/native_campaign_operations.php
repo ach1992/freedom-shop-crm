@@ -12,6 +12,7 @@ require_once dirname(__DIR__).'/operation_journal.php';
 require_once dirname(__DIR__).'/durable_intents_native.php';
 require_once dirname(__DIR__).'/durable_plans_native.php';
 require_once dirname(__DIR__).'/operation_compatibility.php';
+require_once dirname(__DIR__).'/native_campaign_drafts.php';
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 
 function growthOpError(Throwable $e,string $stage): array {
@@ -34,71 +35,6 @@ function growthOpMode(mixed $mode): string {
     if (!in_array($mode,['segment','campaign','coupon','gift','topup','broadcast'],true))
         throw new RuntimeException('operation_mode_invalid');
     return $mode;
-}
-
-function growthOpPrepare(mysqli $db,string $mode,?int $id,int $now): array {
-    if ($mode==='segment') {
-        if ($id===null) return ['mode'=>$mode,'id'=>null,'revision'=>null,'title'=>'','definition'=>['kind'=>'everyone']];
-        $row=achbotSegmentRead($db,$id,$now);
-        if ($row===null) throw new DomainException('operation_target_missing');
-        return ['mode'=>$mode,'id'=>$row['id'],'revision'=>$row['revision'],'title'=>$row['title'],'definition'=>achbotSegmentSourceDefinition($row)];
-    }
-    if ($mode==='broadcast') {
-        if ($id===null) return achbotBroadcastWorkingDraft();
-        $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
-        if ($rule===null) throw new DomainException('operation_target_missing');
-        $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
-        return achbotBroadcastWorkingDraft($rule,$job);
-    }
-    $row=$id===null?null:achbotPromotionAdminRule($db,$id,$mode);
-    if ($id!==null && $row===null) throw new DomainException('operation_target_missing');
-    return achbotPromotionAdminDraft($row,$mode,$now);
-}
-
-/** Native working definitions are the API contract, not a second editor.
- * Verify field identity and preserve existing retained, noneditable terms. */
-function growthOpDraft(mysqli $db,array $draft,int $now): array {
-    [$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
-    $base=growthOpPrepare($db,$mode,$id,$now);
-    if ($base['revision']!==$revision) throw new DomainException('operation_target_changed');
-    if (array_diff(array_keys($base),array_keys($draft)) ||
-        array_diff(array_keys($draft),array_keys($base),in_array($mode,['campaign','coupon','gift','topup'],true)?['relative_duration']:[]))
-        throw new RuntimeException('operation_draft_fields_invalid');
-    if ($mode==='broadcast') {
-        $c=$draft['content'];
-        if (!is_array($c)||array_diff(array_keys($c),array_keys($base['content']))||
-            array_diff(array_keys($base['content']),array_keys($c)))
-            throw new RuntimeException('operation_content_fields_invalid');
-        // Validate the captured Native content contract, including media and
-        // forwarding references. Existing copied content is preserved verbatim.
-        if (growthOpCanonical($c)!==growthOpCanonical($base['content']) || $id===null) {
-            $copy=$c['copy_origin']??null;
-            if ($copy!==null && $copy!==($base['content']['copy_origin']??null))
-                throw new DomainException('operation_copy_source_unverified');
-            $native=achbotBroadcastContentFields(['type'=>$c['type'],'text'=>$c['text'],'html'=>$c['text_html'],
-                'file'=>$c['file_id'],'chat'=>$c['chat_id'],'message'=>$c['message_id'],
-                'copy_origin'=>$c['type']==='forwardall'&&$copy!==null?json_decode($copy,true,32,JSON_THROW_ON_ERROR):null]);
-            if (achbotBroadcastIsCopy($c)) {
-                if (growthOpCanonical($base['content'])!==growthOpCanonical($c)) throw new DomainException('operation_copy_source_unverified');
-            } elseif (growthOpCanonical($native)!==growthOpCanonical($c))
-                throw new DomainException('operation_content_invalid');
-        }
-        if (!achbotBroadcastDispatchContentAvailable($c)) throw new DomainException('broadcast_content_invalid');
-    } elseif ($mode!=='segment') {
-        if (!is_array($draft['config'])||!is_bool($draft['schedule_changed'])||!is_bool($draft['remaining_changed']))
-            throw new RuntimeException('operation_promotion_fields_invalid');
-        foreach (['audience_type','audience_user_id','target_type','target_id'] as $k)
-            if ($draft[$k]!==$base[$k]) throw new DomainException('operation_retained_terms_changed');
-        if (in_array($mode,['gift','topup'],true) &&
-            growthOpCanonical($draft['config']['audience']??null)!==growthOpCanonical($base['config']['audience']??null))
-            throw new DomainException('operation_retained_terms_changed');
-        if ($id!==null && in_array($mode,['coupon','gift'],true) && $draft['code']!==$base['code'])
-            throw new DomainException('operation_code_identity_changed');
-        if ($id!==null && in_array($mode,['coupon','gift','topup'],true) && !$draft['schedule_changed'] &&
-            ($draft['start']!==$base['start']||$draft['end']!==$base['end']||isset($draft['relative_duration'])))
-            throw new DomainException('operation_schedule_replacement_required');
-    }
-    return growthOpCanonical($draft);
 }
 
 /** Deterministic Native key and revision bind one explicit operator intent.
@@ -132,7 +68,7 @@ function growthOpWorking(array $ctx,array $q,int $owner): array {
     };
     $sample=growthOpCanonical($q['sample']??null);
     return ['working'=>$working,'mode'=>$mode,'action'=>$action,'native_action'=>$nativeAction,'kind'=>$kind,'sample'=>$sample,
-        'public_draft'=>$publicDraft,'selection'=>$selection,'request_sha256'=>growthOpRequestDigest($q)];
+        'public_draft'=>$publicDraft,'selection'=>$selection,'copy_source'=>$q['copy_source']??null,'request_sha256'=>growthOpRequestDigest($q)];
 }
 
 /** Wallet gifts and recharge benefits are separate Native monetary operations.
@@ -159,8 +95,14 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
     $actor=$ctx['actor']['actor'];$primary=$ctx['actor']['primary'];$w=$spec['working'];
     if (achbotPromotionDraftActor($db,$actor,$primary,false)!==$owner)
         throw new DomainException('operation_actor_changed');
-    growthOpDraft($db,$w['draft'],$now);
-    if ($spec['mode']==='broadcast') {
+    [$w,$draftOnly]=growthOpValidatedWorking($db,$ctx,$spec,$now);
+    if ($draftOnly) {
+        if ($spec['sample']!==null) throw new RuntimeException('operation_sample_mode_invalid');
+        $token=growthOpCopySaveToken($w,$owner);$scope=null;$sample=null;
+        $detail=['draft_only'=>true,'business_validation_pending'=>true,'copy_source'=>$spec['copy_source'],
+            'copy_review'=>growthOpCopyDraftReview($w['draft'],$now),
+            'copy_stage_selection'=>$w['draft']['copy_stage_selection']??null];
+    } elseif ($spec['mode']==='broadcast') {
         $facts=growthCampaignBroadcastPreview($db,$actor,$primary,$w,$now,$policy);
         if ($spec['sample']!==null) throw new RuntimeException('operation_sample_mode_invalid');
         $token=$facts['token'];$scope=$facts['scope'];$detail=['scheduled'=>$facts['scheduled']];
@@ -170,7 +112,7 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
         $token=$facts['token'];
         $definition=$spec['mode']==='segment'?$w['draft']['definition']:
             (achbotPromotionAudienceDefinition($db,$facts['candidate'],$facts['config'],$now,false,true)['definition']??null);
-        $scope=$definition===null?null:growthCampaignScopeEvidence($db,$definition,$now,$policy,null);
+        $scope=$definition===null||!empty($w['draft']['stage_only'])?null:growthCampaignScopeEvidence($db,$definition,$now,$policy,null);
         if ($scope!==null && $facts['count']!==$scope['observed_members']['count'])
             throw new RuntimeException('operation_scope_mismatch');
         $terms=$facts['candidate']===null?null:achbotPromotionTerms($facts['candidate'],$now);
@@ -179,6 +121,8 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
             'terms'=>$terms,'wallet_benefit_preview'=>$sample,
             'groups'=>array_map(static fn($r)=>array_intersect_key($r,array_flip(['id','title','revision','available'])),$facts['groups']),
             'targets'=>$facts['targets'],'remaining'=>$facts['display_remaining'],'dependencies'=>$facts['dependencies']];
+        if (array_key_exists('stage_plan',$facts)&&$facts['stage_plan']!==null)
+            $detail['campaign_stages']=growthOpStagePreview($facts['stage_plan']);
     }
     $fingerprint=hash('sha256',growthJson(growthNativeIncludedFiles()));
     // Counts may naturally change before admission. Bind the definition,
@@ -282,7 +226,8 @@ function growthOpRuleState(array $r,?array $job): array {
         'next_due_at'=>$r['next_due']===null?null:(int)$r['next_due'],
         'reason'=>$r['reason'],'skipped_occurrences'=>(int)$r['skipped_occurrences'],
         'native_updated_at'=>$r['updated_at'],
-        'template'=>$job===null?null:growthOpBroadcastEvidence($job)];
+        'template'=>$job===null?null:growthOpBroadcastEvidence($job)]
+        +growthOpStageRuleBinding($r);
 }
 
 // Keep just the operator-visible target metadata, not content, membership
@@ -332,9 +277,15 @@ function growthOpApply(mysqli $db,array $ctx,array $spec,string $token,int $owne
             throw new DomainException('discount_code_busy');
     }
     try {
-        growthOpTx($db,function()use($db,$actor,$primary,$w,$spec,$token,$owner,$now) {
+        growthOpTx($db,function()use($db,$ctx,$actor,$primary,$w,$spec,$token,$owner,$now) {
             if (achbotPromotionDraftActor($db,$actor,$primary,true)!==$owner)
                 throw new DomainException('operation_actor_changed');
+            [$w,$draftOnly]=growthOpValidatedWorking($db,$ctx,$spec,$now,true);
+            if ($draftOnly) {
+                if (!hash_equals(growthOpCopySaveToken($w,$owner),$token)) throw new DomainException('promotion_preview_stale');
+                achbotPromotionWorkingSaveLocked($db,$actor,$primary,$w);
+                return;
+            }
             if ($spec['mode']==='broadcast') {
                 if ($spec['action']==='save') {
                     $f=achbotBroadcastWorkingFacts($db,$actor,$primary,$w,$now,true);
@@ -473,6 +424,58 @@ function growthOpRecoverOrRetry(mysqli $crm,mysqli $db,array $ctx,array $q,int $
     });
 }
 
+// A linked stage is not an independently authored advertising rule.
+// Keep stored parent identity separate from observed occurrence evidence.
+function growthOpStageRuleBinding(array $row): array {
+    if (($row['campaign_id']??null)===null) return [];
+    return ['campaign_stage'=>[
+        'campaign_id'=>(int)$row['campaign_id'],
+        'stage_key'=>$row['campaign_stage_key'],
+        'position'=>(int)$row['campaign_stage_position']]];
+}
+
+function growthOpStageReadSupport(mysqli $db): string {
+    $rows=achbotBroadcastQuery($db,"SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations'
+        AND COLUMN_NAME IN ('campaign_id','campaign_stage_key','campaign_stage_position')")->fetch_all(MYSQLI_ASSOC);
+    $owner=function_exists('achbotCampaignStageRecords');
+    if (!$owner && !$rows) return 'unsupported';
+    return $owner && count($rows)===3?'supported':'unavailable';
+}
+
+function growthOpSourceFeatures(mysqli $db): array {
+    $stages=growthOpStageReadSupport($db);
+    return ['campaign_stages'=>$stages,
+        'campaign_copy'=>$stages==='supported'&&function_exists('achbotCampaignCopyDraft')&&function_exists('achbotCampaignCopyFingerprint')?'supported':($stages==='unsupported'?'unsupported':'unavailable'),
+        'broadcast_copy'=>function_exists('achbotBroadcastCopyDraft')&&function_exists('achbotBroadcastCopyFingerprint')?'supported':'unsupported'];
+}
+
+function growthOpCampaignStages(mysqli $db,int $id): array {
+    $support=growthOpStageReadSupport($db);
+    if ($support!=='supported') return ['support'=>$support,'items'=>null];
+    $records=achbotCampaignStageRecords($db,$id);
+    $occurrences=[];
+    if ($records) {
+        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.automation_id,s.occurrence_at,s.state,
+            s.history_summary IS NOT NULL AS history_compacted FROM send_list s
+            JOIN broadcast_automations a ON a.id=s.automation_id WHERE a.campaign_id=?
+            AND s.state IN (1,2,3,4) AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
+            ' ORDER BY s.id',[$id])->fetch_all(MYSQLI_ASSOC);
+        foreach ($rows as $row) {
+            $occurrences[(int)$row['automation_id']][]=['id'=>(int)$row['id'],
+                'state'=>(int)$row['state'],'occurrence_at'=>$row['occurrence_at']===null?null:(int)$row['occurrence_at'],
+                'history_compacted'=>(bool)$row['history_compacted']];
+        }
+    }
+    $items=[];
+    foreach ($records as $record) {
+        $rule=$record['rule'];
+        $items[]=['stage'=>$record['stage'],'rule'=>growthOpRuleState($rule,$record['job']),
+            'occurrences'=>$occurrences[(int)$rule['id']]??[]];
+    }
+    return ['support'=>$support,'items'=>$items];
+}
+
 function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
     $mode=$q['mode']??null;
     if ($mode==='drafts') {
@@ -490,6 +493,8 @@ function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
             'revision'=>achbotPromotionRuleRevision($r),'status'=>achbotPromotionAdminStatus($r,$now)],$rows)];
     }
     $after=$q['after']??0;$archived=$q['archived']??null;
+    $stageSupport=in_array($mode,['broadcast','dispatch'],true)?growthOpStageReadSupport($db):null;
+    $stageColumns=$stageSupport==='supported'?',a.campaign_id,a.campaign_stage_key,a.campaign_stage_position':'';
     // Native has presentation-only keyset browsers for groups/schedules;
     // this narrow projection only retrieves identities, not eligibility.
     if ($mode==='segment') {
@@ -498,24 +503,36 @@ function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
             ($archived===null?'':' AND archived_at IS '.($archived?'NOT ':'').'NULL').$filter.' ORDER BY id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     } elseif ($mode==='dispatch') {
         [$filter,$params]=achbotBroadcastListFilter($q['search']??'','s.title','s.id');
-        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.state,s.title,s.delivery_purpose,s.automation_id,s.occurrence_at FROM send_list s
-            WHERE s.id>? AND s.state IN '.($archived===null?'(1,2,3,4)':($archived?'(3,4)':'(1,2)')).' AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
+        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.state,s.title,s.delivery_purpose,s.automation_id,s.occurrence_at'.$stageColumns.' FROM send_list s'.
+            ($stageColumns===''?'':' LEFT JOIN broadcast_automations a ON a.id=s.automation_id').
+            ' WHERE s.id>? AND s.state IN '.($archived===null?'(1,2,3,4)':($archived?'(3,4)':'(1,2)')).' AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
             $filter.' ORDER BY s.id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     } else {
         [$filter,$params]=achbotBroadcastListFilter($q['search']??'','s.title','a.id');
-        $rows=achbotBroadcastQuery($db,'SELECT a.id,a.state,s.title,s.delivery_purpose FROM broadcast_automations a
+        $rows=achbotBroadcastQuery($db,'SELECT a.id,a.state,s.title,s.delivery_purpose'.$stageColumns.' FROM broadcast_automations a
             JOIN send_list s ON s.id=a.template_job_id WHERE a.id>?'.($archived===null?'':' AND a.state'.($archived?"='archived'":"<>'archived'")).
             $filter.' ORDER BY a.id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     }
     $more=count($rows)>20;if ($more) array_pop($rows);
-    return ['mode'=>$mode,'items'=>$rows,'next_after'=>$more?(int)end($rows)['id']:null];
+    if ($stageColumns!=='') foreach ($rows as &$row) {
+        $row=growthOpStageRuleBinding($row)+array_diff_key($row,array_flip(['campaign_id','campaign_stage_key','campaign_stage_position']));
+    }
+    unset($row);
+    return ['mode'=>$mode,'items'=>$rows,'next_after'=>$more?(int)end($rows)['id']:null]
+        +($stageSupport===null?[]:['campaign_stage_support'=>$stageSupport]);
 }
 
 function growthOpBroadcastDetail(array $job): array {
     $snapshot=achbotBroadcastDraftSnapshot($job);
+    $linked=($snapshot['kind']??null)==='campaign_stage';
+    // Native deliberately rejects standalone group extraction for linked
+    // stages. Read their authored source without re-resolving recipients.
+    $binding=$linked?['campaign_stage'=>[
+        'campaign_id'=>$snapshot['campaign_id'],'stage_key'=>$snapshot['stage_key'],
+        'authored_group'=>$snapshot['source']['group']]]:[];
     return ['id'=>(int)$job['id'],'title'=>$job['title'],'state'=>(int)$job['state'],
         'purpose'=>$job['delivery_purpose'],'audience'=>$snapshot,
-        'group'=>$snapshot===null?($job['target_group']??null):achbotBroadcastSnapshotGroup($snapshot),
+        'group'=>$linked?$snapshot['source']['group']:($snapshot===null?($job['target_group']??null):achbotBroadcastSnapshotGroup($snapshot)),
         'automation_id'=>$job['automation_id']===null?null:(int)$job['automation_id'],
         'occurrence_at'=>$job['occurrence_at']===null?null:(int)$job['occurrence_at'],
         'tracking_seconds'=>$job['tracking_seconds'],'attribution_seconds'=>$job['attribution_seconds'],
@@ -523,7 +540,14 @@ function growthOpBroadcastDetail(array $job): array {
         'content'=>array_intersect_key($job,array_flip(['type','text','text_html','file_id','chat_id','message_id','copy_origin'])),
         'buttons'=>achbotBroadcastButtonDefinition($job['button_definition']??null),
         'attribution_windows'=>achbotAdDispatchWindows($job)]
-        +growthOpBroadcastEvidence($job);
+        +$binding+growthOpBroadcastEvidence($job);
+}
+
+function growthOpPreparedResult(array $result): array {
+    $draft=$result['draft'];
+    if (($draft['mode']??null)==='campaign'&&array_key_exists('stages',$draft)&&function_exists('achbotCampaignStageNew'))
+        $result['stage_template']=achbotCampaignStageNew();
+    return ['ok'=>true]+$result;
 }
 
 function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
@@ -538,18 +562,20 @@ function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
         if ($r===null) throw new DomainException('operation_target_missing');
         $outcome=achbotBroadcastOutcomeCounts($db,$id);
         return ['mode'=>$mode]+growthOpBroadcastDetail($r)+['outcome'=>$outcome,
-            'frozen_recipients'=>growthOpFrozenEvidence($db,$r,$outcome)];
+            'frozen_recipients'=>growthOpFrozenEvidence($db,$r,$outcome),'copy_support'=>(achbotBroadcastDraftSnapshot($r)['kind']??null)==='campaign_stage'?'unsupported':growthOpSourceFeatures($db)['broadcast_copy']];
     }
     if ($mode==='broadcast') {
         $r=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
         if ($r===null) throw new DomainException('operation_target_missing');
         $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$r['template_job_id']]);
-        return ['mode'=>$mode]+growthOpRuleState($r,$job)+['template_detail'=>$job===null?null:growthOpBroadcastDetail($job)];
+        return ['mode'=>$mode]+growthOpRuleState($r,$job)+['template_detail'=>$job===null?null:growthOpBroadcastDetail($job),
+            'copy_support'=>$job===null?'unavailable':(($r['campaign_id']??null)!==null?'unsupported':growthOpSourceFeatures($db)['broadcast_copy'])];
     }
     $r=achbotPromotionAdminRule($db,$id,$mode);
     if ($r===null) throw new DomainException('operation_target_missing');
     return ['status'=>achbotPromotionAdminStatus($r,$now),'archived'=>$r['archived_at']!==null,
-        'ended_at'=>$r['ended_at'],'enabled_at'=>$r['enabled_at']]+achbotPromotionAdminDraft($r,$mode,$now,true);
+        'ended_at'=>$r['ended_at'],'enabled_at'=>$r['enabled_at']]+achbotPromotionAdminDraft($r,$mode,$now,true)
+        +($mode==='campaign'?['campaign_stages'=>growthOpCampaignStages($db,$id),'copy_support'=>growthOpSourceFeatures($db)['campaign_copy']]:[]);
 }
 
 function growthOpReport(mysqli $db,array $ctx,array $q,int $now): array {
@@ -613,11 +639,13 @@ try {
             if (isset($q['saved_key'])) {
                 $row=achbotPromotionDraftRead($db,$actor,$primary,$q['saved_key']);
                 if ($row===null||$row['state']!=='open') throw new DomainException('promotion_draft_missing');
-                return ['ok'=>true,'draft'=>$row['draft'],'saved_key'=>$row['draft_key'],'saved_revision'=>$row['revision']];
+                return growthOpPreparedResult(['draft'=>$row['draft'],'saved_key'=>$row['draft_key'],'saved_revision'=>$row['revision']]);
             }
-            return ['ok'=>true,'draft'=>growthOpPrepare($db,growthOpMode($q['mode']??null),$q['id']??null,$now)];
+            if (!empty($q['copy'])) return growthOpPreparedResult(growthOpPrepareCopy($db,$q['mode'],$q['id'],$now,$q['stage_keys']??null));
+            return growthOpPreparedResult(['draft'=>growthOpPrepare($db,growthOpMode($q['mode']??null),$q['id']??null,$now,$q['stage_only']??false)]);
         }),
         'list'=>['ok'=>true,'list'=>growthOpTx($db,fn()=>growthOpList($db,$ctx,$q,$now))],
+        'capabilities'=>['ok'=>true,'source_features'=>growthOpTx($db,fn()=>growthOpSourceFeatures($db))],
         'detail'=>['ok'=>true,'detail'=>growthOpTx($db,fn()=>growthOpDetail($db,$ctx,$q,$now))],
         'report'=>['ok'=>true,'report'=>growthOpReport($db,$ctx,$q,$now)],
         'preview'=>['ok'=>true,'preview'=>growthOpTx($db,fn()=>growthOpPreview($db,$ctx,growthOpWorking($ctx,$q,$owner),$owner,$now,growthPlanningPolicy($ctx)))],

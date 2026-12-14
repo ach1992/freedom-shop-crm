@@ -1,0 +1,128 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const [modulePath,base] = process.argv.slice(2);
+const { chromium } = require(modulePath);
+(async()=>{
+  const browser=await chromium.launch({headless:true});
+  try {
+    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});
+    const page=await context.newPage();
+    page.setDefaultTimeout(15000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    const route=base+'?view=inbox&kind=plans&instance=fixture';
+    await page.goto(route);
+    await page.getByLabel('Username').fill('fixture-owner');
+    await page.getByLabel('Password').fill('synthetic-owner-password');
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await page.waitForURL(url=>url.searchParams.get('view')==='inbox'&&url.searchParams.get('kind')==='plans'&&url.searchParams.get('instance')==='fixture');
+    await page.getByRole('heading',{name:'Plans',exact:true}).waitFor();
+    const layout=async(label,width)=>{
+      await page.setViewportSize({width,height:900});
+      const result=await page.evaluate(()=>{
+        const root=document.documentElement;
+        const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);
+        const fields=[...document.querySelectorAll('main input:not([type=hidden]),main select,main textarea')];
+        return {width:root.clientWidth,scroll:root.scrollWidth,
+          duplicateIds:ids.filter((x,i)=>ids.indexOf(x)!==i),
+          unlabelled:fields.filter(e=>!e.labels?.length&&!e.getAttribute('aria-label')).map(e=>e.name)};
+      });
+      assert.equal(result.scroll,result.width,JSON.stringify({label,...result}));
+      assert.deepEqual(result.duplicateIds,[]);
+      assert.deepEqual(result.unlabelled,[]);
+      if(process.env.CRM_BROWSER_EVIDENCE_DIR) {
+        await page.evaluate(()=>scrollTo(0,0));
+        await page.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,label+'.jpg'),type:'jpeg',quality:80});
+      }
+    };
+    await page.getByRole('link',{name:'Create plan',exact:true}).click();
+    const editor=page.locator('form').filter({has:page.locator('input[name="web_action"][value="run_guided"]')});
+    const rows=()=>editor.locator('[data-schema-path="typed[steps]"] > [data-repeat] > [data-repeat-items] > [data-repeat-row]');
+    await editor.locator('input[name="typed[title]"]').fill('Owner linked receipt plan');
+    const planId=await editor.locator('input[name="typed[plan_id]"]').inputValue();
+    assert.match(planId,/^[a-f0-9]{32}$/);
+    assert.equal(await rows().count(),1);
+    const a=await rows().first().locator('[data-generated-reference]').inputValue();
+    await rows().first().locator('textarea[name$="[request]"]').fill('null');
+    await rows().first().locator('input[name$="[missing_input]"]').fill('Choose the exact proposal');
+    await editor.getByRole('button',{name:'Add step',exact:true}).click();
+    assert.equal(await rows().count(),2);
+    const b=await rows().nth(1).locator('[data-generated-reference]').inputValue();
+    assert.match(a,/^[a-f0-9]{32}$/);
+    assert.match(b,/^[a-f0-9]{32}$/);
+    assert.notEqual(a,b);
+    const proposal='owner-plan-ui-'+planId;
+    const upstream={operation:'registry',action:'preview',kind:'proposal',operation_id:a,
+      record_id:proposal,change:'upsert',record:{behaviors:['single'],min_elapsed_days_exclusive:1800,max_elapsed_days_inclusive:1801}};
+    const downstream={operation:'registry',action:'preview',kind:'economics',operation_id:b,
+      record_id:proposal+'-economics',change:'upsert',record:{route:'standard',proposal_id:null}};
+    const second=rows().nth(1);
+    await second.locator('textarea[name$="[request]"]').fill(JSON.stringify(downstream));
+    await second.locator('textarea[name$="[depends_on][lines]"]').fill(a);
+    const binding=second.locator('[data-schema-path$="[bindings]"]');
+    await binding.locator('summary').first().click();
+    await binding.getByRole('button',{name:'Add item',exact:true}).click();
+    await binding.locator('input[name$="[from]"]').fill(a);
+    await binding.locator('input[name$="[target]"]').fill('record.proposal_id');
+    await layout('plan-editor-desktop',1280);
+    await editor.getByRole('button',{name:'Prepare plan',exact:true}).click();
+    await page.getByRole('link',{name:'Open plan',exact:true}).click();
+    await page.getByRole('heading',{name:'Plan steps',exact:true}).waitFor();
+    const steps=()=>page.locator('.plan-steps > li');
+    const progress=page.getByRole('progressbar',{name:'Completed steps'});
+    assert.equal(await progress.getAttribute('value'),'0');
+    assert.equal(await progress.getAttribute('max'),'2');
+    assert.match(await steps().first().innerText(),/Input required/);
+    assert.match(await steps().nth(1).innerText(),/Dependency pending/);
+    assert.match(await steps().nth(1).innerText(),/Waiting for confirmed receipt: Step 1/);
+    assert.equal(await page.getByRole('button',{name:'Execute reviewed operation',exact:true}).count(),0);
+    await layout('plan-pending-desktop',1280);
+    await layout('plan-pending-narrow',320);
+    await steps().first().getByLabel('Exact typed preview request').fill(JSON.stringify(upstream));
+    await steps().first().getByRole('button',{name:'Supply input',exact:true}).click();
+    assert.match(await steps().first().innerText(),/Available/);
+    await page.getByRole('button',{name:'Continue plan',exact:true}).click();
+    assert.match(await steps().first().innerText(),/Ready/);
+    await steps().first().getByRole('link',{name:'Open operation',exact:true}).click();
+    await page.getByRole('heading',{name:'Requested change',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Preview and evidence',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Available actions',exact:true}).waitFor();
+    const exec=page.getByRole('button',{name:'Execute reviewed operation',exact:true});
+    await layout('operation-review-desktop',1280);
+    await layout('operation-review-narrow',320);
+    await exec.click();
+    await page.getByRole('heading',{name:'Attempt history',exact:true}).waitFor();
+    assert.equal(await exec.count(),0);
+    assert.match(await page.locator('.operation-layout').innerText(),/CRM committed/);
+    await page.getByRole('link',{name:'Open associated plan',exact:true}).click();
+    assert.equal(await progress.getAttribute('value'),'1');
+    assert.match(await steps().nth(1).innerText(),/Available/);
+    await page.getByRole('button',{name:'Continue plan',exact:true}).click();
+    await steps().nth(1).getByRole('link',{name:'Open operation',exact:true}).click();
+    await page.getByRole('heading',{name:'Requested change',exact:true}).waitFor();
+    const requested=page.locator('section.operation-panel').filter({has:page.getByRole('heading',{name:'Requested change',exact:true})});
+    const bound=requested.locator('dt').filter({hasText:/^Proposal id$/i});
+    assert.equal(await bound.count(),1);
+    assert.equal(await bound.locator('xpath=following-sibling::dd[1]').innerText(),proposal);
+    await exec.click();
+    assert.equal(await exec.count(),0);
+    await page.getByRole('link',{name:'Open associated plan',exact:true}).click();
+    assert.equal(await progress.getAttribute('value'),'2');
+    assert.equal(await page.getByRole('button',{name:'Continue plan',exact:true}).count(),0);
+    await layout('plan-completed-desktop',1280);
+    await page.goto(base+'?view=history&kind=plans&instance=fixture');
+    await page.getByLabel('Search by title or reference').fill('Owner linked receipt plan');
+    await page.getByRole('button',{name:'Filter',exact:true}).click();
+    const table=page.getByRole('region',{name:'Plan records'});
+    assert.equal(await table.getByRole('row').count(),2);
+    assert.match(await table.innerText(),/2 \/ 2/);
+    await layout('plan-history-narrow',320);
+    await table.getByRole('link',{name:'Open',exact:true}).click();
+    await page.getByRole('link',{name:'Back to plans',exact:true}).click();
+    assert.equal(await page.getByLabel('Search by title or reference').inputValue(),'Owner linked receipt plan');
+    assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'completed');
+    assert.deepEqual(errors,[]);
+    console.log('OWNER_OPERATIONS_BROWSER_RESULT '+JSON.stringify({planId,proposal,a,b}));
+    console.log('OWNER_OPERATIONS_BROWSER_PASS actual guided plan, missing input, binding, dependency and exact reviewed commits, retained progress/history, scoped return and responsive layouts');
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -153,6 +153,18 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
                       remaining=20)
         assert record["title"]==title,record
         search_campaigns.append(record)
+    # Exercise a real clock boundary independently of the duration of
+    # earlier qualification suites. Capture a scheduled Native campaign
+    # and then read it again through the actual browser after activation.
+    boundary_start=int(time.time())+15
+    boundary=create("campaign",title="Search scheduled boundary fixture",type="percent",amount=5,
+                    config={"routes":["standard"],"stack":False,"segments":[segments[0]["id"]]},
+                    start=boundary_start,end=boundary_start+86400,schedule_changed=True,remaining=20)
+    boundary_query=dict(operation="list",mode="campaign",search=boundary["title"],archived=False)
+    boundary_response=api_request("campaign_operations","fixture",method="POST",body=boundary_query)
+    assert boundary_response["ok"],boundary_response
+    boundary_row=next(row for row in boundary_response["list"]["items"] if row["id"]==boundary["id"])
+    assert boundary_row["status"]=="scheduled",boundary_row
     search_cases=[]
     for record in [campaign,*search_campaigns,*segments]:
         q=dict(operation="list",mode=record["mode"],search=record["title"],archived=False)
@@ -165,10 +177,37 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
         result=api_request("campaign_operations","fixture",method="POST",body=q)
         assert result["ok"],result
         search_cases.append(dict(query=q,expected=result["list"]))
+    search_cases.append(dict(query=boundary_query,expected=boundary_response["list"],identity=boundary["id"]))
+    # The source clock, not a mutated or fabricated expected row, establishes
+    # the active state. Earlier API checks use the same physical record.
+    time.sleep(max(0,boundary_start-time.time()+0.1))
     before=(source_digest(),peer_digest())
     assert before[1]==peer_before
     with owner_browser_bridge(work,env,app) as base:
-        run_browser_fixture(runtime,"owner_campaign_search_browser.cjs",base,json.dumps(search_cases))
+        search_stdout=run_browser_fixture(runtime,"owner_campaign_search_browser.cjs",base,json.dumps(search_cases))
+        search_result=json.loads(next(line.removeprefix("OWNER_CAMPAIGN_EXACT_SEARCH_BROWSER ")
+            for line in search_stdout.splitlines() if line.startswith("OWNER_CAMPAIGN_EXACT_SEARCH_BROWSER ")))
+        observations=search_result.pop("statusObservations")
+        assert any(o["case"]==len(search_cases)-1 and o["id"]==boundary["id"] and o["status"]=="active"
+                   for o in observations),observations
+        # A scheduled promotion can cross its start boundary during the
+        # complete browser suite. Confirm every changed status independently
+        # against the same actual Native request; never ignore status or
+        # relax exact identity, query, pagination and other field checks.
+        current={}
+        for observed in observations:
+            idx=observed["case"]
+            entry=search_cases[idx]
+            assert entry["query"]["mode"]=="campaign",observed
+            if idx not in current:
+                response=api_request("campaign_operations","fixture",method="POST",body=entry["query"])
+                assert response["ok"],response
+                current[idx]=response["list"]
+            previous=next(row for row in entry["expected"]["items"] if row["id"]==observed["id"])
+            actual=next(row for row in current[idx]["items"] if row["id"]==observed["id"])
+            assert actual==dict(previous,status=observed["status"]),(observed,previous,actual)
+        assert before==(source_digest(),peer_digest())
+        print("OWNER_CAMPAIGN_EXACT_SEARCH_PASS "+json.dumps(dict(search_result,verified_status_changes=len(observations))),flush=True)
         stdout=run_browser_fixture(runtime,"owner_draft_browser.cjs",base,
             json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign)))
     observed=json.loads(next(line.removeprefix("DRAFT_BROWSER_RESULTS ")
