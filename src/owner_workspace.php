@@ -166,7 +166,7 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
         $html.='<div class="quick-grid">';
         foreach (['customers','campaigns','analytics','opportunities'] as $view) {
             [$name,$summary]=growthOwnerWorkspaces()[$view];
-            $html.='<a class="quick-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>$view])).'"><strong>'.growthOwnerEscape($name).'</strong><span>'.growthOwnerEscape($summary).'</span><span class="quick-arrow" aria-hidden="true">&rarr;</span></a>';
+            $html.='<a class="quick-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>$view])).'"><strong>'.growthOwnerEscape($name).'</strong><span>'.growthOwnerEscape($summary).'</span><span class="quick-arrow">'.growthOwnerIcon('arrow-right').'</span></a>';
         }
         $html.='</div>';
     }

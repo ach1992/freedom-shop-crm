@@ -93,6 +93,8 @@ DOMAINS = {
     "src/owner_console.php": ALL,
     "src/owner_web.php": ALL,
     "src/owner_web.css": COORD,
+    "src/owner_icons.php": COORD | {"unit:api_contract"},
+    "src/third-party/Lucide-LICENSE.txt": {"package", "unit:api_contract"},
     "src/owner_web.js": COORD,
     "src/owner_workspace.php": COORD | {"unit:api_contract"},
     "src/owner_forms.php": COORD | {"unit:api_contract"},

@@ -62,7 +62,8 @@ nav { position: sticky; inset-block-start: 66px; min-block-size: calc(100vh - 66
 .nav-group + .nav-group { margin-block-start: 1.55rem; }
 .nav-label { margin: 0 .65rem .45rem; color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 nav a { display: flex; align-items: center; gap: .65rem; min-block-size: 40px; padding: .55rem .7rem; border-radius: 8px; text-decoration: none; color: var(--muted); margin-block-end: .15rem; font-weight: 520; }
-nav a svg { flex: none; }
+.owner-icon { flex: none; vertical-align: middle; }
+.nav-toggle { gap: .45rem; }
 nav a:hover { color: var(--text); background: var(--surface-2); }
 nav a[aria-current="page"] { background: var(--accent-bg); color: var(--accent); font-weight: 680; }
 .nav-collapsed { --sidebar: 66px; }
