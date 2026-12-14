@@ -11,12 +11,32 @@
   applyTheme(saved);
   document.addEventListener('DOMContentLoaded', () => {
     const theme = document.querySelector('[data-theme-select]');
-    if (theme) {
-      theme.closest('label').hidden = false;
+    const themeToggle = document.querySelector('[data-theme-toggle]');
+    const themeOptions = theme?.closest('details');
+    const preference = matchMedia('(prefers-color-scheme: dark)');
+    const resolvedTheme = () => root.dataset.theme || (preference.matches ? 'dark' : 'light');
+    const syncTheme = () => {
+      const active = resolvedTheme();
+      const label = active === 'dark' ? 'Switch to light appearance' : 'Switch to dark appearance';
+      themeToggle.setAttribute('aria-label', label);
+      themeToggle.title = label;
+      for (const icon of themeToggle.querySelectorAll('[data-theme-icon]')) icon.hidden = icon.dataset.themeIcon !== active;
+    };
+    if (theme && themeToggle) {
+      theme.closest('[data-theme-controls]').hidden = false;
       theme.value = saved === 'light' || saved === 'dark' ? saved : 'system';
-      theme.addEventListener('change', () => {
-        applyTheme(theme.value);
-        write('freedom-crm-theme', theme.value);
+      const choose = value => {
+        theme.value = value;
+        applyTheme(value);
+        write('freedom-crm-theme', value);
+        syncTheme();
+      };
+      theme.addEventListener('change', () => choose(theme.value));
+      themeToggle.addEventListener('click', () => choose(resolvedTheme() === 'dark' ? 'light' : 'dark'));
+      preference.addEventListener('change', syncTheme);
+      syncTheme();
+      document.addEventListener('click', event => {
+        if (themeOptions.open && !event.target.closest('.theme-switch')) themeOptions.open = false;
       });
     }
     document.addEventListener('change', event => {
@@ -48,23 +68,51 @@
         repeat.querySelector(':scope > [data-repeat-add]')?.focus();
       }
     });
+    for (const form of document.querySelectorAll('[data-pending-form]')) {
+      const status = form.querySelector('[data-pending-status]');
+      form.addEventListener('submit', () => {
+        form.setAttribute('aria-busy', 'true');
+        status.hidden = false;
+      });
+      window.addEventListener('pageshow', () => {
+        form.removeAttribute('aria-busy');
+        status.hidden = true;
+      });
+    }
     const toggle = document.querySelector('[data-nav-toggle]');
     const nav = document.getElementById('owner-navigation');
+    const overlay = document.querySelector('[data-nav-overlay]');
+    const main = document.getElementById('main-content');
     if (!toggle || !nav) return;
+    root.classList.add('js-shell');
     toggle.hidden = false;
-    const narrow = matchMedia('(max-width: 800px)');
+    const narrow = matchMedia('(max-width: 920px)');
     const show = expanded => {
-      root.classList.toggle('nav-collapsed', !expanded);
+      root.classList.toggle('nav-collapsed', !narrow.matches && !expanded);
+      root.classList.toggle('nav-open', narrow.matches && expanded);
       toggle.setAttribute('aria-expanded', String(expanded));
-      if (narrow.matches) nav.hidden = !expanded;
-      else nav.hidden = false;
+      nav.hidden = narrow.matches && !expanded;
+      overlay.hidden = !narrow.matches || !expanded;
+      main.inert = narrow.matches && expanded;
     };
-    const restore = () => show(narrow.matches ? false : read('freedom-crm-nav') !== 'collapsed');
+    const restore = () => {
+      if (narrow.matches && nav.contains(document.activeElement)) toggle.focus();
+      show(narrow.matches ? false : read('freedom-crm-nav') !== 'collapsed');
+    };
+    const dismiss = () => { show(false); toggle.focus(); };
     restore();
     toggle.addEventListener('click', () => {
       const expand = toggle.getAttribute('aria-expanded') !== 'true';
       show(expand);
       if (!narrow.matches) write('freedom-crm-nav', expand ? 'expanded' : 'collapsed');
+    });
+    overlay.addEventListener('click', dismiss);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      if (themeOptions?.open) {
+        themeOptions.open = false;
+        themeOptions.querySelector('summary').focus();
+      } else if (narrow.matches && !nav.hidden) dismiss();
     });
     narrow.addEventListener('change', restore);
   });

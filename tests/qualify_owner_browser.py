@@ -189,3 +189,54 @@ def qualify_update_browser(work,env,app,operation_id):
     with owner_browser_bridge(work,env,app) as base:
         run_browser_fixture(runtime,"update_browser.cjs",base,operation_id)
     return True
+
+
+def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_digest):
+    """Run the unchanged browser suites on a fresh Native fixture, without
+    repeating unrelated durable-operation and migration qualification."""
+    import copy
+    import shutil
+    from qualify_growth_api import fpm,configure_principal,TOKEN
+    from qualify_durable_operations import READ,DENIED
+    if not os.environ.get("CRM_BROWSER_RUNTIME"):
+        raise RuntimeError("Focused Owner browser qualification requires CRM_BROWSER_RUNTIME")
+    app=work/"focused-owner-app";app.mkdir()
+    for name in ("api.php","owner.php"):
+        shutil.copy2(ROOT/name,app/name)
+    for name in ("src","scripts"):
+        shutil.copytree(ROOT/name,app/name)
+    (app/"config").mkdir(mode=0o700)
+    cfg=copy.deepcopy(payload["crm"])
+    binding={"fixture":{"actor":9002,"primary":9001}}
+    configure_principal(cfg,TOKEN,"preparer",("read","maintain","coordinate"),binding)
+    configure_principal(cfg,DENIED,"different",("read","coordinate"),{"fixture":{"actor":9001,"primary":9001}})
+    configure_principal(cfg,READ,"observer",("read",),{"fixture":{}})
+    password_hash=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);","synthetic-owner-password"],text=True)
+    cfg["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,
+        capabilities=["read","maintain","coordinate"],instances=binding,public_url="https://fixture.local/owner.php")
+    config=app/"config/config.json";config.write_text(json.dumps(cfg));config.chmod(0o600)
+    init=r"require $argv[1].'/src/runtime_gate.php'; growthGateMaintenance($argv[1],['kind'=>'fixture_init'],fn()=>true);"
+    subprocess.run(["php","-r",init,str(app)],env=env,check=True,capture_output=True)
+    def ok(r):
+        assert r["ok"],r
+        return r
+    with fpm(work,env,app,[i["native_root"] for i in cfg["instances"].values()]) as request:
+        def operation(q,token=TOKEN,instance="fixture",status=200,method=None):
+            m=method or ("GET" if q["action"] in ("inspect","list","plan_inspect","plan_list") else "POST")
+            return request("operations",instance,method=m,auth=token,status=status,
+                extra_query={"query":json.dumps(q)} if m=="GET" else None,body=q if m=="POST" else None)
+        def prepare(q):
+            return ok(operation(dict(action="prepare",request=q)))["intent"]
+        def inspect(intent):
+            return ok(operation(dict(action="inspect",operation_id=intent["operation_id"])))["intent"]
+        def proposal():
+            return dict(operation="registry",action="preview",kind="proposal",
+                record_id="owner-fixture-"+uuid.uuid4().hex,operation_id=uuid.uuid4().hex,change="upsert",
+                record=dict(behaviors=["single"],min_elapsed_days_exclusive=1700,max_elapsed_days_inclusive=1701))
+        before=(source_digest(),peer_digest())
+        for cmd in ("refresh","review"):
+            assert ok(request(cmd,"fixture",method="POST"))["instances"]["fixture"][cmd]=="success"
+        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        assert before==(source_digest(),peer_digest())
+        qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
+        print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)

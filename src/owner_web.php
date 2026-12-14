@@ -8,6 +8,7 @@ require_once __DIR__.'/update_operation.php';
 require_once __DIR__.'/owner_icons.php';
 require_once __DIR__.'/owner_forms.php';
 require_once __DIR__.'/owner_workspace.php';
+require_once __DIR__.'/owner_overview.php';
 
 // Keep the dispatcher's typed JSON objects intact in technical records.
 // Only cast individual presentation envelopes when accessing their fields.
@@ -101,8 +102,8 @@ function growthOwnerDispatch(array $config,array $principal,string $instance,arr
     return growthDispatchRequest($config,$principal,'operations',$instance,$m,
         $m==='GET'?['query'=>$body]:[],$m==='POST'?$body:null,'web')['body'];
 }
-function growthOwnerInstanceSelect(array $config,array $principal,?string $selected,bool $all=false): string {
-    $html='<select name="instance">';
+function growthOwnerInstanceSelect(array $config,array $principal,?string $selected,bool $all=false,?string $label=null): string {
+    $html='<select name="instance"'.($label===null?'':' aria-label="'.growthOwnerEscape($label).'"').'>';
     if ($all) $html.='<option value="">All authorized instances</option>';
     foreach ($principal['instances'] as $key=>$binding)
         $html.='<option value="'.growthOwnerEscape($key).'"'.($key===$selected?' selected':'').'>'.growthOwnerEscape($config['instances'][$key]['name']??$key).'</option>';
@@ -518,17 +519,28 @@ function growthOwnerStateBadge(string $state): string {
     };
     return '<span class="state-pill '.$tone.'">'.growthOwnerEscape(growthOwnerLabel($state)).'</span>';
 }
-function growthOwnerNavigation(array $route): string {
-    $groups=['Workspace'=>['overview'=>'Overview','customers'=>'Customers','campaigns'=>'Campaigns','analytics'=>'Analytics','opportunities'=>'Opportunities'],
+function growthOwnerNavGroups(): array {
+    return ['Workspace'=>['overview'=>'Overview','customers'=>'Customers','campaigns'=>'Campaigns','analytics'=>'Analytics','opportunities'=>'Opportunities'],
         'Operations'=>['inbox'=>'Operations Inbox','plans'=>'Plans','history'=>'History'],
         'System'=>['catalog'=>'Capability Catalog','console'=>'API Console','settings'=>'Settings']];
-    $active=match($route['view']) {
+}
+function growthOwnerNavActive(array $route): string {
+    return match($route['view']) {
         'operation'=>'inbox','plan'=>'plans',
         'inbox'=>($route['kind']??'')==='plans'?'plans':'inbox',
         default=>$route['view']
     };
+}
+function growthOwnerBreadcrumb(array $route): string {
+    $active=growthOwnerNavActive($route);
+    foreach (growthOwnerNavGroups() as $group=>$links)
+        if (isset($links[$active])) return '<div class="breadcrumb"><span>'.growthOwnerEscape($group).' / </span><strong>'.growthOwnerEscape($links[$active]).'</strong></div>';
+    return '';
+}
+function growthOwnerNavigation(array $route): string {
+    $active=growthOwnerNavActive($route);
     $html='<nav id="owner-navigation" aria-label="Primary">';
-    foreach ($groups as $group=>$links) {
+    foreach (growthOwnerNavGroups() as $group=>$links) {
         $html.='<div class="nav-group"><p class="nav-label">'.growthOwnerEscape($group).'</p>';
         foreach ($links as $view=>$label) {
             $target=$view==='plans'?['view'=>'inbox','kind'=>'plans']:['view'=>$view];
@@ -544,8 +556,14 @@ function growthOwnerRender(string $content,?array $principal,string $csrf,array 
     $nonce=growthOwnerEscape($nonce);
     echo '<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Freedom Shop CRM</title><style nonce="'.$nonce.'">'.$style.'</style><script nonce="'.$nonce.'">'.$script.'</script></head><body>';
     if ($principal!==null) {
-        echo '<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><header><div class="brand"><span class="brand-mark" aria-hidden="true">F</span><div><strong>Freedom Shop</strong><small>CRM workspace</small></div></div><div class="account"><button type="button" class="secondary nav-toggle" aria-controls="owner-navigation" aria-expanded="true" data-nav-toggle hidden>'.growthOwnerIcon('menu').'<span>Menu</span></button><label class="theme-control" hidden>Theme<select data-theme-select aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><span class="account-name">'.growthOwnerEscape($principal['name']).'</span>'.
-            growthOwnerPostStart($route,$csrf,'logout').'<button class="secondary">Sign out</button></form></div></header>'.growthOwnerNavigation($route).
+        echo '<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><header class="shell-header"><div class="brand"><span class="brand-mark" aria-hidden="true">F</span><div class="brand-text"><strong>Freedom Shop</strong><small>CRM workspace</small></div></div>'.
+            '<div class="header-content"><div class="header-start"><button type="button" class="icon-button nav-toggle" aria-label="Toggle sidebar" title="Toggle sidebar" aria-controls="owner-navigation" aria-expanded="true" data-nav-toggle hidden>'.growthOwnerIcon('menu').'</button>'.
+            growthOwnerBreadcrumb($route).'</div><div class="account">'.
+            '<div class="theme-switch" data-theme-controls hidden><button type="button" class="icon-button" data-theme-toggle aria-label="Switch appearance" title="Switch appearance"><span data-theme-icon="light">'.growthOwnerIcon('moon').'</span><span data-theme-icon="dark" hidden>'.growthOwnerIcon('sun').'</span></button>'.
+            '<details class="theme-options"><summary class="icon-button" aria-label="Appearance options" title="Appearance options">'.growthOwnerIcon('chevron-down').'</summary><label class="theme-control">Theme<select data-theme-select aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></details></div>'.
+            '<a class="icon-button account-button" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'settings'])).'" aria-label="Account settings" title="'.growthOwnerEscape('Account settings · '.$principal['name']).'">'.growthOwnerIcon('account').'</a>'.
+            growthOwnerPostStart($route,$csrf,'logout').'<button class="icon-button" aria-label="Sign out" title="Sign out">'.growthOwnerIcon('logout').'</button></form></div></div></header>'.
+            growthOwnerNavigation($route).'<div class="nav-overlay" data-nav-overlay hidden></div>'.
             '<main id="main-content" tabindex="-1">'.$content.'</main></div>';
     } else echo '<main class="login"><span class="brand-mark" aria-hidden="true">F</span>'.$content.'</main>';
     echo '</body></html>';

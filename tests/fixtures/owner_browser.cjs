@@ -62,7 +62,7 @@ const { chromium } = require(modulePath);
     assert.equal(await page.getByLabel('Status').inputValue(),'crm_committed');
     const navLink = async name => {
       const link=page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name,exact:true});
-      if (!await link.isVisible()) await page.getByRole('button',{name:'Menu',exact:true}).click();
+      if (!await link.isVisible()) await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
       await link.click();
     };
     await navLink('Capability Catalog');
@@ -80,13 +80,73 @@ const { chromium } = require(modulePath);
     await page.setViewportSize({width:1280,height:900});
     await navLink('Overview');
     await page.getByRole('heading',{name:'Overview',exact:true}).waitFor();
-    await checkLayout('workspace-overview-desktop',1280);
-    await page.getByLabel('Theme',{exact:true}).selectOption('dark');
+    await page.getByRole('heading',{name:'Retained service net by route'}).waitFor();
+    assert.equal(await page.locator('.overview-kpi').count(),4);
+    assert.equal(await page.locator('.result-panel').count(),0);
+    assert.ok(await page.locator('.overview-number').first().innerText()!=='Not available');
+    await checkLayout('workspace-overview-desktop',1440);
+    const toggle=page.getByRole('button',{name:'Toggle sidebar'});
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await page.reload();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await toggle.click();
+    const chooseTheme=async value=>{
+      await page.locator('.theme-options summary').click();
+      await page.getByLabel('Theme',{exact:true}).selectOption(value);
+      await page.keyboard.press('Escape');
+    };
+    await chooseTheme('dark');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
-    await checkLayout('workspace-overview-dark',1280);
-    await page.getByLabel('Theme',{exact:true}).selectOption('light');
+    await checkLayout('workspace-overview-dark',1440);
+    await page.getByRole('button',{name:'Switch to light appearance'}).click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+    await checkLayout('workspace-overview-mobile',390);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    assert.equal(await page.locator('main').evaluate(el=>el.inert),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('main').evaluate(el=>el.inert),false);
+    assert.equal(await toggle.evaluate(el=>el===document.activeElement),true);
+    await chooseTheme('system');
+    assert.equal(await page.locator('html').getAttribute('data-theme'),null);
+    await page.emulateMedia({colorScheme:'dark'});
+    await page.getByRole('button',{name:'Switch to light appearance'}).waitFor();
+    await checkLayout('workspace-overview-system-dark',390);
+    await page.emulateMedia({colorScheme:'light'});
+    await page.getByRole('button',{name:'Switch to dark appearance'}).waitFor();
+    await checkLayout('workspace-overview-narrow',320);
+    await page.setViewportSize({width:1440,height:900});
+    await page.getByLabel('Instance scope',{exact:true}).selectOption('fixture');
+    await page.getByRole('button',{name:'Apply scope'}).click();
+    await page.waitForURL(/instance=fixture/);
+    assert.equal(await page.getByLabel('Instance scope',{exact:true}).inputValue(),'fixture');
+    const overviewTab=async name=>page.locator('.workspace-tabs').getByRole('link',{name,exact:true}).click();
+    for (const [name,heading,label] of [
+      ['Instance status','Instance snapshot status','status'],
+      ['Audience counts','Native audience counts','audience'],
+      ['Review status','Review publication status','review'],
+      ['Refresh snapshots','Current retained status','refresh'],
+      ['Run review','Current retained status','run-review']
+    ]) {
+      await overviewTab(name);
+      await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      await checkLayout('overview-'+label+'-desktop',1440);
+      await checkLayout('overview-'+label+'-mobile',390);
+      const health=await page.locator('.overview-health-table').evaluateAll(regions=>regions.map(region=>({
+        localScroll:region.scrollWidth>region.clientWidth,
+        states:[...region.querySelectorAll('.state-pill')].map(state=>({
+          singleLine:getComputedStyle(state).whiteSpace==='nowrap',
+          fits:state.scrollWidth<=state.clientWidth+1
+        }))
+      })));
+      assert.ok(health.length>0 && health.every(row=>row.localScroll && row.states.every(state=>state.singleLine && state.fits)),JSON.stringify(health));
+      await page.setViewportSize({width:1440,height:900});
+    }
+    await chooseTheme('light');
     await navLink('Customers');
     await page.locator('input[name="ws[limit]"]').fill('1');
     await page.getByRole('button',{name:'View results',exact:true}).click();

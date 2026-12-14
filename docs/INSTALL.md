@@ -62,7 +62,14 @@ or external request is executed. A mutation preview in the console prepares a
 durable operation. Execute only the exact reviewed revision and approval.
 
 The workspace Overview reads retained source snapshots without refreshing them.
-Use the explicit refresh/review actions when needed. Customer links are scoped to
+Scope changes are reads; use the explicit Refresh snapshots and Run review
+actions when needed. The Business overview combines comparable retained values
+only, marks partial subtotals, and retains source cutoffs, coverage exceptions,
+and exact response JSON. Retained service net is dated positive service evidence
+after recorded refunds, not complete accounting revenue or profit. Source
+windows can differ. Audience preview counts may overlap and do not establish
+consent or delivery eligibility. The sidebar can collapse on wide screens and
+opens as a drawer on narrow screens; appearance supports light, dark and system. Customer links are scoped to
 the actual instance and customer ID. Tables and charts use the returned evidence,
 not estimated or invented totals; the report builder retains pagination and exact
 result continuity where the API supports it. All responses remain available as
