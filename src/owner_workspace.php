@@ -56,6 +56,18 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
     $command=growthOwnerWorkspaceCommand($route);
     [$descriptor,$schema,$method,$route,$variants]=growthOwnerWorkspaceSchema($route,$command);
     $route['command']=$command;
+    $prepared=false;
+    if ($command==='campaign_operations'&&($route['subaction']??null)==='preview') {
+        if (is_array($submitted['ws']['draft']??null)&&is_string($submitted['ws']['draft']['_native_base']??null))
+            $prepared=true;
+        elseif (is_string($request['body']??null)) {
+            try {
+                $candidate=growthOwnerConsoleObject($request['body']);
+                $prepared=($candidate->operation??null)==='preview'&&($candidate->draft??null) instanceof stdClass&&
+                    property_exists($candidate->draft,'id')&&property_exists($candidate->draft,'mode')&&property_exists($candidate->draft,'revision');
+            } catch (Throwable) { /* Keep the ordinary exact repair form. */ }
+        }
+    }
     $title=growthOwnerWorkspaces()[$route['view']][2][$command];
     if ($command==='campaign_operations') $title=match($route['subaction']??'') {
         'prepare'=>'Load working definition','detail'=>'Inspect Native record','preview'=>'Prepare reviewed operation',
@@ -63,8 +75,8 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
     };
     $html='<details class="workspace-request panel"'.($collapsed?'':' open').'><summary>'.
         '<span>'.growthOwnerEscape($title).'</span><small>'.($collapsed?'Change request':'Configure request').'</small></summary>'.
-        '<p class="muted">'.growthOwnerEscape($descriptor['description']).'</p>';
-    if (isset($descriptor['operations'])) {
+        '<p class="muted">'.growthOwnerEscape($prepared?'Edit the loaded Native definition and prepare its exact reviewed operation.':$descriptor['description']).'</p>';
+    if (isset($descriptor['operations'])&&!$prepared) {
         $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(array_diff_key($route,array_flip(['subaction','variant']))).
             '<label>Operation'.growthOwnerSelect('subaction',array_keys($descriptor['operations']),$route['subaction']).'</label><button class="secondary">Open form</button></form>';
     }
@@ -95,8 +107,28 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
     $instance=$submitted['instance']??$request['instance']??$route['instance']??null;
     if (!is_string($instance)) $instance=null;
     $requiresInstance=$descriptor['parameters']['instance']['required']??false;
-    $html.=growthOwnerPostStart($route,$csrf,'run_workspace').'<div class="field-grid">'.
-        (isset($descriptor['parameters']['instance'])?'<label class="field"><span>Instance</span>'.growthOwnerInstanceSelect($config,$principal,$instance??($requiresInstance?array_key_first($principal['instances']):null),!$requiresInstance).'</label>':'');
+    $html.=growthOwnerPostStart($route,$csrf,'run_workspace');
+    $displaySchema=$schema;
+    $bound=$prepared&&$instance!==null&&isset($principal['instances'][$instance])&&is_array($values['draft']??null);
+    if ($bound) {
+        $html.='<div class="draft-scope"><div><small>Source instance</small><strong>'.growthOwnerEscape($config['instances'][$instance]['name']??$instance).'</strong></div>'.
+            '<div><small>Working operation reference</small><span class="reference">'.growthOwnerEscape($values['operation_id']??'Not supplied').'</span></div></div>'.
+            growthOwnerHidden(['instance'=>$instance]);
+        $fields=(array)$schema['properties'];
+        foreach (['operation','operation_id','saved_key','saved_revision'] as $key) {
+            if (is_string($values[$key]??null)) {
+                $html.=growthOwnerHidden(['ws['.$key.']'=>$values[$key]]);
+                unset($fields[$key]);
+            }
+        }
+        $displaySchema=$schema;
+        $displaySchema['properties']=(object)$fields;
+        $displaySchema['required']=array_values(array_intersect($schema['required']??[],array_keys($fields)));
+        // Present the intended action before the working definition.
+        if (isset($fields['action'])) $displaySchema['properties']=(object)(['action'=>$fields['action']]+$fields);
+    }
+    $html.='<div class="field-grid">'.
+        (!$bound&&isset($descriptor['parameters']['instance'])?'<label class="field"><span>Instance</span>'.growthOwnerInstanceSelect($config,$principal,$instance??($requiresInstance?array_key_first($principal['instances']):null),!$requiresInstance).'</label>':'');
     foreach (['days','campaign'] as $field) {
         if (!isset($descriptor['parameters'][$field])) continue;
         $parameter=$descriptor['parameters'][$field];
@@ -106,9 +138,9 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
         $html.='</label>';
     }
     $html.='</div>';
-    if ($schema!==null) $html.=growthOwnerFormFields($schema,'ws',$values);
+    if ($displaySchema!==null) $html.=growthOwnerFormFields($displaySchema,'ws',$values);
     $read=$method==='GET'||in_array($command,['analytics','commercial_quote','audience_preview'],true);
-    if ($command==='campaign_operations') $html.='<p class="muted">Read and preview actions use the current Native contract. A mutation preview prepares a durable intent; exact approved execution can commit effects.</p>';
+    if ($command==='campaign_operations') $html.='<p class="muted">'.($bound?'Preview does not apply changes. Open the retained operation to review and execute; load another working definition for a different source or a new intent.':'Read and preview actions use the current Native contract. A mutation preview prepares a durable intent; exact approved execution can commit effects.').'</p>';
     $label=$read?'View results':match($command) {
         'refresh'=>'Refresh snapshots','review'=>'Run review',
         'campaign_operations'=>match($route['subaction']??'') {
@@ -161,7 +193,7 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
                 $data=(array)$data;
                 $html.='<article class="quick-link"><strong>'.growthOwnerEscape($data['name']??$instance).'</strong>'.
                     growthOwnerStateBadge((string)($data['last_attempt']??'unavailable')).
-                    '<span>Freshness: '.growthOwnerEscape(growthOwnerLabel((string)($data['freshness']??'unverified'))).'</span>'.
+                    '<span>Freshness: '.growthOwnerEscape(growthOwnerLabel((string)($data['freshness']??'unverified'))).(is_int($data['age_seconds']??null)?' &middot; '.growthOwnerEscape($data['age_seconds']).' s source age':'').'</span>'.
                     '<span>Source cutoff: '.growthOwnerDisplayValue($data['source_cutoff']??null,'source_cutoff').'</span>'.
                     '<span>Last successful refresh: '.growthOwnerDisplayValue($data['last_success_at']??null,'last_success_at').'</span>';
                 if (isset($data['lifecycle'])) {
@@ -354,7 +386,7 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
     $items=$list['items'];
     if (!$items) $html.='<p class="muted">No matching records in this scope.</p>';
     else {
-        $html.='<div class="table-wrap"><table><thead><tr><th scope="col">Title / reference</th><th scope="col">Type</th><th scope="col">Status / updated</th><th scope="col">Actions</th></tr></thead><tbody>';
+        $html.='<div class="table-wrap"><table class="campaign-records"><thead><tr><th scope="col">Title / reference</th><th scope="col">Type</th><th scope="col">Status / updated</th><th scope="col">Actions</th></tr></thead><tbody>';
         foreach ($items as $item) {
             $row=(array)$item;
             $id=$row['id']??null;$key=$row['draft_key']??null;
@@ -404,7 +436,7 @@ function growthOwnerPreparedDraft(array $config,array $principal,string $csrf,st
     $q->action='save';
     foreach (['saved_key','saved_revision'] as $key) if (isset($result[$key])) $q->$key=$result[$key];
     $request=growthOwnerConsoleRequest(['command'=>'campaign_operations','method'=>'POST','instance'=>$instance,'body'=>$q]);
-    return '<div class="prepared-draft"><h3>Review a working definition</h3><p class="muted">Save a working draft, apply an edit, or activate a new definition through the existing preview and exact approval workflow. Nothing is applied here.</p>'.
+    return '<div class="prepared-draft"><h3>Review a working definition</h3><p class="muted">Choose save, apply or activate, then prepare the reviewed operation.</p>'.
         growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,[],false).'</div>';
 }
 function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?array $result,array $config=[],array $principal=[]): string {

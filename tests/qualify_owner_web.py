@@ -281,6 +281,28 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             ("ws[definition][variant]","1"),("ws[definition][choices][1][kind]",'"users"'),
             ("ws[definition][choices][1][ids][lines]","1001\n1002"),("ws[purpose]",'"marketing"')])
         assert audience["ok"] and api_audience["ok"] and audience["scope"]["observed_members"]==api_audience["scope"]["observed_members"],audience
+        # A compound audience uses the same Native predicate tree, not a
+        # reconstructed membership list. Discover UI branch identities.
+        group={"kind":"all","conditions":[{"kind":"users","ids":[1001,1002]},
+            {"kind":"activity","metrics":["buy"],"measure":"count","operator":"at_least","value":0}]}
+        group_api=api_request("audience_preview","fixture",method="POST",body={"definition":group,"purpose":"marketing"})
+        _,shape=web(dict(view="campaigns",command="audience_preview",variant="0"),cookie=cookie)
+        group_variant=re.search(r'<option value="(\d+)"[^>]*>Combine conditions \(ALL / ANY\)</option>',shape).group(1)
+        activity_variant=re.search(r'<option value="(\d+)"[^>]*>Activity</option>',shape).group(1)
+        gp=f"ws[definition][choices][{group_variant}]"
+        c0=gp+"[conditions][items][0][value]"
+        c1=gp+"[conditions][items][1][value]"
+        grouped,_=workspace_result(dict(view="campaigns",command="audience_preview",variant="0"),[
+            ("ws[definition][variant]",group_variant),(gp+"[kind]",'"all"'),
+            (c0+"[variant]","1"),(c0+"[choices][1][kind]",'"users"'),
+            (c0+"[choices][1][ids][lines]","1001\n1002"),
+            (c1+"[variant]",activity_variant),(c1+f"[choices][{activity_variant}][kind]",'"activity"'),
+            (c1+f"[choices][{activity_variant}][metrics][]",'"buy"'),
+            (c1+f"[choices][{activity_variant}][measure]",'"count"'),
+            (c1+f"[choices][{activity_variant}][operator]",'"at_least"'),
+            (c1+f"[choices][{activity_variant}][value]","0"),("ws[purpose]",'"marketing"')])
+        assert grouped["ok"] and group_api["ok"],(grouped,group_api)
+        assert grouped["scope"]["observed_members"]==group_api["scope"]["observed_members"],grouped
         _,incomplete=web(customers_route,dict(web_action="run_workspace",csrf=token,instance="fixture",
                                              **{"ws[limit]":"1"}),cookie)
         assert "owner_request_incomplete" in incomplete
@@ -290,6 +312,7 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             [("ws[operation]",'"prepare"'),("ws[mode]",'"segment"')])
         assert loaded["ok"] and "Review a working definition" in body,body[-3000:]
         assert "ws[draft][edits][title][_text]" in body and "Prepare review" in body
+        assert "Source instance" in body and "Working operation reference" in body
         native=loaded["draft"]
         oid=uuid.uuid4().hex
         authored,body=workspace_result(dict(view="campaigns",command="campaign_operations",subaction="preview"),[

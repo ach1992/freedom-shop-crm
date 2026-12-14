@@ -161,6 +161,15 @@ class OperationContractTests(unittest.TestCase):
         $q=(object)['operation'=>'preview','operation_id'=>str_repeat('a',32),'draft'=>$native,'action'=>'save'];
         $values=growthOwnerFormValue($schema,$q);
         $encoded=growthOwnerFormRead($schema,$values);
+        $groupSchema=growthApiObject(['definition'=>growthApiAudienceDefinition()],['definition']);
+        $group=(object)['definition'=>(object)['kind'=>'all','conditions'=>[
+            (object)['kind'=>'users','ids'=>[1001,1002]],
+            (object)['kind'=>'activity','metrics'=>['buy'],'measure'=>'count','operator'=>'between','value'=>0,'upper'=>2,
+                'period'=>(object)['kind'=>'rolling','seconds'=>86400]],
+            (object)['kind'=>'any','negated'=>true,'conditions'=>[(object)['kind'=>'everyone']]],
+        ]]];
+        $groupValues=growthOwnerFormValue($groupSchema,$group);
+        $groupRound=growthOwnerFormRead($groupSchema,$groupValues);
         $values['draft']['edits']['title']['_text']='Synthetic edit';
         $changed=growthOwnerFormRead($schema,$values);
         $exactSchema=growthApiObject([
@@ -174,7 +183,8 @@ line",""]],
         $form=growthOwnerFormValue($exactSchema,$exact);
         $round=growthOwnerFormRead($exactSchema,$form);
         echo growthJson(['original'=>$q,'encoded'=>$encoded,'changed'=>$changed,'exact'=>$exact,'round'=>$round,
-            'html'=>growthOwnerFormFields($schema,'ws',$values)]);
+            'html'=>growthOwnerFormFields($schema,'ws',$values),
+            'group'=>$group,'group_round'=>$groupRound,'group_html'=>growthOwnerFormFields($groupSchema,'ws',$groupValues)]);
         """
         r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
             capture_output=True,check=True).stdout)
@@ -183,6 +193,9 @@ line",""]],
         expected["draft"]["title"]="Synthetic edit"
         self.assertEqual(expected,r["changed"])
         self.assertEqual(r["exact"],r["round"])
+        self.assertEqual(r["group"],r["group_round"])
+        self.assertIn("Combine conditions (ALL / ANY)",r["group_html"])
+        self.assertIn("Complete Native audience (JSON)",r["group_html"])
         self.assertIn('name="ws[draft][edits][title][_text]"',r["html"])
         self.assertIn("Original Native definition and identity",r["html"])
 

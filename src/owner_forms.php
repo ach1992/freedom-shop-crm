@@ -17,8 +17,19 @@ function growthOwnerFormPresentationSchema(array $schema): array {
     $v=growthApiAudienceVocabulary();
     $id=growthApiInteger(1);$num=growthApiInteger();
     $kind=static fn(string $name,array $fields=[],array $required=[]): array=>growthApiObject(
-        ['kind'=>growthApiEnum([$name]),'negated'=>['type'=>'boolean']]+$fields,['kind',...$required]);
-    return ['oneOf'=>[
+        ['kind'=>growthApiEnum([$name]),'negated'=>['type'=>'boolean','enum'=>[true],'description'=>'Omit for ordinary matching; Yes negates TRUE/FALSE while retaining UNKNOWN.']]+$fields,['kind',...$required])+['title'=>match($name) {
+            'everyone'=>'Everyone','users'=>'Customer IDs','segment_ref'=>'Saved groups',default=>growthOwnerLabel($name)
+        }];
+    $scope=growthApiObject(['servers'=>growthApiList($id),'plans'=>growthApiList($id),'categories'=>growthApiList($id)])+
+        ['description'=>$v['scope']['meaning']];
+    $period=['oneOf'=>[
+        growthApiObject(['kind'=>growthApiEnum(['rolling']),'seconds'=>$id],['kind','seconds']),
+        growthApiObject(['kind'=>growthApiEnum(['absolute']),'from'=>$id,'to'=>$id],['kind','from','to'])
+    ],'description'=>$v['period']['meaning']];
+    // Present the documented Native vocabulary; actual semantics, ranges,
+    // cross-field constraints, scope and UNKNOWN remain Native-owned.
+    $comparison=['operator'=>growthApiEnum([...$v['operators'],'between']),'value'=>$num,'upper'=>$num];
+    $leaves=[
         $kind('everyone'),
         $kind('users',['ids'=>growthApiList($id)],['ids']),
         $kind('segment_ref',['segments'=>growthApiList($id)],['segments']),
@@ -32,9 +43,26 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $kind('trial_received'),
         $kind('abandoned_buy',['days'=>$num]),
         $kind('subscription',['status'=>growthApiEnum($v['subscription_status']),'days'=>$id,
-            'scope'=>growthApiObject(['servers'=>growthApiList($id),'plans'=>growthApiList($id),'categories'=>growthApiList($id)])],['status']),
-        $schema+['title'=>'Complete Native audience (JSON)']
-    ],'description'=>$schema['description']];
+            'scope'=>$scope],['status']),
+        $kind('activity',['metrics'=>growthApiList(growthApiEnum($v['metrics']))+['minItems'=>1],
+            'measure'=>growthApiEnum($v['activity_measures'])]+$comparison+['period'=>$period,'scope'=>$scope],
+            ['metrics','measure','operator','value'])+['description'=>$v['units']],
+        $kind('subscription_count',['status'=>growthApiEnum($v['subscription_count_status'])]+$comparison+['days'=>$id,'scope'=>$scope],
+            ['status','operator','value']),
+        $kind('promotion_use',['rules'=>growthApiList($id),'status'=>growthApiEnum($v['promotion_status'])]+$comparison+['period'=>$period],
+            ['rules','status','operator','value']),
+        $kind('broadcast_delivery',['broadcasts'=>growthApiList($id)]+$comparison+['period'=>$period],
+            ['broadcasts','operator','value'])
+    ];
+    $exact=$schema+['title'=>'Complete Native audience (JSON)'];
+    // An ordinary group edits any number of direct conditions. Arbitrary
+    // nested or future Native shapes retain their exact JSON path, not a
+    // new nesting/condition limit in the underlying contract.
+    $group=growthApiObject(['kind'=>growthApiEnum(['all','any']),
+        'negated'=>['type'=>'boolean','enum'=>[true]],
+        'conditions'=>growthApiList(['oneOf'=>[...$leaves,$exact]])+['minItems'=>1]],['kind','conditions'])+
+        ['title'=>'Combine conditions (ALL / ANY)','description'=>$v['composition']];
+    return ['oneOf'=>[...$leaves,$group,$exact],'description'=>$schema['description']];
 }
 function growthOwnerFormUnion(array $schema): bool {
     if (!isset($schema['oneOf'])||!is_array($schema['oneOf'])) return false;
