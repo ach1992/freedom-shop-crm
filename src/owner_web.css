@@ -524,13 +524,14 @@ textarea.plain-text { font-family: inherit; }
 .series-previous { background: var(--muted); }
 .analytics-previous-fill { fill: var(--muted); }
 .analytics-line-scroll { overflow-x: auto; }
-.analytics-line-scroll svg { display: block; width: 100%; min-width: 26rem; }
+.analytics-line-scroll svg { display: block; width: 100%; }
 .analytics-axis { stroke: var(--line); stroke-width: 1; }
 .analytics-axis-label { fill: var(--muted); font-size: 11px; }
 .analytics-series { stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
 .analytics-point { fill: var(--accent); }
-.analytics-table table { font-size: .84rem; }
-.analytics-table td,.analytics-table th { vertical-align: top; padding: .65rem; }
+.analytics-table table { font-size: .84rem; width:max-content; min-width:100%; max-width:none; table-layout:auto; }
+.analytics-table td,.analytics-table th { vertical-align: top; padding: .65rem; min-width:5rem; max-width:22rem; }
+.analytics-table td { overflow-wrap:anywhere; }
 .analytics-table td .readable-facts { min-inline-size: 8rem; }
 .analytics-table td details { min-inline-size: 7rem; }
 .analytics-metric-label { display: block; margin-block-start: .5rem; }
@@ -544,6 +545,7 @@ textarea.plain-text { font-family: inherit; }
 }
 @media(max-width: 520px) {
  .analytics-config .field-grid { grid-template-columns: minmax(0,1fr); }
+ .analytics-axis-label { font-size:22px; }
  .analytics-bar-row { grid-template-columns: minmax(0,1fr) auto; }
  .analytics-bar-row svg { grid-column: 1/-1; grid-row: 2; }
 }
@@ -557,8 +559,6 @@ textarea.plain-text { font-family: inherit; }
 .analytics-report-stats>div { display:flex; flex-wrap:wrap; gap:.4rem; align-items:baseline; }
 .analytics-report-stats span,.analytics-report-stats small { color:var(--muted); font-size:.82rem; }
 .analytics-report-stats strong { font-size:1.15rem; font-variant-numeric:tabular-nums; }
-.analytics-table table { table-layout:auto; }
-.analytics-table th,.analytics-table td { min-width:5rem; max-width:22rem; overflow-wrap:anywhere; }
 .analytics-numeric { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .analytics-table:focus-visible,.analytics-line-scroll:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 @media(max-width:1150px) {

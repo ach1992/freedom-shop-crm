@@ -206,6 +206,11 @@ const { chromium } = require(modulePath);
       await page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:button,exact:true})}).locator('select[name="instance"]').selectOption('fixture');
       await page.getByRole('button',{name:button,exact:true}).click();
       await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      if(label==='allowance') {
+        const region=page.locator('.analytics-result .analytics-table').first();
+        assert.equal(await region.getAttribute('tabindex'),'0');
+        await region.getByRole('cell',{name:'Purchased volume bytes',exact:true}).first().waitFor();
+      }
       await checkLayout('workspace-analytics-'+label+'-desktop',1440);
       await checkLayout('workspace-analytics-'+label+'-mobile',390);
       await page.setViewportSize({width:1440,height:900});

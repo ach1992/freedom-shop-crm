@@ -150,6 +150,7 @@ function growthOwnerAnalyticsExact(mixed $v): string {
     return is_int($v)||is_string($v)&&preg_match('/^-?[0-9]+$/D',$v)?growthOwnerFormatNumber($v):growthOwnerDisplayValue($v);
 }
 function growthOwnerAnalyticsTableCells(mixed $v,string $key=''): string {
+    if ($key==='measure'&&is_string($v)&&in_array($v,GROWTH_PURCHASE_DIMENSIONS,true)) return growthOwnerEscape(growthOwnerLabel($v));
     if (is_array($v)||is_object($v)) return growthOwnerReadable($v);
     if (is_float($v)) return '<span class="value analytics-numeric">'.growthOwnerEscape(growthJson($v)).'</span>';
     if ((is_int($v)||is_string($v)&&preg_match('/^-?[0-9]+$/D',$v))&&
@@ -222,7 +223,7 @@ function growthOwnerAnalyticsBucket(string $dimension,string $label,DateTimeZone
 function growthOwnerAnalyticsAxisLabel(float $v): string {
     if ($v===0.0) return '0';
     $unit='';
-    foreach (['T'=>1e12,'B'=>1e9,'M'=>1e6,'K'=>1e3] as $name=>$size)
+    foreach (['E'=>1e18,'P'=>1e15,'T'=>1e12,'B'=>1e9,'M'=>1e6,'K'=>1e3] as $name=>$size)
         if ($v>=$size) {$v/=$size;$unit=$name;break;}
     if ($v<0.001||$v>=1e6) return sprintf('%.3g',$v).$unit;
     $precision=$v>=100?0:($v>=10?1:2);
