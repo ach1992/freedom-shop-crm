@@ -180,6 +180,7 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
     if ($route['view']==='overview') return growthOwnerOverview($config,$principal,$route,$csrf,$request,$outcome,$submitted);
     if ($route['view']==='customers') return growthOwnerCustomers($config,$principal,$route,$csrf,$request,$outcome,$submitted);
     if ($route['view']==='campaigns') return growthOwnerCampaignWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted);
+    if ($route['view']==='analytics') return growthOwnerAnalyticsWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted);
     $html='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($description).'</p></div></div>'.
         growthOwnerWorkspaceTabs($route,$title,$commands);
     $success=($outcome['ok']??false)===true;
@@ -238,53 +239,6 @@ function growthOwnerReadable(mixed $value): string {
         $html.='</dd>';
     }
     return $html.'</dl>';
-}
-function growthOwnerAnalyticsTable(array $rows): ?string {
-    if (!$rows) return null;
-    $dimensions=[];$metrics=[];
-    foreach ($rows as $row) {
-        $row=(array)$row;
-        if (!isset($row['dimensions'],$row['metrics'])) return null;
-        foreach ((array)$row['dimensions'] as $key=>$value) $dimensions[$key]=true;
-        foreach ((array)$row['metrics'] as $key=>$value) $metrics[$key]=true;
-    }
-    $html='<div class="table-wrap"><table><thead><tr>';
-    foreach (array_keys($dimensions) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerLabel($key)).'</th>';
-    foreach (array_keys($metrics) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerLabel($key)).'</th>';
-    $html.='<th scope="col">Details</th></tr></thead><tbody>';
-    foreach ($rows as $row) {
-        $row=(array)$row;
-        $html.='<tr>';
-        foreach (array_keys($dimensions) as $key) $html.='<td>'.growthOwnerDisplayValue(((array)$row['dimensions'])[$key]??null,$key).'</td>';
-        foreach (array_keys($metrics) as $key) $html.='<td>'.growthOwnerDisplayValue(((array)$row['metrics'])[$key]??null,$key).'</td>';
-        $html.='<td><details><summary>View record</summary>'.growthOwnerFacts($row).'</details></td></tr>';
-    }
-    $html.='</tbody></table></div>';
-    // Compare only one actual scalar non-negative metric in a common unit.
-    // Composite, signed and unknown values remain in the exact table.
-    if (count($rows)>1&&$dimensions) foreach (array_keys($metrics) as $metric) {
-        $points=[];$max=0;
-        foreach ($rows as $row) {
-            $row=(array)$row;$value=((array)$row['metrics'])[$metric]??null;
-            if ((!is_int($value)&&!is_float($value))||$value<0||!is_finite((float)$value)) {$points=[];break;}
-            $labels=[];
-            foreach ((array)$row['dimensions'] as $key=>$part)
-                $labels[]=growthOwnerLabel($key).': '.($part===null?'Unknown':(is_scalar($part)?(string)$part:growthJson($part)));
-            $points[]=[implode(' / ',$labels),$value];$max=max($max,$value);
-        }
-        if (!$points||$max<=0) continue;
-        $html.='<details class="chart-panel" open><summary>'.growthOwnerEscape(growthOwnerLabel($metric)).' by returned group</summary>'.
-            '<p class="muted">Returned groups on this page only; the table retains exact values and evidence.</p><div class="metric-chart">';
-        foreach ($points as [$label,$value]) {
-            $width=number_format((float)$value/(float)$max*100,4,'.','');
-            $html.='<div class="metric-row"><span>'.growthOwnerEscape($label).'</span>'.
-                '<svg aria-hidden="true" viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="bar-track" width="100" height="8" rx="2"/>'.
-                '<rect class="bar-fill" width="'.$width.'" height="8" rx="2"/></svg><strong>'.growthOwnerEscape($value).'</strong></div>';
-        }
-        $html.='</div></details>';
-        break;
-    }
-    return $html;
 }
 function growthOwnerWorkspacePage(array $route,string $csrf,?array $request,mixed $page,?string $instance,?string $digest=null): string {
     $page=(array)$page;

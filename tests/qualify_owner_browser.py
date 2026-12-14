@@ -275,6 +275,8 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         token=csrf(web(route,cookie=cookie)[1])
         qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)),populated=True)
         qualify_campaign_views(web,cookie,token,request,native_result)
+        from qualify_owner_analytics import qualify_analytics_views
+        qualify_analytics_views(web,cookie,token,request)
         qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
         qualify_customer_browser(work,env,app,populated=True)
         assert before==(source_digest(),peer_digest())

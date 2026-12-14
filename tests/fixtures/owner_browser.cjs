@@ -166,6 +166,31 @@ const { chromium } = require(modulePath);
     await checkLayout('workspace-analytics-mobile',390);
     await page.setViewportSize({width:1280,height:900});
     await checkLayout('workspace-analytics-desktop',1280);
+    const report=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+    await report.locator('select[name="instance"]').selectOption('fixture');
+    const day=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+    await report.locator('input[name="ws[start]"]').fill(day);
+    await page.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.locator('.analytics-result .analytics-line').first().waitFor();
+    assert.ok(await page.locator('.analytics-result .analytics-table tbody tr').count()>=2);
+    await checkLayout('workspace-analytics-report-desktop',1440);
+    await checkLayout('workspace-analytics-report-mobile',390);
+    await chooseTheme('dark');
+    await checkLayout('workspace-analytics-report-dark',1440);
+    await chooseTheme('light');
+    for(const [tab,heading,label,button] of [
+      ['Customer intelligence','Registration cohorts','intelligence','Run report'],
+      ['Purchased allowance','Exact allowance by window','allowance','Run report'],
+      ['Native catalogue','Stored Native plans','catalogue','View catalogue']
+    ]) {
+      await page.locator('.workspace-tabs').getByRole('link',{name:tab,exact:true}).click();
+      await page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:button,exact:true})}).locator('select[name="instance"]').selectOption('fixture');
+      await page.getByRole('button',{name:button,exact:true}).click();
+      await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      await checkLayout('workspace-analytics-'+label+'-desktop',1440);
+      await checkLayout('workspace-analytics-'+label+'-mobile',390);
+      await page.setViewportSize({width:1440,height:900});
+    }
     await navLink('Campaigns');
     await checkLayout('workspace-campaigns-desktop',1280);
     await page.locator('select[name="ws[mode]"]').selectOption('"segment"');

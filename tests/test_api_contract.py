@@ -142,6 +142,42 @@ class OperationContractTests(unittest.TestCase):
             text=True,capture_output=True,check=True).stdout)
         self.assertEqual(result["checks"],8*(len(values)+2)+12)
 
+    def test_owner_analytics_contract_and_evidence(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $checks=0;
+        $verify=static function(bool $ok,string $label)use(&$checks) {
+            if (!$ok) throw new RuntimeException($label);
+            ++$checks;
+        };
+        foreach (growthAnalyticsSchema()['oneOf'] as $i=>$schema) {
+            $q=growthOwnerAnalyticsDefaultQuery($schema,null);
+            $verify(growthOwnerAnalyticsVariant($q->dataset,$q->mode)===(string)$i,'variant');
+            $round=growthOwnerFormRead($schema,growthOwnerFormValue($schema,$q));
+            $verify(growthAnalyticsInput($q)===growthAnalyticsInput($round),'default round trip '.$i);
+        }
+        foreach (growthOwnerAnalyticsPresets() as $key=>$t) {
+            $schema=growthAnalyticsSchema()['oneOf'][(int)growthOwnerAnalyticsVariant($t[1],'aggregate')];
+            $q=growthOwnerAnalyticsDefaultQuery($schema,$key);
+            $verify($q->group_by===$t[2]&&$q->metrics===$t[3],'preset '.$key);
+        }
+        $line=growthOwnerAnalyticsLine('Observed','day',[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]],'UTC','test');
+        $verify(substr_count($line,'class="analytics-point"')===3&&substr_count($line,'class="analytics-series"')===1,'sparse line');
+        $verify(growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test')==='','no unknown interpolation');
+        $verify(growthOwnerAnalyticsBars('Unknown',[['x',12,null]],'test',true)==='','unknown comparison');
+        $bars=growthOwnerAnalyticsBars('Comparison',[['<tag>',0,'9223372036854775808']],'test',true);
+        $verify(str_contains($bars,'&lt;tag&gt;')&&!str_contains($bars,'<tag>')&&str_contains($bars,'9,223,372,036,854,775,808'),'wide exact and escaping');
+        $verify(growthOwnerAnalyticsMetricProjection('distinct_known_accounts',['observed'=>0,'exact'=>null])===0,'observed zero');
+        $verify(growthOwnerAnalyticsMetricProjection('gap_net_pearson',-0.2)===null,'no invalid scalar chart');
+        $verify(str_contains(growthOwnerAnalyticsCoverage(['financial_date_coverage_complete'=>false],'purchase_events'),'incomplete'),'coverage');
+        $r=['command'=>'analytics','method'=>'GET','instance'=>'fixture','params'=>['query'=>'{"dataset":"purchase_events","mode":"rows","start":1,"end_exclusive":2,"offset":1,"expected_result_sha256":"old"}']];
+        $html=growthOwnerAnalyticsRestart(['view'=>'analytics','command'=>'analytics'],'csrf',$r,'fixture');
+        $verify(!str_contains($html,'expected_result_sha256')&&!str_contains($html,'&quot;offset&quot;')&&str_contains($html,'Restart report'),'restart without stale continuation');
+        echo growthJson(['checks'=>$checks]);
+        """
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
+        self.assertGreaterEqual(result["checks"],36)
+
     def test_owner_catalog_covers_registered_shapes(self):
         # Discover routes from the authoritative registry, not a copied
         # command list. This is rendering/field coverage, not effect execution.
