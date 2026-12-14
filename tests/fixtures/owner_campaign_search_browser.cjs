@@ -9,6 +9,7 @@ const cases=JSON.parse(fixtureJson);
   const browser=await chromium.launch({headless:true});
   try {
     let count=0;
+    const statusObservations=new Map();
     for (const javascriptEnabled of [true,false]) {
       const context=await browser.newContext({ignoreHTTPSErrors:true,javascriptEnabled,viewport:{width:1280,height:900}});
       try {
@@ -31,7 +32,25 @@ const cases=JSON.parse(fixtureJson);
           assert.deepEqual(actual,entry.query);
           const response=JSON.parse(await raw().textContent());
           assert.equal(response.ok,true,JSON.stringify(response));
-          assert.deepEqual(response.list,entry.expected);
+          // The list is read-only, but Native derives campaign status from
+          // the current clock. Keep all other values and ordering exact.
+          // Any observed status change must match a second actual Native
+          // API observation, verified by the Python fixture after this run.
+          if(entry.query.mode==='campaign') {
+            const stable=list=>({...list,items:list.items.map(({status,...row})=>row)});
+            assert.deepEqual(stable(response.list),stable(entry.expected));
+            response.list.items.forEach((item,index)=>{
+              const expected=entry.expected.items[index];
+              assert.equal(typeof item.status,typeof expected.status);
+              assert.equal(typeof item.status,'string');
+              if(item.status!==expected.status) {
+                const observation={case:cases.indexOf(entry),id:item.id,status:item.status};
+                statusObservations.set(JSON.stringify(observation),observation);
+              }
+            });
+          } else {
+            assert.deepEqual(response.list,entry.expected);
+          }
           const value=entry.query.search;
           if(value===''||/[\x00-\x1f\x7f]/.test(value)) {
             assert.equal(await plain.count(),0);
@@ -99,6 +118,6 @@ const cases=JSON.parse(fixtureJson);
         await assertResult(draft);
       } finally {await context.close();}
     }
-    console.log('OWNER_CAMPAIGN_EXACT_SEARCH_PASS '+JSON.stringify({checks:count,javascript:[true,false],nativeCases:cases.length}));
+    console.log('OWNER_CAMPAIGN_EXACT_SEARCH_BROWSER '+JSON.stringify({checks:count,javascript:[true,false],nativeCases:cases.length,statusObservations:[...statusObservations.values()]}));
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});
