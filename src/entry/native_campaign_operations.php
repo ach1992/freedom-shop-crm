@@ -443,6 +443,28 @@ function growthOpStageReadSupport(mysqli $db): string {
     return $owner && count($rows)===3?'supported':'unavailable';
 }
 
+/** Source-owned vocabulary only. Do not query payment configuration,
+ * provider endpoints, or infer current availability from registered keys. */
+function growthOpCommercialSourceContracts(): array {
+    $conditions=function_exists('achbotCommercialConditionKinds');
+    $payment=function_exists('achbotPromotionPaymentChoices');
+    $lifecycle=function_exists('achbotAudienceLifecycleStatuses')&&function_exists('achbotAudienceLifecycleRoutes');
+    $domains=[];$events=[];
+    if ($conditions) foreach (['subject','transaction','topup'] as $domain)
+        $domains[$domain]=achbotCommercialConditionKinds($domain);
+    if ($lifecycle) foreach (['service_lifecycle','payment_lifecycle'] as $kind)
+        $events[$kind]=['current'=>achbotAudienceLifecycleStatuses($kind,'current'),
+            'event'=>achbotAudienceLifecycleStatuses($kind,'event'),'routes'=>array_keys(achbotAudienceLifecycleRoutes($kind))];
+    return ['basis'=>'installed_native_authoring_vocabulary','availability'=>'not_evaluated',
+        'commercial_conditions'=>['support'=>$conditions?'supported':'unsupported','domains'=>$conditions?$domains:null],
+        'payment_choices'=>['support'=>$payment?'supported':'unsupported',
+            'service'=>$payment?array_values(achbotPromotionPaymentChoices(false)):null,
+            'topup'=>$payment?array_values(achbotPromotionPaymentChoices(true)):null],
+        'lifecycle_conditions'=>['support'=>$lifecycle?'supported':'unsupported','kinds'=>$lifecycle?$events:null],
+        'activity'=>['measures'=>function_exists('achbotAudienceActivityMeasures')?achbotAudienceActivityMeasures():null,
+            'verified_service_metrics'=>function_exists('achbotServiceSuccessMetrics')?array_keys(achbotServiceSuccessMetrics()):null]];
+}
+
 function growthOpSourceFeatures(mysqli $db): array {
     $stages=growthOpStageReadSupport($db);
     return ['campaign_stages'=>$stages,
@@ -547,7 +569,7 @@ function growthOpPreparedResult(array $result): array {
     $draft=$result['draft'];
     if (($draft['mode']??null)==='campaign'&&array_key_exists('stages',$draft)&&function_exists('achbotCampaignStageNew'))
         $result['stage_template']=achbotCampaignStageNew();
-    return ['ok'=>true]+$result;
+    return ['ok'=>true]+$result+['source_contracts'=>growthOpCommercialSourceContracts()];
 }
 
 function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
@@ -645,7 +667,8 @@ try {
             return growthOpPreparedResult(['draft'=>growthOpPrepare($db,growthOpMode($q['mode']??null),$q['id']??null,$now,$q['stage_only']??false)]);
         }),
         'list'=>['ok'=>true,'list'=>growthOpTx($db,fn()=>growthOpList($db,$ctx,$q,$now))],
-        'capabilities'=>['ok'=>true,'source_features'=>growthOpTx($db,fn()=>growthOpSourceFeatures($db))],
+        'capabilities'=>['ok'=>true,'source_features'=>growthOpTx($db,fn()=>growthOpSourceFeatures($db)),
+            'source_contracts'=>growthOpCommercialSourceContracts()],
         'detail'=>['ok'=>true,'detail'=>growthOpTx($db,fn()=>growthOpDetail($db,$ctx,$q,$now))],
         'report'=>['ok'=>true,'report'=>growthOpReport($db,$ctx,$q,$now)],
         'preview'=>['ok'=>true,'preview'=>growthOpTx($db,fn()=>growthOpPreview($db,$ctx,growthOpWorking($ctx,$q,$owner),$owner,$now,growthPlanningPolicy($ctx)))],

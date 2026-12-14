@@ -419,6 +419,52 @@ line",""]],
         self.assertIn('name="ws[draft][edits][title][_text]"',r["html"])
         self.assertIn("Original Native definition and identity",r["html"])
 
+    def test_native_commercial_condition_and_payment_forms(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $config=(object)['routes'=>['renew'],'stack'=>false,'segments'=>[7],
+            'subject_conditions'=>(object)['kind'=>'all','conditions'=>[
+                (object)['kind'=>'subject_auto_renew','value'=>false],
+                (object)['kind'=>'subject_remaining_time','operator'=>'between','value'=>0,'upper'=>7200],
+                (object)['kind'=>'any','conditions'=>[(object)['kind'=>'subject_ended','value'=>true]]]
+            ]],
+            'transaction_conditions'=>(object)['kind'=>'transaction_network','value'=>['TRC20'],'negated'=>true],
+            'subject_limit'=>0,'public_title'=>"Example\r\nexact"];
+        $schema=growthApiObject(['config'=>growthOwnerPromotionConfigSchema('campaign')],['config']);
+        $q=(object)['config'=>$config];
+        $form=growthOwnerFormValue($schema,$q);
+        $round=growthOwnerFormRead($schema,$form);
+        $html=growthOwnerFormFields($schema,'ws',$form);
+        $future=clone $config;$future->native_future_field=(object)['a'=>false,'b'=>null];
+        $futureQ=(object)['config'=>$future];
+        $futureRound=growthOwnerFormRead($schema,growthOwnerFormValue($schema,$futureQ));
+        $paySchema=growthApiObject(['payment'=>growthApiPaymentChoice()]);
+        $payment=(object)['payment'=>(object)['method'=>'wallet','network'=>null]];
+        $payRound=growthOwnerFormRead($paySchema,growthOwnerFormValue($paySchema,$payment));
+        $audSchema=growthApiObject(['definition'=>growthApiAudienceDefinition()],['definition']);
+        $aud=(object)['definition'=>(object)['kind'=>'payment_lifecycle','basis'=>'event',
+            'status'=>'credited','operator'=>'at_least','value'=>1,
+            'period'=>(object)['kind'=>'rolling','seconds'=>86400]]];
+        $audRound=growthOwnerFormRead($audSchema,growthOwnerFormValue($audSchema,$aud));
+        $distribution=growthCommercialDistributionValues(['ordinary'=>[
+            'order_id'=>8,'offer'=>['id'=>9],'final_price_toman'=>null,'conditional_price_toman'=>40,
+            'payment'=>['selected'=>['method'=>'nowpayments','network'=>null,'network_known'=>false]]
+        ]],['ordinary_order_id','ordinary_offer_id','ordinary_final_price_toman','ordinary_conditional_price_toman','ordinary_payment_network_known','ordinary_payment_network']);
+        echo growthJson(['q'=>$q,'round'=>$round,'html'=>$html,'future'=>$futureQ,'future_round'=>$futureRound,
+            'payment'=>$payment,'pay_round'=>$payRound,'aud'=>$aud,'aud_round'=>$audRound,'distribution'=>$distribution]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["q"],r["round"])
+        self.assertEqual(r["future"],r["future_round"])
+        self.assertEqual(r["payment"],r["pay_round"])
+        self.assertEqual(r["aud"],r["aud_round"])
+        self.assertIn("Target subscription conditions",r["html"])
+        self.assertIn("Transaction conditions",r["html"])
+        self.assertEqual(r["distribution"],dict(ordinary_order_id=8,ordinary_offer_id=9,
+            ordinary_final_price_toman=None,ordinary_conditional_price_toman=40,
+            ordinary_payment_network_known=False,ordinary_payment_network=None))
+
     def test_owner_draft_edit_intents_and_exact_text(self):
         php=r"""
         require 'src/owner_web.php';

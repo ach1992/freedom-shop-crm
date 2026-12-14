@@ -183,7 +183,11 @@ function growthCommercialDistributionFields(): array {
         'incremental_saving_toman'=>'Paired known price reduction; null for non-comparable quotes'];
     foreach (['ordinary','prospective'] as $arm) {
         foreach (['status'=>'Native quote status','reason'=>'Native quote reason','plan_id'=>'Native quote plan',
-            'server_id'=>'Native quote server','final_price_toman'=>'Known final price in Toman',
+            'server_id'=>'Native quote server','order_id'=>'Exact target order','offer_id'=>'Exact configured add-on offer',
+            'final_price_toman'=>'Known final price in Toman','conditional_price_toman'=>'Conditional candidate price in Toman, never a known final price',
+            'price_qualification'=>'Native price evidence qualification','payment_method'=>'Native selected payment method',
+            'payment_network'=>'Native selected incoming network','payment_network_known'=>'Native selected network known marker (false is explicit unknown)',
+            'payment_availability'=>'Native selected payment availability',
             'quantity'=>'Native quoted item quantity','units_qualification'=>'Native units qualification',
             'unlimited_volume'=>'Native unlimited volume marker'] as $name=>$description)
             $fields[$arm.'_'.$name]=$description.'; null if not observed';
@@ -204,7 +208,14 @@ function growthCommercialDistributionValues(array $row,array $keys): array {
             $values[$key]=$v;continue;
         }
         [$arm,$field]=explode('_',$key,2);$quote=$row[$arm]??[];
-        $values[$key]=$quote[$field]??null;
+        $values[$key]=match($field) {
+            'offer_id'=>$quote['offer']['id']??null,
+            'payment_method'=>$quote['payment']['selected']['method']??null,
+            'payment_network'=>$quote['payment']['selected']['network']??null,
+            'payment_network_known'=>$quote['payment']['selected']['network_known']??null,
+            'payment_availability'=>$quote['payment']['selected_availability']??null,
+            default=>$quote[$field]??null
+        };
         foreach (['duration_seconds','volume_bytes'] as $unit) if (str_starts_with($field,$unit.'_')) {
             if (($quote['units_qualification']??null)==='known_under_stated_terms'&&
                 !($unit==='volume_bytes'&&!empty($quote['unlimited_volume'])))

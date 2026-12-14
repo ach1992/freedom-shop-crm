@@ -12,21 +12,97 @@ function growthOwnerFormIsList(array $schema): bool {
         in_array($schema['items']['type'],['string','integer','number','boolean'],true)&&
         !($schema['items']['nullable']??false)&&!($schema['nullable']??false);
 }
+/** Shared presentation only. Exact JSON remains available for arbitrary
+ * nesting, future source vocabulary and unsupported guided shapes. */
+function growthOwnerConditionLeaf(string $name,array $fields=[],array $required=[]): array {
+    return growthApiObject(['kind'=>growthApiEnum([$name]),
+        'negated'=>['type'=>'boolean','enum'=>[true],'description'=>'Omit for ordinary matching; Yes negates TRUE/FALSE while retaining UNKNOWN.']]+$fields,
+        ['kind',...$required])+['title'=>match($name) {
+            'everyone'=>'Everyone','users'=>'Customer IDs','segment_ref'=>'Saved groups',default=>growthOwnerLabel($name)
+        }];
+}
+function growthOwnerConditionUnion(array $leaves,array $exact,string $description): array {
+    $group=growthApiObject(['kind'=>growthApiEnum(['all','any']),
+        'negated'=>['type'=>'boolean','enum'=>[true]],
+        'conditions'=>growthApiList(['oneOf'=>[...$leaves,$exact]])+['minItems'=>1]],['kind','conditions'])+
+        ['title'=>'Combine conditions (ALL / ANY)','description'=>growthApiAudienceVocabulary()['composition']];
+    return ['oneOf'=>[...$leaves,$group,$exact],'description'=>$description];
+}
+function growthOwnerCommercialConditionSchema(string $domain): array {
+    $leaves=[growthOwnerConditionLeaf('everyone')];
+    $comparison=['operator'=>growthApiEnum(['at_least','at_most','exactly','between']),'value'=>growthApiInteger(),'upper'=>growthApiInteger()];
+    $bool=['type'=>'boolean'];$true=$bool+['enum'=>[true]];
+    foreach (growthApiCommercialConditionVocabulary()[$domain] as $name=>$type) {
+        $unit=match($type) {'seconds'=>'Seconds','bytes'=>'Bytes','percent'=>'Percent','toman'=>'Toman','number'=>'Quantity',default=>null};
+        if ($unit!==null) {
+            $fields=$comparison;
+            $fields['value']['owner_label']='Value ('.$unit.')';$fields['upper']['owner_label']='Upper ('.$unit.', for between)';
+            $leaf=growthOwnerConditionLeaf($name,$fields,['operator','value']);
+        } elseif ($type==='bool') $leaf=growthOwnerConditionLeaf($name,['value'=>$bool],['value']);
+        elseif ($type==='instant') $leaf=growthOwnerConditionLeaf($name,['value'=>growthApiInteger(1)+['owner_label'=>'UTC epoch seconds']],['value']);
+        elseif (in_array($type,['methods','networks'],true)) $leaf=growthOwnerConditionLeaf($name,['value'=>growthApiList(['type'=>'string'])+[
+            'owner_label'=>$type==='methods'?'Registered method keys':'Registered network keys',
+            'description'=>'One exact Native registry key per line. Inspect installed source capabilities; these are not availability assertions.']],['value']);
+        else {
+            $value=['type'=>'object','description'=>'Exact Native activity leaf, including its verified metrics, measure, comparison and optional payment/calendar evidence.'];
+            $fields=['value'=>$value];$required=['value'];
+            if ($name==='subject_activity') {
+                $fields+=['identity'=>growthApiEnum(['reference','physical']),
+                    'continuous'=>$true,'reset_on_end'=>$true,
+                    'admission'=>['type'=>'object','description'=>'Exact historical subject-condition tree, without recursive subject-history predicates.']];
+                $required[]='identity';
+            }
+            $leaf=growthOwnerConditionLeaf($name,$fields,$required);
+        }
+        $leaves[]=$leaf;
+    }
+    $description=match($domain) {
+        'subject'=>'Target subscription only, not another order belonging to the customer. Missing live or historical proof stays unknown.',
+        default=>'Proposed transaction only. Native compares original purchased units and selected payment evidence, not customer membership.'
+    };
+    return growthOwnerConditionUnion($leaves,['type'=>'object','title'=>'Complete Native conditions (JSON)'],$description);
+}
+function growthOwnerPromotionConfigSchema(string $mode): array {
+    $service=in_array($mode,['campaign','coupon'],true);
+    $id=growthApiInteger(1);$text=['type'=>'string','owner_exact_text'=>true];
+    $exact=['type'=>'object','description'=>'Exact Native value in JSON.'];
+    $fields=['segments'=>growthApiList($id)+['owner_label'=>'Customer group IDs']];
+    $required=[];
+    if ($service) {
+        $fields=['routes'=>growthApiList(growthApiEnum(['standard','custom','renew','auto_renew','day','volume'])),
+            'stack'=>['type'=>'boolean']]+$fields+[
+            'scope'=>growthApiObject(['servers'=>growthApiList($id),'plans'=>growthApiList($id),'categories'=>growthApiList($id)]),
+            'subject_conditions'=>['type'=>'object','owner_commercial_domain'=>'subject','owner_label'=>'Target subscription conditions'],
+            'transaction_conditions'=>['type'=>'object','owner_commercial_domain'=>'transaction','owner_label'=>'Transaction conditions'],
+            'subject_limit'=>growthApiInteger(),'public_title'=>$text,'public_description'=>$text,
+            'volume'=>$exact,'days'=>$exact,'benefit_pattern'=>$exact];
+        $required=['routes','stack'];
+        if ($mode==='campaign') $fields['authoring']=$exact+['owner_advanced_field'=>true];
+        else $fields['campaign_id']=$id;
+    } else {
+        $fields+=['audience'=>['type'=>'object','nullable'=>true,'owner_retained'=>true],'campaign_id'=>$id];
+        if ($mode==='topup') $fields+=['transaction_conditions'=>['type'=>'object','owner_commercial_domain'=>'topup','owner_label'=>'Transaction conditions'],'benefit_pattern'=>$exact];
+    }
+    return ['oneOf'=>[growthApiObject($fields,$required)+['title'=>'Customer groups, subscription & transaction terms'],
+        ['type'=>'object','title'=>'Complete Native configuration (JSON)']],
+        'owner_exact_nonobject'=>true,'owner_label'=>'Commercial configuration',
+        'description'=>'Customer membership and target subscription/transaction conditions are separate. Newer fields require a supporting installed Native source. Inspect its capabilities before authoring. Exact JSON preserves any other fields.'];
+}
 function growthOwnerFormPresentationSchema(array $schema): array {
+    if (isset($schema['owner_commercial_domain'])) return growthOwnerCommercialConditionSchema($schema['owner_commercial_domain']);
     $stage=($schema['owner_stage_conditions']??false)===true;
     if (!$stage&&$schema!==growthApiAudienceDefinition()) return $schema;
     $v=growthApiAudienceVocabulary();
     $id=growthApiInteger(1);$num=growthApiInteger();
-    $kind=static fn(string $name,array $fields=[],array $required=[]): array=>growthApiObject(
-        ['kind'=>growthApiEnum([$name]),'negated'=>['type'=>'boolean','enum'=>[true],'description'=>'Omit for ordinary matching; Yes negates TRUE/FALSE while retaining UNKNOWN.']]+$fields,['kind',...$required])+['title'=>match($name) {
-            'everyone'=>'Everyone','users'=>'Customer IDs','segment_ref'=>'Saved groups',default=>growthOwnerLabel($name)
-        }];
+    $kind=static fn(string $name,array $fields=[],array $required=[]): array=>growthOwnerConditionLeaf($name,$fields,$required);
     $scope=growthApiObject(['servers'=>growthApiList($id),'plans'=>growthApiList($id),'categories'=>growthApiList($id)])+
         ['description'=>$v['scope']['meaning']];
     $period=['oneOf'=>[
         growthApiObject(['kind'=>growthApiEnum(['rolling']),'seconds'=>$id],['kind','seconds']),
         growthApiObject(['kind'=>growthApiEnum(['absolute']),'from'=>$id,'to'=>$id],['kind','from','to'])
     ],'description'=>$v['period']['meaning']];
+    $paymentScope=growthApiObject(['methods'=>growthApiList(['type'=>'string']),'networks'=>growthApiList(['type'=>'string'])]);
+    $activityPayment=$paymentScope;$activityPayment['properties']=(object)((array)$paymentScope['properties']+['origins'=>growthApiList(['type'=>'string'])]);
     // Present the documented Native vocabulary; actual semantics, ranges,
     // cross-field constraints, scope and UNKNOWN remain Native-owned.
     $comparison=['operator'=>growthApiEnum([...$v['operators'],'between']),'value'=>$num,'upper'=>$num];
@@ -45,8 +121,10 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $kind('abandoned_buy',['days'=>$num]),
         $kind('subscription',['status'=>growthApiEnum($v['subscription_status']),'days'=>$id,
             'scope'=>$scope],['status']),
-        $kind('activity',['metrics'=>growthApiList(growthApiEnum($v['metrics']))+['minItems'=>1],
-            'measure'=>growthApiEnum($v['activity_measures'])]+$comparison+['period'=>$period,'scope'=>$scope],
+        $kind('activity',['metrics'=>growthApiList(growthApiEnum($v['activity_metrics']))+['minItems'=>1],
+            'measure'=>growthApiEnum($v['activity_measures'])]+$comparison+['period'=>$period,'scope'=>$scope,
+                'payment'=>$activityPayment,'calendar'=>['type'=>'object','description'=>'Exact Native calendar filter (verified events only).'],
+                'max_gap_seconds'=>$id,'break_metrics'=>growthApiList(['type'=>'string'])],
             ['metrics','measure','operator','value'])+['description'=>$v['units']],
         $kind('subscription_count',['status'=>growthApiEnum($v['subscription_count_status'])]+$comparison+['days'=>$id,'scope'=>$scope],
             ['status','operator','value']),
@@ -55,6 +133,15 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $kind('broadcast_delivery',['broadcasts'=>growthApiList($id)]+$comparison+['period'=>$period],
             ['broadcasts','operator','value'])
     ];
+    foreach ($v['lifecycle'] as $name=>$vocabulary) foreach (['current','event'] as $basis) {
+        $fields=['basis'=>growthApiEnum([$basis]),'status'=>growthApiEnum($vocabulary[$basis])]+$comparison+
+            ['scope'=>$scope,'routes'=>growthApiList(growthApiEnum($vocabulary['routes']))];
+        if ($basis==='event') $fields['period']=$period;
+        if ($name==='payment_lifecycle') $fields['payment']=$paymentScope;
+        $leaf=$kind($name,$fields,['basis','status','operator','value']);
+        $leaf['title']=growthOwnerLabel($name).' / '.($basis==='event'?'Verified event':'Current state');
+        $leaves[]=$leaf;
+    }
     if ($stage) {
         $reference=['type'=>'string','owner_label'=>'Earlier stage key'];
         $leaves[]=$kind('stage_ack',['stage'=>$reference],['stage'])+['description'=>'Positive Native delivery acknowledgment for an earlier stage.'];
@@ -63,14 +150,7 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $leaves[]=$kind('campaign_eligible');
     }
     $exact=array_diff_key($schema,['owner_stage_conditions'=>true])+['title'=>$stage?'Exact conditions (JSON)':'Complete Native audience (JSON)'];
-    // An ordinary group edits any number of direct conditions. Arbitrary
-    // nested or future Native shapes retain their exact JSON path, not a
-    // new nesting/condition limit in the underlying contract.
-    $group=growthApiObject(['kind'=>growthApiEnum(['all','any']),
-        'negated'=>['type'=>'boolean','enum'=>[true]],
-        'conditions'=>growthApiList(['oneOf'=>[...$leaves,$exact]])+['minItems'=>1]],['kind','conditions'])+
-        ['title'=>'Combine conditions (ALL / ANY)','description'=>$v['composition']];
-    return ['oneOf'=>[...$leaves,$group,$exact],'description'=>$schema['description']];
+    return growthOwnerConditionUnion($leaves,$exact,$schema['description']);
 }
 function growthOwnerFormUnion(array $schema): bool {
     if (!isset($schema['oneOf'])||!is_array($schema['oneOf'])) return false;
@@ -95,6 +175,7 @@ function growthOwnerFormUnionIndex(array $schema,mixed $value): ?int {
     $fields=(array)$value;$fallback=null;
     foreach ($schema['oneOf'] as $index=>$branch) {
         if (!growthOwnerFormIsObject($branch)) {$fallback=$index;continue;}
+        if (($schema['owner_exact_nonobject']??false)&&is_array($value)&&array_is_list($value)) continue;
         $properties=(array)$branch['properties'];
         if (array_diff_key($fields,$properties)||array_diff($branch['required']??[],array_keys($fields))) continue;
         foreach ($fields as $key=>$part) {
@@ -224,7 +305,9 @@ function growthOwnerDraftPresentationSchema(stdClass $draft,?stdClass $stageTemp
             if ($key==='end') $schedule[$key]=['type'=>'integer','nullable'=>true]+$schedule[$key];
             continue;
         }
-        $fields[$key]=match($key) {'definition'=>growthApiAudienceDefinition(),'stages'=>growthOwnerStageSchema($stageTemplate),default=>growthOwnerDraftField($value)};
+        $fields[$key]=match($key) {'definition'=>growthApiAudienceDefinition(),'stages'=>growthOwnerStageSchema($stageTemplate),
+            'config'=>$promotion?growthOwnerPromotionConfigSchema($draft->mode):growthOwnerDraftField($value),
+            default=>growthOwnerDraftField($value)};
         if ($promotion&&$key==='remaining') {
             if ($value===null) $fields[$key]=['type'=>'integer','nullable'=>true];
             $fields[$key]['owner_label']='Remaining capacity';

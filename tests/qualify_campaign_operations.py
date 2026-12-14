@@ -18,7 +18,84 @@ DENIED_TOKEN = "fixture-native-denied"
 SECOND_ACTOR_TOKEN = "fixture-second-authorized-actor"
 
 
-def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result):
+def qualify_commercial_contracts(request, cli, native, source_digest, peer_digest, journal_digest):
+    """Actual Native contract probe, exact quote choices, and read-only parity."""
+    before=(source_digest(),peer_digest(),journal_digest())
+    q={"operation":"capabilities","source":True}
+    result=request("campaign_operations","fixture",method="POST",auth=READ_TOKEN,body=q)
+    assert result["ok"],result
+    contract=result["source_contracts"]
+    assert cli(q,token=READ_TOKEN)["source_contracts"]==contract
+    assert contract["availability"]=="not_evaluated",contract
+    assert request("campaign_operations","peer",method="POST",auth=READ_TOKEN,body=q,status=403)["error"]["code"]=="instance_not_authorized"
+    caps=request("capabilities",auth=READ_TOKEN,extra_query={"query":json.dumps({"command":"commercial_quote"})})
+    assert caps["ok"],caps
+    base={"route":"standard","plan_id":7,"customer_id":1001}
+    def quotes(requests,scenario=None,**extra):
+        body=dict(requests=requests,view="rows",**extra)
+        if scenario is not None: body["scenario"]=scenario
+        result=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=body)
+        assert result["ok"],result
+        return result["quote"]
+    normal=quotes([base])
+    assert normal["page"]["rows"][0]["ordinary"]["final_price_toman"]==60,normal
+    payment=contract["payment_choices"]
+    conditions=contract["commercial_conditions"]
+    lifecycle=contract["lifecycle_conditions"]
+    if not (native/"src/Finance/CommercialConditions.php").exists():
+        assert conditions=={"support":"unsupported","domains":None},conditions
+        assert payment=={"support":"unsupported","service":None,"topup":None},payment
+        assert lifecycle=={"support":"unsupported","kinds":None},lifecycle
+        unavailable=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,
+            body={"requests":[dict(base,payment={"method":"wallet","network":None})],"view":"rows"})
+        assert not unavailable["ok"],unavailable
+    else:
+        assert conditions["support"]==payment["support"]==lifecycle["support"]=="supported",contract
+        choices={(x["method"],x["network"]):x for x in payment["service"]}
+        for key,known in [(("wallet",None),True),(("nowpayments",None),False),(("manual_usdt","TRC20"),True)]:
+            assert choices[key]["network_known"] is known,choices
+        assert all(x["method"]!="wallet" for x in payment["topup"]),payment
+        wallet={"method":"wallet","network":None}
+        hosted={"method":"nowpayments","network":None}
+        trx={"method":"manual_usdt","network":"TRC20"}
+        scenario={"mode":"campaign","terms":{"title":"Synthetic payment conditions","type":"percent","amount":70,
+                  "priority":100,"remaining":100,"limit":1,"config":{"routes":["standard"],"stack":True,
+                  "transaction_conditions":{"kind":"transaction_method","value":["wallet"]}}},
+                  "prospective_group":{"kind":"users","ids":[1001]}}
+        cases=[dict(base,payment=wallet),dict(base,payment=hosted),dict(base,payment=trx),base]
+        answer=quotes(cases,scenario)
+        rows=answer["page"]["rows"]
+        assert rows[0]["prospective"]["final_price_toman"]==30,rows[0]
+        assert rows[1]["prospective"]["final_price_toman"]==60,rows[1]
+        assert rows[2]["prospective"]["final_price_toman"]==60,rows[2]
+        for row,expected in zip(rows[:3],[True,False,True]):
+            assert row["ordinary"]["payment"]["selected"]["network_known"] is expected,row
+        scenario["terms"]["config"]["transaction_conditions"]={"kind":"transaction_network","value":["TRC20"],"negated":True}
+        net=quotes(cases[:3],scenario)["page"]["rows"]
+        assert net[0]["prospective"]["final_price_toman"]==30,net[0]
+        assert net[2]["prospective"]["final_price_toman"]==60,net[2]
+        assert net[1]["prospective"]["final_price_toman"] is None,net[1]
+        assert net[1]["prospective"]["conditional_price_toman"] is not None,net[1]
+        dimensions=["ordinary_payment_method","ordinary_payment_network","ordinary_payment_network_known","prospective_final_price_toman","prospective_conditional_price_toman"]
+        dist=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,
+            body={"requests":cases[:3],"scenario":scenario,"view":"distribution","group_by":dimensions})
+        assert dist["ok"],dist
+        grouped=dist["quote"]["page"]["rows"]
+        assert len(grouped)==3,grouped
+        hosted_row=next(r for r in grouped if r["dimensions"]["ordinary_payment_method"]=="nowpayments")
+        assert hosted_row["dimensions"]["ordinary_payment_network_known"] is False,hosted_row
+        assert hosted_row["dimensions"]["prospective_final_price_toman"] is None,hosted_row
+        for kind,basis,status in [("service_lifecycle","current","completed"),("payment_lifecycle","event","credited")]:
+            leaf={"kind":kind,"basis":basis,"status":status,"operator":"at_least","value":1}
+            for negated in (False,True):
+                tree={"kind":"all","conditions":[{"kind":"users","ids":[1001]},dict(leaf,negated=True) if negated else leaf]}
+                observed=request("audience_preview","fixture",method="POST",auth=READ_TOKEN,body={"definition":tree})
+                assert observed["ok"],observed
+    assert (source_digest(),peer_digest(),journal_digest())==before,"commercial contract reads mutated fixture state"
+    print("COMMERCIAL_CONTRACTS_PASS "+json.dumps({"conditions":conditions["support"],"payment":payment["support"],"lifecycle":lifecycle["support"]}),flush=True)
+
+
+def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result, commercial_contracts_only=False):
     app = work / "coord-api"
     app.mkdir()
     shutil.copy2(ROOT / "api.php", app / "api.php")
@@ -71,6 +148,9 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         def http(query, auth=TOKEN, status=200, instance="fixture", method="POST"):
             return request("campaign_operations", instance, method=method,
                            auth=auth, status=status, body=query)
+        qualify_commercial_contracts(request,cli,pathlib.Path(payload["native"]),source_digest,peer_digest,
+            lambda: (policy_state(),sql("SELECT COUNT(*) FROM growth_operation","growth_coord_fixture")))
+        if commercial_contracts_only: return
         prepare = {"operation": "prepare", "mode": "segment"}
         before = source_digest()
         assert http(prepare, auth=READ_TOKEN, status=403)["error"]["code"] == "capability_not_authorized"

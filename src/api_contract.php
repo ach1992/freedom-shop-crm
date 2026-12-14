@@ -15,7 +15,7 @@ function growthApiList(array $item): array {return ['type'=>'array','items'=>$it
 // current authored form rather than serializing a second condition engine.
 function growthApiAudienceDefinition(): array {
     return ['type'=>'object','required'=>['kind'],'description'=>
-        'Native authored audience definition. Optional negated=true inverts a condition/group with TRUE/FALSE/UNKNOWN semantics. all/any use conditions, users use ids, segment_ref uses segments (ANY referenced group). Rich leaves: activity (metrics,measure,operator,value, optional upper,period,scope); subscription_count (status,operator,value,optional upper,days,scope); promotion_use (rules,status,operator,value,optional upper,period); broadcast_delivery (broadcasts,operator,value,optional upper,period). Native validates all fields. segment_frozen is internal evidence, not an authored definition.',
+        'Native authored audience definition. Optional negated=true inverts a condition/group with TRUE/FALSE/UNKNOWN semantics. all/any use conditions, users use ids, segment_ref uses segments (ANY referenced group). Rich leaves: activity (metrics,measure,operator,value, optional upper,period,scope); subscription_count (status,operator,value,optional upper,days,scope); promotion_use (rules,status,operator,value,optional upper,period); broadcast_delivery (broadcasts,operator,value,optional upper,period). Newer sources also support service_lifecycle and payment_lifecycle (basis, status, operator, value, optional upper, routes, scope; period for events; payment scope for payment lifecycle), verified activity metrics, payment scopes and streaks. Probe actual installed support. Native validates all fields. segment_frozen is internal evidence, not an authored definition.',
         'example'=>['kind'=>'all','conditions'=>[['kind'=>'segment_ref','segments'=>[12,34]],['kind'=>'subscription','status'=>'valid','negated'=>true]]]];
 }
 /** Compact authoring reference for focused discovery. Native remains
@@ -46,7 +46,11 @@ function growthApiAudienceVocabulary(): array {
         'operators'=>['at_least','at_most','exactly'],
         'rich_operators'=>['at_least','at_most','exactly','between (requires upper)'],
         'metrics'=>['buy','renew','volume','time','topup'],
-        'activity_measures'=>['count','quantity','sum','mean','first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'],
+        'activity_metrics'=>['buy','renew','volume','time','topup','success_buy','success_manual_renew','success_auto_renew','success_volume','success_time','credited_topup','credited_payment'],
+        'activity_measures'=>['count','quantity','sum','mean','first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap','streak'],
+        'lifecycle'=>growthApiAudienceLifecycleVocabulary(),
+        'source_support'=>'Newer Native vocabulary is source dependent. Probe campaign_operations capabilities with source=true. Current states are distinct from verified original events; periods apply only to event lifecycle conditions.',
+        'activity_evidence'=>'Verified success and credited-payment metrics are distinct from legacy receipt metrics. Native owns payment scope, calendar, streak, break metrics and maximum gap semantics; do not combine duplicate original or incompatible money bases.',
         'units'=>'Money Toman, simple days elapsed days (omit or zero for all-time history/net_spend/abandoned_buy); activity age/gap seconds, first_time/last_time Unix seconds. Quantity counts BUY units only. Do not mix topup with service money or scope topup by plan/server/category.',
         'period'=>['rolling'=>['kind'=>'rolling','seconds'=>2592000],
             'absolute'=>['kind'=>'absolute','from'=>1790000000,'to'=>1791000000],
@@ -62,6 +66,37 @@ function growthApiAudienceVocabulary(): array {
         'examples_are_synthetic'=>true
     ];
 }
+/** Documented authoring vocabulary, not a local condition evaluator or a
+ * claim that every registered source supports these fields. The Native
+ * source probe returns the actual installed vocabulary. */
+function growthApiCommercialConditionVocabulary(): array {
+    $payment=['transaction_price'=>'toman','transaction_method'=>'methods','transaction_network'=>'networks'];
+    return [
+        'subject'=>['subject_ended'=>'bool','subject_before_end'=>'bool','subject_time_unlimited'=>'bool',
+            'subject_volume_unlimited'=>'bool','subject_remaining_time'=>'seconds','subject_remaining_volume'=>'bytes',
+            'subject_time_percent'=>'percent','subject_volume_percent'=>'percent','subject_auto_renew'=>'bool',
+            'subject_continuous'=>'seconds','subject_consent_anchor'=>'instant','subject_activity'=>'activity','subject_topup_activity'=>'activity'],
+        'transaction'=>['transaction_quantity'=>'number','transaction_time'=>'seconds','transaction_volume'=>'bytes']+$payment,
+        'topup'=>$payment
+    ];
+}
+function growthApiAudienceLifecycleVocabulary(): array {
+    return [
+        'service_lifecycle'=>[
+            'current'=>['awaiting_funds','funded','prepared','dispatching','applied','completed','cancelled','unresolved','resolved','closed','refunded','partial_retained','failure_recorded'],
+            'event'=>['admitted','funded','completed','cancelled','resolved','closed','refunded','partial_retained'],
+            'routes'=>['buy','renew','auto_renew','volume','time']],
+        'payment_lifecycle'=>[
+            'current'=>['awaiting_payment','awaiting_receipt','receipt_review','receipt_uncertain','receipt_invalid','hosted_waiting','hosted_confirming','needs_review','draft_closed','service_superseded','expired','declined','provider_failed_observed','provider_partial_observed','provider_refund_observed','verified','credited'],
+            'event'=>['issued','receipt_started','verified','credited','expired','declined'],
+            'routes'=>['buy','renew','volume','time','topup']]
+    ];
+}
+function growthApiPaymentChoice(): array {
+    return growthApiObject(['method'=>['type'=>'string','description'=>'Exact registered Native method key.'],
+        'network'=>['type'=>'string','nullable'=>true,'description'=>'Exact registered network key or JSON null. Null can mean not applicable or unobserved, as determined by Native.']],['method','network'])+
+        ['description'=>'Optional explicit payment choice. Discover installed choices with campaign_operations capabilities and source=true. Registered choices do not establish availability. Automatic renewal uses Wallet only.'];
+}
 function growthApiCommercialRequest(bool $template=false): array {
     $id=growthApiInteger(1);$str=['type'=>'string'];$forms=[];
     foreach (['standard','custom','renew','day','volume','auto_renew'] as $route) {
@@ -69,6 +104,7 @@ function growthApiCommercialRequest(bool $template=false): array {
         $fields=['route'=>growthApiEnum([$route])];$required=['route'];
         if (!$template) {$fields['customer_id']=$id;$required[]='customer_id';}
         if ($route!=='auto_renew') $fields['coupon_code']=$str;
+        $fields['payment']=growthApiPaymentChoice();
         if ($buy) {
             $fields+=['plan_id'=>$id,'server_id'=>$id,'category_id'=>$id,
                 'quantity'=>$id,'purchase_mode'=>growthApiEnum(['none','one','much'])];
@@ -257,7 +293,10 @@ function growthApiCommands(): array {
         'type'=>'percent or amount (Toman); cap=0 means uncapped; remaining/limit=-1 means unlimited.',
         'schedule'=>'start/end Unix seconds, end may be null. New rule can use relative_duration seconds instead of end.',
         'config'=>'routes (standard,custom,renew,auto_renew,day,volume; coupon excludes auto_renew), stack boolean; optional scope, segments, days, volume, public_title, public_description. Bonus effect: {kind:fixed,value:1} or {kind:ratio,numerator:1,denominator:2}, optional cap. Native validates applicable routes and values.',
-        'scope'=>'Same server/plan/category dimensions as audience. Named segments and prospective_group OR-combine.'];
+        'scope'=>'Same server/plan/category dimensions as audience. Named segments and prospective_group OR-combine.',
+        'condition_domains'=>'Customer membership is separate from target subscription and transaction. config.subject_conditions and config.transaction_conditions accept Native condition trees on supporting sources. Use actual target order and proposed transaction, exact seconds/bytes/Toman, original purchased units, ALL/ANY and negated=true; unknown remains unknown. Local quotes do not poll live providers.'];
+    $commands['commercial_quote']['condition_vocabulary']=growthApiCommercialConditionVocabulary();
+    $commands['commercial_quote']['source_discovery']=['command'=>'campaign_operations','operation'=>'capabilities','source'=>true];
     $commands['commercial_quote']['audience_discovery']=['command'=>'audience_preview'];
     $commands['audience_preview']['conditions']=growthApiAudienceVocabulary();
     $commands['audience_preview']['workflow']=[
@@ -417,7 +456,7 @@ function growthApiOperations(): array {
         'registry_records'=>growthApiRegistrySchemas(),'selection_handle'=>growthApiSelectionHandleSchema(),
         'segment_selection_definition'=>growthApiObject(['kind'=>growthApiEnum(['crm_selection']),'selection'=>growthApiSelectionHandleSchema()],['kind','selection']),
         'workflow'=>[
-            'source_features'=>'Send campaign_operations operation=capabilities with source=true and the selected instance. Actual source support is separate from authorization; omit source for transport-only discovery.',
+            'source_features'=>'Send campaign_operations operation=capabilities with source=true and the selected instance. Actual source support is separate from authorization; source_contracts lists installed condition vocabularies and registered payment choices, not actual method availability. Omit source for transport-only discovery.',
             'campaign_stages'=>'Prepare a supported campaign to load ordered stages (key, revision, message, timing, conditions). A supported campaign prepare also returns stage_template from Native. New stages use fresh 32-hex keys and null revision; use Native broadcast message with null schedule. Timing anchor is absolute/start/end; value is Unix seconds or signed offset; grace_seconds is the actual admission window. Stage conditions may reference earlier stage keys; use Native validation. stage_only preserves parent commercial terms.',
             'copy'=>'Prepare with copy=true from campaign, standalone broadcast or dispatch. Optional stage_keys selects original stage keys. Use exact returned copy_source and draft with action=save; incomplete copy is a working draft only, not eligible to apply/activate until Native validation succeeds. Resume the actor-owned saved draft with its key/revision and prepare a separate review.',
             'discover'=>'Use the same Bearer for capabilities, customer, catalogue, decision evidence, Native list/detail/report and authorized coordination. Inspect access.capabilities, access.instances and access.coordinate_instances before acting. For smaller discovery use GET capabilities query={"index":true}, then query={"command":"campaign_operations","operation":"report"}.',
