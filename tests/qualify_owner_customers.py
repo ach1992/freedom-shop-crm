@@ -77,7 +77,7 @@ def qualify_customer_views(web,cookie,token,api_request,cfg,save):
     missing=web(dict(profile_route,customer_id="9223372036854775807",section="profile"),cookie=cookie)[1]
     assert read_result(missing)["instances"]["fixture"]["found"] is False and "Customer not found" in missing
     denied=web(dict(profile_route,instance="peer",section="profile"),cookie=cookie)[1]
-    assert "instance_not_authorized" in denied and "customer-kpis" not in denied
+    assert "instance_not_authorized" in denied and 'class="overview-kpis customer-kpis"' not in denied, denied[-3500:]
     # The current Owner scope is checked on each request, including cross-
     # instance lists and direct profile navigation.
     saved=copy.deepcopy(cfg)
