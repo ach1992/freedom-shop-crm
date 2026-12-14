@@ -4,7 +4,7 @@ require_once __DIR__.'/economics.php';
 require_once __DIR__.'/native_source.php';
 require_once __DIR__.'/intelligence.php';
 
-const GROWTH_PURCHASE_ECONOMIC_FIELDS=[...GROWTH_DIRECT_COST_FIELDS,'acquisition_toman','acquired_accounts','capacity_positive_service_events'];
+const GROWTH_PURCHASE_ECONOMIC_FIELDS=[...GROWTH_DIRECT_COST_FIELDS,'service_reward_toman','acquisition_toman','acquired_accounts','capacity_positive_service_events'];
 const GROWTH_PURCHASE_ROUTES=['buy','renew','auto','volume','time'];
 const GROWTH_PURCHASE_DIMENSIONS=['purchased_volume_bytes','effective_volume_bytes','bonus_volume_bytes',
     'purchased_duration_seconds','effective_duration_seconds','bonus_duration_seconds'];
@@ -181,6 +181,8 @@ function growthPurchaseEconomic(array $group,array $entries,bool $financeComplet
     if ($allCosts) {
         // Use the same exact economic arithmetic for money wider than
         // the native integer sum, without changing the existing P4 model.
+        $baseCost=growthPurchaseExact(growthEconomicProductSum($terms));
+        if ($values['service_reward_toman']!==null) $terms[]=[$values['service_reward_toman']];
         $cost=growthPurchaseExact(growthEconomicProductSum($terms));
         $terms=array_map(static fn($t)=>[-$t[0]],$terms);$terms[]=[$net];
         $direct=growthPurchaseExact(growthEconomicProductSum($terms));
@@ -188,11 +190,14 @@ function growthPurchaseEconomic(array $group,array $entries,bool $financeComplet
             $afterAcquisition=growthPurchaseExact(growthEconomicProductSum([...$terms,[-$values['acquisition_toman']]]));
     }
     $directEstimated=false;
-    foreach (GROWTH_DIRECT_COST_FIELDS as $f) if (($entries[$f]['kind']??null)==='estimate') $directEstimated=true;
+    foreach ([...GROWTH_DIRECT_COST_FIELDS,'service_reward_toman'] as $f) if (($entries[$f]['kind']??null)==='estimate') $directEstimated=true;
     $acquisitionEstimated=($entries['acquisition_toman']['kind']??null)==='estimate';
     $capacity=$values['capacity_positive_service_events'];
     return ['inputs'=>(object)$entries,'unknown_inputs'=>array_keys(array_filter($values,static fn($v)=>$v===null)),
         'financial_coverage_complete'=>$financeComplete,'direct_cost_toman'=>$cost,
+        'direct_cost_excluding_separate_reward_toman'=>$baseCost??null,
+        'service_reward_toman'=>$values['service_reward_toman'],
+        'service_reward_cost_basis'=>$values['service_reward_toman']===null?'not_separately_stated_in_declared_cost_model':$entries['service_reward_toman']['kind'],
         'direct_cost_basis'=>$cost===null?'unknown':($directEstimated?'includes_estimate':'supplied_actual'),
         'retained_contribution_before_acquisition_toman'=>$direct,
         'retained_contribution_after_acquisition_toman'=>$afterAcquisition,

@@ -217,17 +217,33 @@ function growthOwnerGuidedRequest(array $route,array $post): array {
 }
 function growthOwnerCatalog(array $config,array $principal,array $route,string $csrf,?array $request,array $submitted=[]): string {
     $commands=growthApiCommands();$selected=$route['command']??null;$search=strtolower($route['search']??'');
-    $html='<h1>Capability Catalog</h1><p class="muted">Discover the installed command contract. Native capability and authorization are checked by the shared dispatcher.</p>';
-    $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>'catalog']).'<label>Search commands<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label><button>Search</button></form>';
-    if ($selected===null||!isset($commands[$selected])) {
-        $html.='<div class="table-wrap"><table><thead><tr><th scope="col">Command</th><th scope="col">Capability</th><th scope="col">Purpose</th></tr></thead><tbody>';
-        foreach ($commands as $name=>$d) {
-            if ($search!==''&&!str_contains(strtolower($name.' '.$d['description']),$search)) continue;
-            $html.='<tr><td>'.growthOwnerLink($name,['view'=>'catalog','command'=>$name]).'</td><td>'.growthOwnerEscape($d['authorization']??'Authenticated').'</td><td>'.growthOwnerEscape($d['description']).'</td></tr>';
-        }
-        return $html.'</tbody></table></div>';
+    $filter=$route['kind']??'';
+    $html='<h1>Capability Catalog</h1><p class="muted">Discover the installed command contract. Source support and session authorization are separate facts.</p>';
+    $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>'catalog']).'<label>Search commands<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
+        '<label>Required capability'.growthOwnerSelect('kind',['read','maintain','coordinate'],$filter,'All capabilities').'</label><button>Search</button></form>';
+    $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Commands</h2><div class="table-wrap" tabindex="0" role="region" aria-label="Registered commands"><table><thead><tr><th scope="col">Command</th><th scope="col">Methods</th><th scope="col">Capability</th></tr></thead><tbody>';
+    foreach ($commands as $name=>$d) {
+        $caps=isset($d['authorization'])?[$d['authorization']]:[];
+        foreach ($d['operation_authorization']??[] as $rule)
+            $caps=array_merge($caps,[$rule['default']],array_values($rule['overrides']??[]));
+        $caps=array_values(array_unique($caps));
+        if ($search!==''&&!str_contains(strtolower($name.' '.$d['description']),$search)) continue;
+        if ($filter!==''&&!in_array($filter,$caps,true)) continue;
+        $html.='<tr><th scope="row">'.growthOwnerLink($name,array_filter(['view'=>'catalog','command'=>$name,'search'=>$route['search']??null,'kind'=>$filter?:null,'instance'=>$route['instance']??null],static fn($v)=>$v!==null)).'</th>'.
+            '<td>'.growthOwnerEscape(implode(' / ',[$d['method'],...($d['alternate_methods']??[])])).'</td><td>'.growthOwnerEscape($caps?implode(' / ',$caps):'Authenticated').'</td></tr>';
     }
-    $d=$commands[$selected];$html.='<section><h2>'.growthOwnerEscape($selected).'</h2><p>'.growthOwnerEscape($d['description']).'</p>';
+    $html.='</tbody></table></div></section><section class="campaign-panel"><h2>Selected command</h2>';
+    if ($selected===null||!isset($commands[$selected])) return $html.'<p class="muted">Choose a command to inspect its exact method, scope, schema and operation requirements.</p></section></div>';
+    $d=$commands[$selected];
+    $instance=$route['instance']??array_key_first($principal['instances']);
+    $html.='<h3>'.growthOwnerEscape($selected).'</h3><p>'.growthOwnerEscape($d['description']).'</p>'.
+        growthOwnerCampaignFacts(['method'=>implode(' / ',[$d['method'],...($d['alternate_methods']??[])]),'path'=>$d['path'],'authorization'=>$d['authorization']??'Depends on operation','instance'=>$instance??'All authorized'],
+            ['method'=>'Methods','path'=>'Path','authorization'=>'Required capability','instance'=>'Source scope']);
+    $html.='<p class="muted">Session capabilities: '.growthOwnerEscape(implode(' / ',$principal['capabilities'])).'. Each request is checked again by the shared dispatcher.</p>';
+    if ($instance!==null&&in_array('read',$principal['capabilities'],true)&&isset($principal['instances'][$instance])) {
+        $html.=growthOwnerPostStart($route,$csrf,'run_request').growthOwnerHidden(['command'=>'campaign_operations','method'=>'POST','instance'=>$instance,
+            'body'=>growthJson(['operation'=>'capabilities','source'=>true])]).'<button class="secondary">Inspect installed Native support</button></form>';
+    }
     $schema=$d['parameters']['query']['json_schema']??null;$method=$d['method'];$seed=null;
     if (isset($d['operations'])) {
         $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>'catalog','command'=>$selected]).
@@ -236,21 +252,24 @@ function growthOwnerCatalog(array $config,array $principal,array $route,string $
         if (is_string($op)&&isset($d['operations'][$op])) {
             $schema=$d['operations'][$op];$method=$d['operation_methods'][$op]??$method;
             $seed=growthJson((object)[($selected==='operations'?'action':'operation')=>$op]);
+            $html.=growthOwnerDetails('Operation authorization',$d['operation_authorization'][$op]??[]);
         }
     }
-    $html.='</section>';
-    $instance=$route['instance']??array_key_first($principal['instances']);
+    $html.='</section></div>';
     $r=['command'=>$selected,'method'=>$method,'instance'=>$instance,'params'=>$method==='GET'&&$seed!==null?['query'=>$seed]:[],'body'=>$method==='POST'?$seed:null];
     return $html.growthOwnerGuidedForm($config,$principal,$route,$csrf,$r,$schema,$submitted).growthOwnerConsoleForm($config,$principal,$route,$csrf,$request??$r,$schema).growthOwnerDetails('Command contract',$d);
 }
 function growthOwnerConsolePage(array $config,array $principal,array $route,string $csrf,?array $r,?array $outcome): string {
     $html='<h1>API Console</h1><p class="muted">Import or enter a CRM request. Imported credentials are discarded; requests use your Owner session and the local dispatcher.</p>';
-    $html.=growthOwnerPostStart($route,$csrf,'import_request').'<label>Paste CRM JSON, URL or cURL<textarea name="import" rows="5" required></textarea></label>'.
+    $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Request</h2>'.
+        growthOwnerPostStart($route,$csrf,'import_request').'<label>Paste CRM JSON, URL or cURL<textarea name="import" rows="5" required></textarea></label>'.
         '<details><summary>Context for a JSON body or query</summary><div class="filters"><label>Command'.
         growthOwnerSelect('command',array_keys(growthApiCommands()),'','Detect from JSON').'</label><label>Method'.
         growthOwnerSelect('method',['GET','POST'],'','Detect from command').'</label><label>Instance'.
         growthOwnerInstanceSelect($config,$principal,null,true).'</label></div></details><button class="secondary">Import request</button></form>';
-    return $html.growthOwnerConsoleForm($config,$principal,$route,$csrf,$r??['command'=>'status','method'=>'GET','instance'=>null,'params'=>[],'body'=>null]);
+    $html.=growthOwnerConsoleForm($config,$principal,$route,$csrf,$r??['command'=>'status','method'=>'GET','instance'=>null,'params'=>[],'body'=>null]);
+    return $html.'</section><section class="campaign-panel" aria-label="Console response"><h2>Response</h2>'.
+        ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response>'.growthOwnerResult($outcome).'<p><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button> · '.growthOwnerLink('Clear response',['view'=>'console']).' <span role="status" data-copy-status></span></p></div>').'</section></div>';
 }
 function growthOwnerResult(?array $result): string {
     if ($result===null) return '';
@@ -262,6 +281,7 @@ function growthOwnerResult(?array $result): string {
         elseif (isset($result['operation_id'])) $html.='<p>'.growthOwnerLink('Open operation',growthOwnerRef($instance,$result['operation_id'])).'</p>';
         if (isset($plan['plan_id'])) $html.='<p>'.growthOwnerLink('Open plan',growthOwnerRef($instance,$plan['plan_id'],true)).'</p>';
     }
+    if (isset($result['source_contracts'])) $html.=growthOwnerCampaignSourceContracts((array)$result['source_contracts']);
     return $html.growthOwnerDetails('Response JSON',$result,true).'</section>';
 }
 function growthOwnerUpdateAction(string $root,array $config,array $principal,array $post,bool $maintenance=false): ?array {

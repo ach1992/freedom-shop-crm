@@ -155,6 +155,22 @@ $catalogue=growthEconomicCatalogue([["id"=>7,"server_id"=>2,"catid"=>1,"price"=>
 echo growthJson(growthEconomicModel($m,[],$catalogue,true));
 """,dict(format_version=1,scenarios=[m]))
 
+    def test_explicit_reward_cost_and_legacy_digest(self):
+        m=example_model()
+        original=self.model(m)
+        null=copy.deepcopy(m);null["offer"]["service_reward_toman"]=None
+        self.assertEqual(self.model(null),original)
+        self.assertIsNone(original["offer"]["expected_service_reward_per_conversion_toman"])
+        self.assertEqual(original["offer"]["service_reward_cost_basis"],"not_separately_stated_in_declared_cost_model")
+        m["ordinary"]["service_reward_toman"]=0
+        m["offer"]["service_reward_toman"]=25
+        r=self.model(m)
+        self.assertEqual(r["expected_incremental_contribution_toman"],original["expected_incremental_contribution_toman"]-3000)
+        self.assertEqual(r["funding_estimates"]["treatment_service_reward_credit_toman"],3000)
+        self.assertEqual(r["funding_estimates"]["control_service_reward_credit_toman"],0)
+        self.assertEqual(r["offer"]["expected_total_cost_including_reward_toman"],r["offer"]["expected_direct_cost_per_conversion_toman"]+25)
+        self.assertNotEqual(r["scenario_sha256"],original["scenario_sha256"])
+
     def test_projection_counterfactual(self):
         r=self.model(example_model())
         self.assertEqual((r["population"],r["treatment"],r["control"]),(1000,600,400))

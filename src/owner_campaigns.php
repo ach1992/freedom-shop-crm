@@ -15,6 +15,7 @@ function growthOwnerCampaignModeLabel(string $mode,bool $plural=false): string {
         'coupon'=>$plural?'Coupons':'Coupon',
         'gift'=>$plural?'Wallet gifts':'Wallet gift',
         'topup'=>$plural?'Top-up rewards':'Top-up reward',
+        'reward'=>$plural?'Service rewards':'Service reward',
         'segment'=>$plural?'Audience groups':'Audience group',
         'broadcast'=>$plural?'Broadcast rules':'Broadcast rule',
         'dispatch'=>$plural?'Dispatches':'Dispatch',
@@ -271,7 +272,7 @@ function growthOwnerCampaignCommercialConditions(array $config): string {
 function growthOwnerCampaignSourceContracts(array $source): string {
     $html='<details class="campaign-evidence"><summary>Installed Native authoring support</summary>'.
         '<p class="muted">Registered source vocabulary only. It does not establish payment availability, entitlement or eligibility.</p>';
-    foreach (['commercial_conditions'=>'Target subscription and transaction conditions','lifecycle_conditions'=>'Verified customer lifecycle conditions','payment_choices'=>'Explicit payment choices'] as $field=>$label) {
+    foreach (['commercial_conditions'=>'Target subscription and transaction conditions','lifecycle_conditions'=>'Verified customer lifecycle conditions','payment_choices'=>'Explicit payment choices','service_rewards'=>'Service rewards','benefit_patterns'=>'Benefit patterns'] as $field=>$label) {
         $facts=(array)($source[$field]??[]);
         $html.='<h3>'.growthOwnerEscape($label).'</h3><p>'.growthOwnerDisplayValue($facts['support']??null).'</p>';
         if ($field!=='payment_choices'||($facts['support']??null)!=='supported') continue;
@@ -348,7 +349,7 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
         empty($detail['archived'])&&empty($detail['ended_at']))
         $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','mode'=>'campaign','id'=>$id,'stage_only'=>true],'Edit stages',$context);
     $html.='</div></div>';
-    $promotion=in_array($mode,['campaign','coupon','gift','topup'],true);
+    $promotion=in_array($mode,['campaign','coupon','gift','topup','reward'],true);
     $config=(array)($detail['config']??[]);
     if ($promotion) {
         $effect=match($detail['type']??null) {
@@ -488,7 +489,52 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
     }
     $html.='</section><section class="campaign-panel"><h2>Interpretation</h2><p>Native prices are conditional local observations, not admission or reserved capacity. Quotes do not establish realized revenue or profit.</p>'.
         growthOwnerCampaignFacts($quote,['comparable_requests'=>'Comparable requests','incremental_saving_toman'=>'Paired difference (Toman)']).
-        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units']).'</section></div>';
+        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units','reward_evidence','preflight','economic_comparison']).'</section></div>';
+    if (is_array($quote['preflight']??null)) {
+        $p=$quote['preflight'];
+        $html.='<section class="campaign-panel"><h2>Audience and operational preflight</h2>'.
+            growthOwnerCampaignAudience((array)$p['scope']).
+            '<h3>Deliverable quote and reward coverage</h3><p class="muted">Observed delivery preferences are not launch clearance. Quote maximums are not earned credits.</p>';
+        foreach (['ordinary'=>'Ordinary','prospective'=>'Prospective'] as $key=>$label) {
+            if (!isset($p['deliverable_reward_exposure'][$key])) continue;
+            $html.='<h4>'.$label.'</h4>'.growthOwnerCampaignFacts((array)$p['deliverable_reward_exposure'][$key],
+                ['maximum_total_toman'=>'Known maximum total (Toman)','known_requests'=>'Known reward requests','unknown_requests'=>'Unknown requests','conditional_requests'=>'Conditional requests']).
+                growthOwnerDetails('Quote statuses and reasons',['statuses'=>$p['deliverable_quote_statuses'][$key]??[],
+                    'reasons'=>$p['deliverable_quote_reasons'][$key]??[]]);
+        }
+        $html.=growthOwnerDetails('Overlapping operational markers',$p['operational_markers']??[]).'</section>';
+    }
+    if (is_array($quote['economic_comparison']??null)) {
+        $e=$quote['economic_comparison'];
+        $html.='<section class="campaign-panel"><h2>Economic alternatives</h2>'.
+            '<p class="muted">Explicit assumptions over paired known quotes. Estimated contribution, not realized profit. Unknown prices or costs are not zero.</p>'.
+            growthOwnerCampaignFacts($e,['population'=>'Population basis','scope_requests'=>'Requests in scope','paired_requests'=>'Paired known requests',
+                'unpaired_requests'=>'Unpaired requests','observation_days'=>'Observation days','fixed_incremental_toman'=>'Fixed incremental cost (Toman)','launch_authorized'=>'Launch authorized']).
+            '<div class="table-wrap" tabindex="0" role="region" aria-label="Economic alternatives"><table><thead><tr><th scope="col">Alternative</th><th scope="col">Expected contribution (Toman)</th><th scope="col">Assumed reward per conversion (Toman)</th><th scope="col">Reward cost basis</th></tr></thead><tbody>';
+        foreach (['ordinary_without_proposed_offer'=>'Ordinary','proposed_offer'=>'Proposed offer','no_action_under_ordinary_terms'=>'No action'] as $key=>$label) {
+            $arm=(array)($e[$key]??[]);
+            $html.='<tr><th scope="row">'.$label.'</th>';
+            foreach (['expected_contribution_toman','expected_service_reward_per_conversion_toman','service_reward_cost_basis'] as $f)
+                $html.='<td>'.growthOwnerDisplayValue($arm[$f]??null).'</td>';
+            $html.='</tr>';
+        }
+        $offer=(array)($e['proposed_offer']??[]);
+        $html.='</tbody></table></div>'.growthOwnerCampaignFacts($offer,
+            ['incremental_contribution_toman'=>'Estimated difference vs ordinary (Toman)','incremental_vs_no_action_toman'=>'Estimated difference vs no action (Toman)',
+            'expected_service_reward_credit_toman'=>'Estimated Wallet reward credits (Toman)']).
+            growthOwnerDetails('Break-even, sensitivity and assumptions',$e).'</section>';
+    }
+    if (isset($quote['reward_evidence'])) {
+        $rewards=(array)$quote['reward_evidence'];
+        $html.='<section class="campaign-panel"><h2>Service reward exposure</h2><p class="muted">Native maximum under quoted terms; not earned, credited or deducted from the payable price. Source: '.growthOwnerDisplayValue($rewards['support']??null).'</p>';
+        foreach (['ordinary'=>'Ordinary','prospective'=>'Prospective'] as $key=>$label) if (isset($rewards[$key])) {
+            $html.='<h3>'.$label.'</h3>'.growthOwnerCampaignFacts((array)$rewards[$key],
+                ['maximum_total_toman'=>'Maximum quoted reward (Toman)','known_requests'=>'Known requests','none_requests'=>'Known no reward','unknown_requests'=>'Unknown requests','conditional_requests'=>'Of unknown: conditional']);
+        }
+        if (isset($rewards['comparison'])) $html.=growthOwnerCampaignFacts((array)$rewards['comparison'],
+            ['comparable_requests'=>'Comparable reward requests','unknown_comparison'=>'Unknown comparison','incremental_maximum_reward_toman'=>'Paired maximum difference (Toman)']);
+        $html.='</section>';
+    }
     if (isset($quote['ordinary_units'])||isset($quote['prospective_units'])) {
         $html.='<section class="campaign-panel"><h2>Quoted allowance</h2><p class="muted">Totals cover only qualified finite requests. Unlimited and unknown requests are separate; scenarios are not an allocation of capacity.</p><div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Quoted allowance"><table><thead><tr><th scope="col">Scenario / unit</th><th scope="col">Finite requests</th><th scope="col">Purchased</th><th scope="col">Effective</th><th scope="col">Bonus</th><th scope="col">Unlimited</th><th scope="col">Unknown</th></tr></thead><tbody>';
         foreach (['ordinary_units'=>'Ordinary','prospective_units'=>'Prospective'] as $key=>$label) {
@@ -523,6 +569,10 @@ function growthOwnerCampaignQuoteRows(array $page): string {
                 '<small class="source-age">'.growthOwnerDisplayValue($q['status']??null).'</small>';
             if (isset($q['conditional_price_toman'])&&($q['final_price_toman']??null)===null)
                 $html.='<small class="source-age">Conditional candidate: '.growthOwnerFormatNumber($q['conditional_price_toman']).' Toman (not final)</small>';
+            if (isset($q['reward_qualification'])) {
+                $maximum=growthCommercialRewardMaximum($q);
+                $html.='<small class="source-age">Maximum reward: '.growthOwnerFormatNumber($maximum).' Toman · '.growthOwnerDisplayValue($q['reward_qualification']).' · not credited</small>';
+            }
             if (isset($q['order_id'])) $html.='<small class="source-age">Order #'.growthOwnerDisplayValue($q['order_id']).'</small>';
             $offer=(array)($q['offer']??[]);
             if (isset($offer['id'])) $html.='<small class="source-age">Add-on offer #'.growthOwnerDisplayValue($offer['id']).'</small>';
@@ -573,6 +623,20 @@ function growthOwnerCampaignArmComparison(array $row,array $out): string {
             ['difference'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','observed'=>'Observed at','admission'=>'Admission window elapsed']).
         '<p class="chart-note muted">Original arms are not automatically causal proof. Compare like endpoints and windows; exposure and long-horizon retained value are separate evidence.</p>'.
         growthOwnerCampaignExtra('Intervals and comparison evidence',$comparison,['arms','observed_difference_pp','primary_endpoint']).'</section></div>';
+    if (isset($out['service_reward_support'])) {
+        $html.='<section class="campaign-panel"><h2>Verified service reward credits</h2><p class="muted">Native support: '.growthOwnerDisplayValue($out['service_reward_support']).'. Admitted checkout purchases and renewals; current retained Wallet evidence, not profit or causal impact. Follow-up includes only original primary converters.</p>'.
+            '<div class="table-wrap" tabindex="0" role="region" aria-label="Fixed-arm reward credits"><table><thead><tr><th scope="col">Arm / window</th><th scope="col">Known credits (Toman)</th><th scope="col">Known operations</th><th scope="col">Unknown operations</th></tr></thead><tbody>';
+        foreach (['treatment','control'] as $arm) {
+            $source=(array)($out['arms'][$arm]??[]);
+            foreach (['Admission'=>$source,'Follow-up'=>(array)($source['post_admission_followup']??[])] as $window=>$part) {
+                $credit=(array)($part['reward_credits']??[]);
+                $html.='<tr><th scope="row">'.ucfirst($arm).' / '.$window.'</th>';
+                foreach (['known_total_toman','known_records','unknown_records'] as $key) $html.='<td>'.growthOwnerFormatNumber($credit[$key]??null).'</td>';
+                $html.='</tr>';
+            }
+        }
+        $html.='</tbody></table></div><p class="chart-note muted">Unknown operations are excluded from the known subtotal; they are not zero rewards.</p></section>';
+    }
     return $html;
 }
 function growthOwnerCampaignLongValue(array $value): string {
@@ -634,6 +698,18 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
             $html.=$j?growthOwnerCampaignJourney($j):'<p class="muted">No registered occurrence report returned for this binding.</p>';
         } elseif ($out||isset($r['primary'])) $html.=growthOwnerCampaignArmComparison($r,$out);
         else $html.='<p class="muted">No fixed-arm outcome was returned.</p>';
+        $native=(array)($out['native']??[]);
+        $window=(array)($native['reward_claim_window']??[]);
+        if ($window) {
+            $html.='<section class="campaign-panel"><h2>Native service reward evidence</h2><p class="muted">Claims reserved in the admission window; current verified ledger state, not historical credit-time or fixed-arm conversion evidence.</p>'.
+                growthOwnerCampaignFacts($window,['start'=>'Claim window start','end_exclusive'=>'Claim window end (exclusive)','observed'=>'Observed']);
+            if (isset($window['promotion'])) $html.=growthOwnerCampaignFacts((array)$window['promotion'],[
+                'bonus'=>'Credited (Toman)','pending'=>'Earned, awaiting credit (Toman)','promised'=>'Reserved, not earned (Toman)',
+                'completed'=>'Full success','partial'=>'Verified partial success','released'=>'Released claims','unknown'=>'Unknown evidence',
+                'net'=>'Retained net debit (Toman)','unique'=>'Distinct credited accounts']);
+            else $html.='<p class="muted">The claim observation window has not started.</p>';
+            $html.='</section>';
+        }
         $long=(array)($r['long_value']??$out['long_horizon']??[]);
         if ($long) $html.=growthOwnerCampaignLongValue($long);
         $html.=growthOwnerCampaignFacts($m,['binding'=>'Measurement binding','start'=>'Registered start','admission_days'=>'Admission days','rule_id'=>'Native rule ID','broadcast_id'=>'Original dispatch ID']).
@@ -663,14 +739,15 @@ function growthOwnerCampaignReport(string $csrf,string $instance,array $q,array 
         if (isset($q['after'])) $html.=growthOwnerCampaignCall($csrf,$instance,array_diff_key($q,['after'=>true]),'First page',$context);
         $html.=growthOwnerCampaignExtra('Rule and schedule evidence',$report,['occurrences','next_after']).'</section>';
     } elseif ($kind==='promotion') {
-        $wallet=array_key_exists('bonus',$report);
+        $wallet=array_key_exists('bonus',$report);$reward=array_key_exists('promised',$report);
         $html.='<div class="overview-kpis campaign-kpis">'.
             growthOwnerCampaignNumber('Consumed',$report['consumed']??null,'Recorded redemption state','analytics').
-            growthOwnerCampaignNumber($wallet?'Wallet bonus':'Retained net',$report[$wallet?'bonus':'net']??null,$wallet?'Toman · recorded promotional credit':'Toman · Native retained service facts','wallet').
+            growthOwnerCampaignNumber($reward?'Credited service reward':($wallet?'Wallet bonus':'Retained net'),$report[$wallet?'bonus':'net']??null,$wallet?'Toman · recorded promotional credit':'Toman · Native retained service facts','wallet').
             growthOwnerCampaignNumber('Unknown evidence',$report['unknown']??null,'Retained exceptions','history').'</div>'.
             '<section class="campaign-panel"><h2>Redemption and financial evidence</h2><p class="muted">Native report counts and amounts. Wallet credit is not service revenue; retained net is not profit.</p>'.
-            growthOwnerCampaignFacts($report,$wallet?['held'=>'Held','released'=>'Released','paid_count'=>'Paid count','principal'=>'Principal (Toman)','pending'=>'Pending bonus (Toman)','unique'=>'Recorded distinct accounts']:
-                ['held'=>'Held','released'=>'Released','restored'=>'Restored','funded'=>'Funded','completed'=>'Completed','base'=>'Base (Toman)','saving'=>'Saving (Toman)','paid'=>'Paid (Toman)','refunded'=>'Refunded (Toman)','unique'=>'Recorded distinct accounts']).
+            growthOwnerCampaignFacts($report,$reward?['held'=>'Held','released'=>'Released','funded'=>'Funded','completed'=>'Full success','partial'=>'Verified partial success','net'=>'Retained net debit (Toman)','pending'=>'Earned, awaiting credit (Toman)','promised'=>'Reserved, not yet earned (Toman)','unique'=>'Distinct credited accounts']:
+                ($wallet?['held'=>'Held','released'=>'Released','paid_count'=>'Paid count','principal'=>'Principal (Toman)','pending'=>'Pending bonus (Toman)','unique'=>'Recorded distinct accounts']:
+                ['held'=>'Held','released'=>'Released','restored'=>'Restored','funded'=>'Funded','completed'=>'Completed','base'=>'Base (Toman)','saving'=>'Saving (Toman)','paid'=>'Paid (Toman)','refunded'=>'Refunded (Toman)','unique'=>'Recorded distinct accounts'])).
             growthOwnerCampaignExtra('Additional Native report evidence',$report).'</section>';
     }
     return $html;

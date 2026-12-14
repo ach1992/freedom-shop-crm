@@ -237,7 +237,7 @@ function growthCustomerSource(array $instance,string &$stage,string $command,arr
             $used['customer_identity']=GROWTH_CUSTOMER_IDENTITY_QUERY;
             if ($section!=='profile') $used[$section]=$queries[$section];
         }
-        $evidenceQuery=null;$evidenceEnabled=$nativeDetail&&$detail&&in_array($section,['orders','payments','operations'],true);
+        $evidenceQuery=null;$rewardSupport=null;$evidenceEnabled=$nativeDetail&&$detail&&in_array($section,['orders','payments','operations'],true);
         if ($evidenceEnabled) {
             $stage='compile_native_customer_evidence';
             require_once __DIR__.'/native_commercial_evidence.php';
@@ -245,6 +245,11 @@ function growthCustomerSource(array $instance,string &$stage,string $command,arr
             growthNativeEvidenceLoad();
             $evidenceQuery=growthNativeEvidencePageQuery($section);
             if ($evidenceQuery!==null) $used['native_evidence']=$evidenceQuery;
+            if ($section==='operations') {
+                require_once __DIR__.'/native_reward_evidence.php';
+                $rewardSupport=growthNativeRewardLoad($db);
+                if ($rewardSupport==='supported') $used['native_rewards']=growthNativeRewardQuery();
+            }
             $bundles[]=['native_files'=>growthNativeIncludedFiles()];
         }
         $native=growthNativeIdentity($bundles,$root);
@@ -274,6 +279,13 @@ function growthCustomerSource(array $instance,string &$stage,string $command,arr
                         $stage='customer_native_evidence';
                         growthNativeEvidencePage($db,$section,$evidenceQuery,$privateUid,growthUInt($meta['cutoff_us']),$data['page']['rows']);
                         $data['native_evidence_support']=$evidenceQuery===null?'unsupported':'supported';
+                        if ($rewardSupport!==null) {
+                            $data['native_reward_support']=$rewardSupport;
+                            $rewards=growthNativeRewardPage($db,array_column($data['page']['rows'],'operation_id'),$rewardSupport,growthUInt($meta['cutoff_us']));
+                            foreach ($data['page']['rows'] as &$row)
+                                $row=array_replace($row,$rewards[$row['operation_id']]);
+                            unset($row);
+                        }
                     }
                 }
             }

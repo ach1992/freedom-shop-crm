@@ -205,13 +205,14 @@ class OperationContractTests(unittest.TestCase):
             $verify(str_contains($html,'<dt>Delivery purpose</dt><dd>'.growthOwnerDisplayValue($expected).'</dd>'),'purpose mapping');
             $verify($detail===$original,'exact source unchanged');
         }
-        echo growthJson(['checks'=>$checks]);
+        echo growthJson(['checks'=>$checks,'modes'=>growthOwnerCampaignModes()]);
         """
         values=["ordinary سلام","Summer\ncampaign سلام","Summer\rcampaign 日本","Summer\r\ncampaign 🙂",
                 "leading \x00 and \t control", "\x7f", ""]
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(values),
             text=True,capture_output=True,check=True).stdout)
-        self.assertEqual(result["checks"],8*(len(values)+2)+12)
+        self.assertIn("reward",result["modes"])
+        self.assertEqual(result["checks"],len(result["modes"])*(len(values)+2)+12)
 
     def test_owner_analytics_contract_and_evidence(self):
         php=r"""
@@ -419,6 +420,29 @@ class OperationContractTests(unittest.TestCase):
         self.assertGreater(r["guided"],0)
         self.assertEqual(r["routes"],r["guided"]+r["advanced"])
         print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
+
+    def test_owner_opportunity_scope_and_advanced_tools(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $config=['instances'=>['alpha'=>['name'=>'Alpha'],'peer'=>['name'=>'Private peer']]];
+        $principal=['name'=>'fixture','capabilities'=>['read'],'instances'=>['alpha'=>[]]];
+        $csrf=str_repeat('a',64);
+        $catalog=growthOwnerCatalog($config,$principal,['view'=>'catalog','command'=>'campaign_operations','kind'=>'read'],$csrf,null);
+        $console=growthOwnerConsolePage($config,$principal,['view'=>'console'],$csrf,null,['ok'=>true,'status'=>'synthetic']);
+        $signals=growthOwnerOpportunitySignals('alpha',['A1_repeat_lapsed_38_91'=>['accounts'=>12,'known_reserved'=>2,'known_test'=>null]]);
+        echo growthJson([$catalog,$console,$signals]);
+        """
+        p=subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True)
+        catalog,console,signals=json.loads(p.stdout)
+        self.assertIn("Inspect installed Native support",catalog)
+        self.assertIn("Required capability",catalog)
+        self.assertNotIn('<option value="peer"',catalog)
+        self.assertIn("Console response",console)
+        self.assertIn("Clear response",console)
+        self.assertIn("Response JSON",console)
+        self.assertIn("Discovery counts",signals)
+        self.assertIn("Not available",signals)
+        self.assertIn("instance=alpha",signals)
 
     def test_owner_guided_exact_native_draft_round_trip(self):
         php=r"""

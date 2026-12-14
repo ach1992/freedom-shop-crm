@@ -136,6 +136,21 @@
         status.hidden = true;
       });
     }
+    for (const response of document.querySelectorAll('[data-copy-response]')) {
+      const button = response.querySelector('[data-copy-json]');
+      const output = response.querySelector('section > details:last-child > pre');
+      const status = response.querySelector('[data-copy-status]');
+      if (!button || !output || !status || !navigator.clipboard?.writeText) continue;
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(output.textContent);
+          status.textContent = 'Response copied.';
+        } catch (_) {
+          status.textContent = 'Copy unavailable. Select the JSON and copy manually.';
+        }
+      });
+    }
     const toggle = document.querySelector('[data-nav-toggle]');
     const nav = document.getElementById('owner-navigation');
     const overlay = document.querySelector('[data-nav-overlay]');

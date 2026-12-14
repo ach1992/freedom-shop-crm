@@ -307,6 +307,12 @@ function growthOwnerCustomerNativeSummary(string $section,array $row): string {
             $lines[]='Completed at '.gmdate('Y-m-d H:i:s',intdiv($row['native_successful_at_us'],1000000)).' UTC';
         if (is_int($row['native_retained_toman']??null))
             $lines[]='Verified retained: '.$row['native_retained_toman'].' Toman';
+        if (($row['native_reward_support']??null)==='supported') {
+            $lines[]='Service reward: '.growthOwnerLabel($row['native_reward_state']??'unknown');
+            foreach (['native_reward_maximum_toman'=>'Original maximum','native_reward_earned_toman'=>'Earned','native_reward_credited_toman'=>'Credited'] as $field=>$label)
+                if (is_int($row[$field]??null)&&($row['native_reward_state']??null)!=='not_offered')
+                    $lines[]=$label.': '.$row[$field].' Toman';
+        }
     }
     if (!$lines) return '';
     return '<div class="native-evidence-summary">'.implode('',array_map(static fn(string $line): string=>'<div>'.growthOwnerEscape($line).'</div>',$lines)).'</div>';
@@ -327,6 +333,7 @@ function growthOwnerCustomerSection(array $source,string $section,array $route,s
             'This Native source does not provide the newer evidence contract. Recorded facts remain available.';
         $html.='<p class="muted">'.growthOwnerEscape($note).'</p>';
     }
+    if (isset($source['native_reward_support'])) $html.='<p class="muted">Service reward evidence: '.growthOwnerCustomerLabelValue($source['native_reward_support']).'. Quoted maximum, earned reward and credited Wallet value are separate.</p>';
     $html.='<p class="muted">Returned '.growthOwnerFormatNumber($page['returned']??count($page['rows'])).' · offset '.growthOwnerFormatNumber($page['offset']??null).'</p>';
     if (!$page['rows']) $html.='<p class="muted">No retained records on this page.</p>';
     else {

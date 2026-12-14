@@ -182,10 +182,28 @@ function growthMeasurementBroadcast(array $data): array {
     $out['counts']=growthMeasurementNumeric($data['counts']??[],['pending','sending','deferred','acknowledged','rejected','unknown','skipped','cancelled']);
     return $out;
 }
+function growthMeasurementRewardCredits(array $scope): array {
+    $credit=$scope['reward_credits']??null;
+    if (!is_array($credit)||!array_key_exists('known_total_toman',$credit))
+        throw new RuntimeException('measurement_invalid_reward_credit');
+    $counts=growthMeasurementNumeric($credit,['known_records','unknown_records']);
+    $known=$counts['known_records']??null;$unknown=$counts['unknown_records']??null;$amount=$credit['known_total_toman'];
+    if (!is_int($known)||!is_int($unknown)||$known<0||$unknown<0||
+        $known+$unknown!==($scope['admitted']??null)||($known===0)!==($amount===null)||
+        ($amount!==null&&!((is_int($amount)&&$amount>=0)||(is_string($amount)&&preg_match('/^[1-9][0-9]*$/D',$amount)))))
+        throw new RuntimeException('measurement_invalid_reward_credit');
+    return $counts+['known_total_toman'=>$amount];
+}
 function growthMeasurementProject(array $r): array {
     $out=array_intersect_key($r,array_flip(['format_version','campaign_id','instance','manifest_sha256','assignment_sha256','source_id','start','window_days',
         'observed_at','admission_end_exclusive','status','primary_endpoint','scope_server_ids','binding','admission_days','observation_end_exclusive',
         'admission_window_elapsed','limitations','incremental_rate_pp','incremental_completed_net_per_assigned']));
+    if (isset($r['service_reward_support'])) {
+        if (!in_array($r['service_reward_support'],['supported','unsupported','unavailable'],true)||
+            ($r['service_reward_basis']??null)!=='admitted_checkout_buy_or_renew_current_ledger_state')
+            throw new RuntimeException('measurement_invalid_reward_basis');
+        $out['service_reward_support']=$r['service_reward_support'];$out['service_reward_basis']=$r['service_reward_basis'];
+    }
     // These arm fields originate in our existing adapter, not an arbitrary
     // native object. It constructs every field from counts/validated facts.
     foreach (['treatment','control'] as $arm) {
@@ -197,6 +215,10 @@ function growthMeasurementProject(array $r): array {
             'unique_positive_buy','unique_repeat_after_buy','rate','completed_net_per_assigned']);
         $out['arms'][$arm]['post_admission_followup']=growthMeasurementNumeric($a['post_admission_followup']??[],[
             'admitted','unknown','positive_completed_operations','completed_positive_net','window_start','window_end_exclusive','observed','primary_converters','unique_repeat','rate_among_primary']);
+        if (isset($out['service_reward_support'])) {
+            $out['arms'][$arm]['reward_credits']=growthMeasurementRewardCredits($a);
+            $out['arms'][$arm]['post_admission_followup']['reward_credits']=growthMeasurementRewardCredits($a['post_admission_followup']);
+        }
     }
     if (isset($r['long_horizon'])) {
         $v=$r['long_horizon'];
@@ -239,8 +261,21 @@ function growthMeasurementProject(array $r): array {
         $out['native']['broadcast']=growthMeasurementBroadcast($n['broadcast']);
         $out['native']['audience_evidence']=growthMeasurementNumeric($n['audience_evidence'],
             ['frozen_snapshot_verified','historical_inline_verified','matched_group_redemptions','unknown_redemptions','mismatched_group_redemptions']);
+        $mode=$n['rule_mode']??null;
+        if ($mode!==null) {
+            if (!in_array($mode,['campaign','reward'],true)) throw new RuntimeException('measurement_invalid_native_mode');
+            $out['native']['rule_mode']=$mode;
+        }
         $out['native']['promotion']=growthMeasurementNumeric($n['promotion'],['held','consumed','released','restored','unknown','funded','completed','recorded','acknowledged',
-            'base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unique','audience_unknown','remaining','user_limit','available']);
+            'base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unique','audience_unknown','remaining','user_limit','available','bonus','pending','promised','partial']);
+        if (isset($n['reward_claim_window'])) {
+            $window=$n['reward_claim_window'];
+            if ($mode!=='reward'||($window['basis']??null)!=='native_claim_held_at_current_ledger_state')
+                throw new RuntimeException('measurement_invalid_reward_window');
+            $out['native']['reward_claim_window']=growthMeasurementNumeric($window,['start','end_exclusive','observed'])+[
+                'basis'=>$window['basis'],'promotion'=>$window['promotion']===null?null:
+                    growthMeasurementNumeric($window['promotion'],['held','consumed','released','unknown','funded','completed','partial','net','bonus','pending','promised','unique','audience_unknown'])];
+        }
     }
     if (isset($r['advertising'])) {
         $a=$r['advertising'];

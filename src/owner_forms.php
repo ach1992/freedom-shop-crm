@@ -26,7 +26,7 @@ function growthOwnerConditionUnion(array $leaves,array $exact,string $descriptio
         'negated'=>['type'=>'boolean','enum'=>[true]],
         'conditions'=>growthApiList(['oneOf'=>[...$leaves,$exact]])+['minItems'=>1]],['kind','conditions'])+
         ['title'=>'Combine conditions (ALL / ANY)','description'=>growthApiAudienceVocabulary()['composition']];
-    return ['oneOf'=>[...$leaves,$group,$exact],'description'=>$description];
+    return ['oneOf'=>[...$leaves,$group,$exact],'owner_choice_label'=>'Condition type','description'=>$description];
 }
 function growthOwnerCommercialConditionSchema(string $domain): array {
     $leaves=[growthOwnerConditionLeaf('everyone')];
@@ -62,8 +62,27 @@ function growthOwnerCommercialConditionSchema(string $domain): array {
     };
     return growthOwnerConditionUnion($leaves,['type'=>'object','title'=>'Complete Native conditions (JSON)'],$description);
 }
+/** Presentation of the released pattern shape; Native validates and selects
+ * the actual threshold, cadence, history, scope and effects. */
+function growthOwnerBenefitPatternSchema(string $mode): array {
+    $num=growthApiInteger();$positive=growthApiInteger(1);
+    $exact=['type'=>'object','title'=>'Exact Native definition (JSON)'];
+    $money=growthApiObject(['type'=>growthApiEnum(['amount','percent']),'amount'=>$positive,'cap'=>$num],['type','amount']);
+    $effects=['money'=>$money];
+    if (!in_array($mode,['reward','topup'],true)) $effects+=['days'=>$exact,'volume'=>$exact];
+    $tier=growthApiObject(['threshold'=>$num,'effects'=>growthApiObject($effects)],['threshold','effects']);
+    $cadence=growthApiObject(['kind'=>growthApiEnum(['once','every','milestones']),
+        'interval'=>$positive,'cycle'=>growthApiObject(['anchor'=>$positive,'seconds'=>$positive],['anchor','seconds'])],['kind']);
+    $pattern=growthApiObject(['kind'=>growthApiEnum(['tiers']),
+        'metric'=>growthApiEnum($mode==='topup'?['price','history']:['price','quantity','days','volume','history']),
+        'tiers'=>growthApiList($tier)+['minItems'=>1],'maximum'=>$num,
+        'history'=>$exact+['description'=>'Exact Native verified history basis (without comparison); not an audience filter.'],
+        'candidate'=>['type'=>'boolean','enum'=>[true]],'cadence'=>$cadence],['kind','metric','tiers']);
+    return ['oneOf'=>[$pattern+['title'=>'Threshold tiers and cadence'],$exact],
+        'owner_choice_label'=>'Benefit pattern definition','description'=>'Native selects the highest qualifying tier; effects are not accumulated. History and cadence require supporting source evidence.'];
+}
 function growthOwnerPromotionConfigSchema(string $mode): array {
-    $service=in_array($mode,['campaign','coupon'],true);
+    $service=in_array($mode,['campaign','coupon','reward'],true);
     $id=growthApiInteger(1);$text=['type'=>'string','owner_exact_text'=>true];
     $exact=['type'=>'object','description'=>'Exact Native value in JSON.'];
     $fields=['segments'=>growthApiList($id)+['owner_label'=>'Customer group IDs']];
@@ -75,17 +94,19 @@ function growthOwnerPromotionConfigSchema(string $mode): array {
             'subject_conditions'=>['type'=>'object','owner_commercial_domain'=>'subject','owner_label'=>'Target subscription conditions'],
             'transaction_conditions'=>['type'=>'object','owner_commercial_domain'=>'transaction','owner_label'=>'Transaction conditions'],
             'subject_limit'=>growthApiInteger(),'public_title'=>$text,'public_description'=>$text,
-            'volume'=>$exact,'days'=>$exact,'benefit_pattern'=>$exact];
+            'benefit_pattern'=>growthOwnerBenefitPatternSchema($mode)];
+        if ($mode==='reward') $fields['reward_delivery']=growthApiEnum(['per_item'])+['description'=>'Omit for full successful operation; per item permits Native-verified partial completion.'];
+        else $fields+=['volume'=>$exact,'days'=>$exact];
         $required=['routes','stack'];
         if ($mode==='campaign') $fields['authoring']=$exact+['owner_advanced_field'=>true];
         else $fields['campaign_id']=$id;
     } else {
         $fields+=['audience'=>['type'=>'object','nullable'=>true,'owner_retained'=>true],'campaign_id'=>$id];
-        if ($mode==='topup') $fields+=['transaction_conditions'=>['type'=>'object','owner_commercial_domain'=>'topup','owner_label'=>'Transaction conditions'],'benefit_pattern'=>$exact];
+        if ($mode==='topup') $fields+=['transaction_conditions'=>['type'=>'object','owner_commercial_domain'=>'topup','owner_label'=>'Transaction conditions'],'benefit_pattern'=>growthOwnerBenefitPatternSchema($mode)];
     }
     return ['oneOf'=>[growthApiObject($fields,$required)+['title'=>'Customer groups, subscription & transaction terms'],
         ['type'=>'object','title'=>'Complete Native configuration (JSON)']],
-        'owner_exact_nonobject'=>true,'owner_label'=>'Commercial configuration',
+        'owner_exact_nonobject'=>true,'owner_label'=>'Commercial configuration','owner_choice_label'=>'Definition format',
         'description'=>'Customer membership and target subscription/transaction conditions are separate. Newer fields require a supporting installed Native source. Inspect its capabilities before authoring. Exact JSON preserves any other fields.'];
 }
 function growthOwnerFormPresentationSchema(array $schema): array {
@@ -187,8 +208,9 @@ function growthOwnerFormUnionIndex(array $schema,mixed $value): ?int {
 }
 function growthOwnerFormChoiceFields(array $schema,string $name,array $value,bool $required): string {
     $selected=is_string($value['variant']??null)?$value['variant']:'';
-    $html='<div class="field-grid" data-union><label class="field wide"><span>Type'.($required?' *':'').'</span>'.
-        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">Choose type</option>';
+    $label=growthOwnerEscape($schema['owner_choice_label']??'Definition type');
+    $html='<div class="field-grid" data-union><label class="field wide"><span>'.$label.($required?' *':'').'</span>'.
+        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">Choose definition</option>';
     foreach ($schema['oneOf'] as $i=>$branch)
         $html.='<option value="'.$i.'"'.((string)$i===$selected?' selected':'').'>'.growthOwnerEscape(growthOwnerVariantLabel($branch,$i)).'</option>';
     $html.='</select></label>';
@@ -246,7 +268,7 @@ function growthOwnerFormNativeDraft(array $schema): bool {
 // This is a presentation adapter for the released promotion draft shape,
 // not a quota calculator or a schedule validator. Native owns both.
 function growthOwnerDraftPromotion(stdClass $draft): bool {
-    return in_array($draft->mode??null,['campaign','coupon','gift','topup'],true)
+    return in_array($draft->mode??null,['campaign','coupon','gift','topup','reward'],true)
         &&(is_int($draft->original_remaining??null)||(property_exists($draft,'original_remaining')&&$draft->original_remaining===null))&&is_bool($draft->remaining_changed??null)
         &&is_bool($draft->schedule_changed??null);
 }

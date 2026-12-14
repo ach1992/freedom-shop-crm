@@ -105,10 +105,18 @@ function growthEconomicArm(array $a): array {
         if ($a[$f]===null) $missing[]=$f;
     $net=$a['payable_toman']!==null&&$a['refund_toman']!==null?$a['payable_toman']-$a['refund_toman']:null;
     $cost=growthEconomicCostTotal($a);
-    $margin=$net!==null&&$cost!==null?$net-$cost:null;
+    // Legacy cost models retain their declared-cost arithmetic. Missing
+    // separate reward assumptions are labelled, never inferred as a
+    // verified zero. Explicit reward costs must not be in other_toman.
+    $reward=$a['service_reward_toman']??null;
+    $total=$cost!==null&&$reward!==null?growthAdd($cost,$reward):null;
+    $margin=$net!==null&&$cost!==null?$net-($total??$cost):null;
     $perAssigned=growthEconomicEstimate(growthEconomicContributionTerms(1,$margin,$a['conversion_bps'],$a['per_assigned_toman']));
     return ['assumptions'=>$a,'missing_assumptions'=>$missing,
         'expected_net_service_per_conversion_toman'=>$net,'expected_direct_cost_per_conversion_toman'=>$cost,
+        'expected_service_reward_per_conversion_toman'=>$reward,
+        'service_reward_cost_basis'=>$reward===null?'not_separately_stated_in_declared_cost_model':'explicit_expected_credit_per_conversion',
+        'expected_total_cost_including_reward_toman'=>$total,
         'expected_unit_contribution_toman'=>$margin,'expected_contribution_per_assigned_toman'=>$perAssigned];
 }
 
@@ -283,7 +291,9 @@ function growthEconomicModel(array $m,array $proposals,array $catalogue,bool $pl
         'funding_estimates'=>['treatment_new_cash_toman'=>growthEconomicProjection($nT,$p1,$m['offer']['new_cash_toman']),
             'control_new_cash_toman'=>growthEconomicProjection($nC,$p0,$m['ordinary']['new_cash_toman']),
             'treatment_wallet_debit_toman'=>growthEconomicProjection($nT,$p1,$m['offer']['wallet_debit_toman']),
-            'control_wallet_debit_toman'=>growthEconomicProjection($nC,$p0,$m['ordinary']['wallet_debit_toman'])],
+            'control_wallet_debit_toman'=>growthEconomicProjection($nC,$p0,$m['ordinary']['wallet_debit_toman']),
+            'treatment_service_reward_credit_toman'=>growthEconomicProjection($nT,$p1,$m['offer']['service_reward_toman']??null),
+            'control_service_reward_credit_toman'=>growthEconomicProjection($nC,$p0,$m['ordinary']['service_reward_toman']??null)],
         'precision'=>growthEconomicPrecision($nT,$nC,$p1,$p0,$split,$m['target_half_width_bps'],$expectedT,$expectedC)+
             ['target_half_width_bps'=>$m['target_half_width_bps']]];
 }

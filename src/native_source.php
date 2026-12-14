@@ -75,6 +75,20 @@ function growthBundle(string $script,string $root,int $cutoff,string $report='li
     return $bundle;
 }
 
+/** Called only in the isolated Native process with its actual source connection.
+ * Inspect the released owner and its own storage readiness, not version labels.
+ */
+function growthNativeRewardSupport(mysqli $db): string {
+    if (!is_file(getcwd().'/src/Finance/ServiceRewards.php')||
+        !function_exists('achbotBenefitPatternMetrics')) return 'unsupported';
+    return function_exists('achbotDiscountStorageReady')&&achbotDiscountStorageReady($db)?'supported':'unavailable';
+}
+function growthNativeRequireReward(mysqli $db,string $mode): void {
+    if ($mode!=='reward') return;
+    $support=growthNativeRewardSupport($db);
+    if ($support!=='supported') throw new DomainException('service_rewards_'.$support);
+}
+
 function growthNativeReference(array $instance,string $digest): string {
     return !isset($instance['qualified_native_sha256'])?'not_configured':
         ($digest===$instance['qualified_native_sha256']?'matches_configured_reference':'changed_from_configured_reference');

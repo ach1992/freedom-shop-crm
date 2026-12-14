@@ -175,12 +175,35 @@ function growthCommercialReservationEvidence(array $config,string $instance,stri
 
 /** Optional distribution over the same Native visitor. Registry keys map
  * to normalized observations, never a second price or eligibility model. */
+function growthCommercialRewardMaximum(array $quote): ?int {
+    return match($quote['reward_qualification']??null) {
+        'none'=>0,
+        'known_under_stated_terms'=>((array)($quote['reward']??[]))['maximum_reward_toman']??null,
+        default=>null
+    };
+}
+function growthCommercialRewardInitial(): array {
+    return ['known_requests'=>0,'none_requests'=>0,'unknown_requests'=>0,'conditional_requests'=>0,
+        'maximum_total_toman'=>null];
+}
+function growthCommercialRewardAdd(array &$stats,array $quote): void {
+    $maximum=growthCommercialRewardMaximum($quote);
+    if ($maximum===null) {
+        ++$stats['unknown_requests'];
+        if (($quote['reward_qualification']??null)==='conditional') ++$stats['conditional_requests'];
+        return;
+    }
+    ++$stats['known_requests'];
+    if (($quote['reward_qualification']??null)==='none') ++$stats['none_requests'];
+    $stats['maximum_total_toman']=growthPurchaseAddExact($stats['maximum_total_toman']??0,$maximum);
+}
 function growthCommercialDistributionFields(): array {
     $fields=['route'=>'Native request route','offer_outcome'=>'Native prospective outcome (null without scenario or outcome evidence)',
         'offer_eligible'=>'Native prospective eligibility; null if unknown/not evaluated',
         'offer_reason'=>'Native prospective outcome reason; null if not evaluated',
         'offer_capped_fields'=>'Native capped fields; null without outcome evidence',
-        'incremental_saving_toman'=>'Paired known price reduction; null for non-comparable quotes'];
+        'incremental_saving_toman'=>'Paired known price reduction; null for non-comparable quotes',
+        'incremental_maximum_reward_toman'=>'Paired Native maximum reward difference; not credited Wallet value'];
     foreach (['ordinary','prospective'] as $arm) {
         foreach (['status'=>'Native quote status','reason'=>'Native quote reason','plan_id'=>'Native quote plan',
             'server_id'=>'Native quote server','order_id'=>'Exact target order','offer_id'=>'Exact configured add-on offer',
@@ -189,7 +212,9 @@ function growthCommercialDistributionFields(): array {
             'payment_network'=>'Native selected incoming network','payment_network_known'=>'Native selected network known marker (false is explicit unknown)',
             'payment_availability'=>'Native selected payment availability',
             'quantity'=>'Native quoted item quantity','units_qualification'=>'Native units qualification',
-            'unlimited_volume'=>'Native unlimited volume marker'] as $name=>$description)
+            'unlimited_volume'=>'Native unlimited volume marker','reward_qualification'=>'Native reward qualification',
+            'maximum_reward_toman'=>'Qualified Native maximum Wallet reward (not credited)',
+            'reward_delivery'=>'Native service reward delivery policy'] as $name=>$description)
             $fields[$arm.'_'.$name]=$description.'; null if not observed';
         foreach (['duration_seconds','volume_bytes'] as $unit)
             foreach (['purchased_total','effective_total','bonus_total'] as $basis)
@@ -200,7 +225,7 @@ function growthCommercialDistributionFields(): array {
 function growthCommercialDistributionValues(array $row,array $keys): array {
     $values=[];
     foreach ($keys as $key) {
-        if (in_array($key,['route','incremental_saving_toman'],true)) {$values[$key]=$row[$key]??null;continue;}
+        if (in_array($key,['route','incremental_saving_toman','incremental_maximum_reward_toman'],true)) {$values[$key]=$row[$key]??null;continue;}
         if (str_starts_with($key,'offer_')) {
             $field=substr($key,6);$field=$field==='outcome'?'status':$field;
             $v=$row['prospective']['offer_outcome'][$field]??null;
@@ -210,6 +235,8 @@ function growthCommercialDistributionValues(array $row,array $keys): array {
         [$arm,$field]=explode('_',$key,2);$quote=$row[$arm]??[];
         $values[$key]=match($field) {
             'offer_id'=>$quote['offer']['id']??null,
+            'maximum_reward_toman'=>growthCommercialRewardMaximum($quote),
+            'reward_delivery'=>$quote['reward']['delivery']??null,
             'payment_method'=>$quote['payment']['selected']['method']??null,
             'payment_network'=>$quote['payment']['selected']['network']??null,
             'payment_network_known'=>$quote['payment']['selected']['network_known']??null,
@@ -250,7 +277,8 @@ function growthCommercialEconomicInput(mixed $raw,bool $preflight): array {
 }
 function growthCommercialEconomicState(): array {
     return ['scope_requests'=>0,'paired_requests'=>0,'conditional_pairs'=>0,'unpaired_requests'=>0,
-        'ordinary'=>['sum_toman'=>0,'minimum_toman'=>null],'offer'=>['sum_toman'=>0,'minimum_toman'=>null]];
+        'ordinary'=>['sum_toman'=>0,'minimum_toman'=>null,'rewards'=>growthCommercialRewardInitial()],
+        'offer'=>['sum_toman'=>0,'minimum_toman'=>null,'rewards'=>growthCommercialRewardInitial()]];
 }
 function growthCommercialEconomicAdd(array &$state,array $row,array $q): void {
     if ($q['population']==='deliverable'&&!$row['preflight']['deliverable']) return;
@@ -263,23 +291,41 @@ function growthCommercialEconomicAdd(array &$state,array $row,array $q): void {
         $v=&$state[$key];
         $v['sum_toman']=growthAdd($v['sum_toman'],$price);
         $v['minimum_toman']=$v['minimum_toman']===null?$price:min($v['minimum_toman'],$price);
+        growthCommercialRewardAdd($v['rewards'],$row[$key==='ordinary'?'ordinary':'prospective']);
         unset($v);
     }
 }
 /** Expected contribution terms for a common per-request conversion rate
  * over heterogeneous Native prices. Reuse P4 costs, exact product sums
  * and contact terms; never round an average price or predict take-up. */
-function growthCommercialEconomicArm(array $a,array $prices,int $n): array {
+function growthCommercialEconomicArm(array $a,array $prices,int $n,string $rewardSupport): array {
     $cost=growthEconomicCostTotal($a);$refund=$a['refund_toman'];$contact=$a['per_assigned_toman'];
     $missing=[];
     foreach (['refund_toman',...GROWTH_DIRECT_COST_FIELDS,'conversion_bps','per_assigned_toman'] as $field)
         if ($a[$field]===null) $missing[]=$field;
+    // A quoted maximum is not an earned credit or expected cost.
+    // Preserve legacy source arithmetic, explicitly labelled as excluding
+    // unsupported rewards. New capable sources require an explicit cost
+    // assumption unless all paired quotes prove no reward exposure.
+    $reward=$a['service_reward_toman']??null;
+    $exposure=$prices['rewards']??growthCommercialRewardInitial();
+    $rewardBasis=match(true) {
+        $reward!==null=>'explicit_expected_credit_per_conversion',
+        $n>0&&$exposure['known_requests']===$n&&(string)$exposure['maximum_total_toman']==='0'=>'paired_quotes_no_reward',
+        $rewardSupport==='unsupported'=>'legacy_source_reward_not_supported',
+        default=>'unknown_expected_credit'
+    };
+    if (in_array($rewardBasis,['paired_quotes_no_reward','legacy_source_reward_not_supported'],true)) $reward=0;
+    if ($reward===null) $missing[]='service_reward_toman';
     $mismatch=$n>0&&$refund!==null&&$refund>$prices['minimum_toman'];
-    $margin=$n>0&&$cost!==null&&$refund!==null&&!$mismatch?
-        [[$prices['sum_toman']],[-$n,$refund],[-$n,$cost]]:null;
+    $margin=$n>0&&$cost!==null&&$refund!==null&&$reward!==null&&!$mismatch?
+        [[$prices['sum_toman']],[-$n,$refund],[-$n,$cost],[-$n,$reward]]:null;
     return ['assumptions'=>array_diff_key($a,['payable_toman'=>true]),'missing_assumptions'=>$missing,
         'refund_exceeds_observed_quote'=>$mismatch,'expected_conversions'=>growthEconomicProjection($n,$a['conversion_bps']),
         'quoted_price_total_toman'=>$prices['sum_toman'],'expected_direct_cost_per_conversion_toman'=>$cost,
+        'service_reward_cost_basis'=>$rewardBasis,'paired_reward_exposure'=>$exposure,
+        'expected_service_reward_per_conversion_toman'=>$rewardBasis==='legacy_source_reward_not_supported'?null:$reward,
+        'expected_service_reward_credit_toman'=>$rewardBasis==='legacy_source_reward_not_supported'?null:growthEconomicProjection($n,$a['conversion_bps'],$reward),
         'expected_new_cash_toman'=>growthEconomicProjection($n,$a['conversion_bps'],$a['new_cash_toman']),
         'expected_wallet_debit_toman'=>growthEconomicProjection($n,$a['conversion_bps'],$a['wallet_debit_toman']),
         'margin_terms'=>$margin,'contact_terms'=>$contact===null?null:[[$n,10000,-$contact]]];
@@ -288,12 +334,12 @@ function growthCommercialEconomicTerms(array $arm,?int $bps): ?array {
     if ($bps===null||$arm['margin_terms']===null||$arm['contact_terms']===null) return null;
     return [...array_map(static fn($f)=>[...$f,$bps],$arm['margin_terms']),...$arm['contact_terms']];
 }
-function growthCommercialEconomicReport(array $s,array $q): array {
+function growthCommercialEconomicReport(array $s,array $q,string $rewardSupport='unsupported'): array {
     $n=$s['paired_requests'];$fixed=$q['fixed_incremental_toman'];$capacity=$q['capacity_conversions'];
-    $a=growthCommercialEconomicArm($q['ordinary'],$s['ordinary'],$n);
-    $b=growthCommercialEconomicArm($q['offer'],$s['offer'],$n);
+    $a=growthCommercialEconomicArm($q['ordinary'],$s['ordinary'],$n,$rewardSupport);
+    $b=growthCommercialEconomicArm($q['offer'],$s['offer'],$n,$rewardSupport);
     $ordinary=growthCommercialEconomicTerms($a,$q['ordinary']['conversion_bps']);
-    $c=growthCommercialEconomicArm($q['no_action'],$s['ordinary'],$n);
+    $c=growthCommercialEconomicArm($q['no_action'],$s['ordinary'],$n,$rewardSupport);
     $noAction=growthCommercialEconomicTerms($c,$q['no_action']['conversion_bps']);
     $c['expected_contribution_toman']=growthEconomicEstimate($noAction);
     $compare=static function(?int $rate)use($n,$fixed,$capacity,$b,$ordinary,$noAction):array {
@@ -302,6 +348,7 @@ function growthCommercialEconomicReport(array $s,array $q): array {
         $delta=$offer!==null&&$ordinary!==null?[...$offer,...array_map(static fn($f)=>[...$f,-1],$ordinary)]:null;
         return ['offer_conversion_bps'=>$rate,'expected_conversions'=>growthEconomicProjection($n,$rate),
             'expected_contribution_toman'=>growthEconomicEstimate($offer),
+            'expected_service_reward_credit_toman'=>growthEconomicProjection($n,$rate,$b['expected_service_reward_per_conversion_toman']),
             'incremental_contribution_toman'=>growthEconomicEstimate($delta),
             'incremental_vs_no_action_toman'=>growthEconomicEstimate($offer!==null&&$noAction!==null?
                 [...$offer,...array_map(static fn($f)=>[...$f,-1],$noAction)]:null),
@@ -326,5 +373,6 @@ function growthCommercialEconomicReport(array $s,array $q): array {
         'sensitivity'=>$sensitivity,'limitations'=>['shared_rate_assumption_not_per_customer_prediction',
             'paired_prices_under_stated_terms_not_admission','unknown_quotes_not_zero',
             'ordinary_may_include_existing_offers','no_action_uses_ordinary_terms_and_separate_explicit_assumptions','fixed_cost_applied_to_modeled_paired_scope',
-            'capacity_input_not_live_provider_capacity']];
+            'capacity_input_not_live_provider_capacity','reward_cost_assumption_excludes_credit_from_other_direct_costs',
+            'quote_maximum_is_not_expected_or_actual_credit','legacy_unsupported_source_excludes_service_rewards']];
 }

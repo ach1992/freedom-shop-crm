@@ -148,6 +148,7 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $mode=$analytics!==null?($options['analytics']['dataset']==='purchase_sequences'?'analytics_sequences':'analytics_events'):($id===null?'purchased_volume':'purchased_customer');
         $operational=$analytics['operational']??false;
         $evidenceKind=null;$evidenceFields=[];$requested=[];$evidenceRequested=false;
+        $rewardRequested=[];$rewardSupport=null;
         if ($operational) {
             $stage='compile_operational_records';
             $aq=$options['analytics'];
@@ -155,6 +156,18 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
             if ($evidenceKind!==null) {
                 $evidenceFields=array_keys(growthOperationalEvidenceFields($evidenceKind));
                 $selected=array_merge($aq['fields']??[],$aq['group_by']??[],array_keys($aq['filters']),array_keys($aq['ranges']));
+                if ($evidenceKind==='operations') {
+                    if (in_array('native_reward_credits',$aq['metrics']??[],true)) $selected[]='native_reward_credited_toman';
+                    $rewardRequested=array_values(array_intersect(array_keys(growthOperationalRewardFields()),$selected));
+                    $evidenceFields=array_values(array_diff($evidenceFields,array_keys(growthOperationalRewardFields())));
+                    if ($rewardRequested) {
+                        require_once __DIR__.'/native_commercial_evidence.php';
+                        growthNativeEvidenceLoad();
+                        require_once __DIR__.'/native_reward_evidence.php';
+                        $rewardSupport=growthNativeRewardLoad($db);
+                        $analytics['native_reward_support']=$rewardSupport;
+                    }
+                }
                 $evidenceRequested=(bool)array_intersect($selected,$evidenceFields);
                 if ($evidenceRequested) {
                     require_once __DIR__.'/native_commercial_evidence.php';
@@ -166,7 +179,8 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
             }
             if ($evidenceRequested) $analytics['native_evidence_support']=growthNativeEvidenceSupport($evidenceKind)?'supported':'unsupported';
             $queries=['operational_records'=>growthOperationalFactQuery($aq['dataset'],$cutoff,
-                $evidenceRequested&&$requested!==['native_evidence_support']&&growthNativeEvidenceSupport($evidenceKind))];
+                $evidenceRequested&&$requested!==['native_evidence_support']&&growthNativeEvidenceSupport($evidenceKind),$rewardSupport==='supported')];
+            if ($rewardSupport==='supported') $queries['native_rewards']=growthNativeRewardQuery();
             $helper=['native_files'=>growthNativeIncludedFiles()];$bundles=[$helper];
         } else {
             $bundle=growthBundle('generate_lifecycle_review_sql.php',$root,$cutoff,$mode,null,$analytics['projection']??null);
@@ -205,8 +219,9 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         if ($operational) {
             $stage='operational_records';
             $cutoffUs=growthUInt($meta['cutoff_us']);
-            growthPurchaseVisit($db,$queries['operational_records'],null,
-                function(array $row) use (&$analytics,$cutoff,$cutoffUs,$evidenceKind,$evidenceRequested,$requested) {
+            $visit=function(array $row) use (&$analytics,$cutoff,$cutoffUs,$evidenceKind,$evidenceRequested,$requested,$rewardRequested,$rewardSupport) {
+                    if ($rewardRequested&&!array_key_exists('native_reward_support',$row))
+                        $row+=growthNativeRewardEmpty($rewardSupport);
                     if ($evidenceRequested) {
                         // Only decode records in either requested window;
                         // never expose the private original proof packet.
@@ -217,7 +232,26 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
                     }
                     unset($row['_native_evidence']);
                     growthAnalyticsObserveOperational($analytics,$row,$cutoff);
-                });
+                };
+            // Only reward-selected reads need a second proof query. Keep
+            // the existing streaming proof path unchanged for all others.
+            if ($rewardSupport==='supported') {
+                $cursor=0;
+                do {
+                    $stmt=growthStatement($db,$queries['operational_records'],'i',[$cursor]);
+                    try {$batch=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$stmt->close();}
+                    $ids=[];
+                    foreach ($batch as $row) {
+                        $op=growthUInt($row['event_id']);
+                        if ($op<=$cursor) throw new RuntimeException('native_reward_page_identity');
+                        $cursor=$op;$ts=$row['request_at']===null?null:growthCustomerSigned($row['request_at']);
+                        if ($ts!==null&&$ts<=$cutoff&&(growthAnalyticsWindow($analytics['query'],$ts)||
+                            isset($analytics['comparison_state'])&&growthAnalyticsWindow($analytics['comparison_state']['query'],$ts))) $ids[]=$op;
+                    }
+                    $rewards=growthNativeRewardPage($db,$ids,$rewardSupport,$cutoffUs);
+                    foreach ($batch as $row) $visit($row+($rewards[(int)$row['event_id']]??[]));
+                } while (count($batch)===500);
+            } else growthPurchaseVisit($db,$queries['operational_records'],null,$visit);
         } elseif ($found&&$known) {
             foreach (growthPurchaseWindows($options['days'],$end) as $w)
                 $periods[]=['days'=>$w['days'],'current'=>growthPurchaseStartWindow($w['current']),'previous'=>growthPurchaseStartWindow($w['previous'])];

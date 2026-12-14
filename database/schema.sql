@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS growth_economic_arm (
     per_assigned_toman BIGINT NULL CHECK (per_assigned_toman >= 0),
     new_cash_toman BIGINT NULL CHECK (new_cash_toman >= 0),
     wallet_debit_toman BIGINT NULL CHECK (wallet_debit_toman >= 0),
+    service_reward_toman BIGINT UNSIGNED NULL,
     PRIMARY KEY (scenario_key,arm),
     FOREIGN KEY (scenario_key) REFERENCES growth_economic_scenario(scenario_key),
     CHECK (payable_toman IS NULL OR refund_toman IS NULL OR refund_toman <= payable_toman)

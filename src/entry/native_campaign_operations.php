@@ -32,7 +32,7 @@ function growthOpCanonical(mixed $v): mixed {
 }
 
 function growthOpMode(mixed $mode): string {
-    if (!in_array($mode,['segment','campaign','coupon','gift','topup','broadcast'],true))
+    if (!in_array($mode,['segment','campaign','coupon','gift','topup','reward','broadcast'],true))
         throw new RuntimeException('operation_mode_invalid');
     return $mode;
 }
@@ -42,7 +42,7 @@ function growthOpMode(mixed $mode): string {
 function growthOpRequestDigest(array $q): string {
     return hash('sha256',growthJson(growthOpCanonical(array_diff_key($q,['operation'=>true,'approval'=>true]))));
 }
-function growthOpWorking(array $ctx,array $q,int $owner): array {
+function growthOpWorking(mysqli $db,array $ctx,array $q,int $owner): array {
     $draft=growthOpCanonical($q['draft']);$publicDraft=$draft;$selection=null;
     if (($draft['definition']['kind']??null)==='crm_selection') {
         if (($draft['mode']??null)!=='segment'||array_diff(array_keys($draft['definition']),['kind','selection'])||
@@ -52,6 +52,7 @@ function growthOpWorking(array $ctx,array $q,int $owner): array {
         $publicDraft['definition']['selection']=$resolved['handle'];
         $selection=$resolved['summary'];
     }
+    growthNativeRequireReward($db,(string)($draft['mode']??''));
     [$mode,$id]=achbotPromotionDraftIdentity($draft);
     $action=$q['action'];
     $nativeAction=$action==='save'?($mode==='segment'||$id!==null?'apply':'activate'):$action;
@@ -325,7 +326,7 @@ function growthOpExecute(mysqli $crm,mysqli $db,array $ctx,array $q,int $owner,i
             // An unconfirmed saved draft may have been discarded.
             if ($row['operation_action']==='save') return $reconciled;
         }
-        $spec=growthOpWorking($ctx,$q,$owner);
+        $spec=growthOpWorking($db,$ctx,$q,$owner);
         $policy=growthPlanningPolicy($ctx);
         $preview=growthOpTx($db,fn()=>growthOpPreview($db,$ctx,$spec,$owner,$now,$policy));
         if ($preview['approval']===null||!hash_equals($preview['approval'],$q['approval']))
@@ -445,7 +446,7 @@ function growthOpStageReadSupport(mysqli $db): string {
 
 /** Source-owned vocabulary only. Do not query payment configuration,
  * provider endpoints, or infer current availability from registered keys. */
-function growthOpCommercialSourceContracts(): array {
+function growthOpCommercialSourceContracts(mysqli $db): array {
     $conditions=function_exists('achbotCommercialConditionKinds');
     $payment=function_exists('achbotPromotionPaymentChoices');
     $lifecycle=function_exists('achbotAudienceLifecycleStatuses')&&function_exists('achbotAudienceLifecycleRoutes');
@@ -455,7 +456,14 @@ function growthOpCommercialSourceContracts(): array {
     if ($lifecycle) foreach (['service_lifecycle','payment_lifecycle'] as $kind)
         $events[$kind]=['current'=>achbotAudienceLifecycleStatuses($kind,'current'),
             'event'=>achbotAudienceLifecycleStatuses($kind,'event'),'routes'=>array_keys(achbotAudienceLifecycleRoutes($kind))];
+    $patterns=function_exists('achbotBenefitPatternMetrics');
+    $reward=growthNativeRewardSupport($db);
+    $metrics=[];
+    if ($patterns) foreach (['campaign','coupon','topup','reward'] as $mode)
+        if ($mode!=='reward'||$reward==='supported') $metrics[$mode]=achbotBenefitPatternMetrics($mode);
     return ['basis'=>'installed_native_authoring_vocabulary','availability'=>'not_evaluated',
+        'service_rewards'=>['support'=>$reward],
+        'benefit_patterns'=>['support'=>$patterns?'supported':'unsupported','metrics'=>$patterns?$metrics:null],
         'commercial_conditions'=>['support'=>$conditions?'supported':'unsupported','domains'=>$conditions?$domains:null],
         'payment_choices'=>['support'=>$payment?'supported':'unsupported',
             'service'=>$payment?array_values(achbotPromotionPaymentChoices(false)):null,
@@ -467,7 +475,7 @@ function growthOpCommercialSourceContracts(): array {
 
 function growthOpSourceFeatures(mysqli $db): array {
     $stages=growthOpStageReadSupport($db);
-    return ['campaign_stages'=>$stages,
+    return ['service_rewards'=>growthNativeRewardSupport($db),'campaign_stages'=>$stages,
         'campaign_copy'=>$stages==='supported'&&function_exists('achbotCampaignCopyDraft')&&function_exists('achbotCampaignCopyFingerprint')?'supported':($stages==='unsupported'?'unsupported':'unavailable'),
         'broadcast_copy'=>function_exists('achbotBroadcastCopyDraft')&&function_exists('achbotBroadcastCopyFingerprint')?'supported':'unsupported'];
 }
@@ -502,13 +510,15 @@ function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
     $mode=$q['mode']??null;
     if ($mode==='drafts') {
         $draftMode=isset($q['draft_mode'])?growthOpMode($q['draft_mode']):null;
+        if ($draftMode!==null) growthNativeRequireReward($db,$draftMode);
         $rows=achbotPromotionDraftList($db,$ctx['actor']['actor'],$ctx['actor']['primary'],
             $q['cursor']??null,$draftMode,$q['search']??null);
         $more=count($rows)>20;if ($more) array_pop($rows);
         return ['mode'=>$mode,'items'=>$rows,'next_cursor'=>$more?array_intersect_key(end($rows),array_flip(['draft_key','updated_at'])):null];
     }
     if ($mode!=='dispatch') $mode=growthOpMode($mode);
-    if (in_array($mode,['campaign','coupon','gift','topup'],true)) {
+    growthNativeRequireReward($db,$mode);
+    if (in_array($mode,['campaign','coupon','gift','topup','reward'],true)) {
         [$rows,$page,$pages]=achbotPromotionRulePage($db,$mode,$q['page']??1,$q['search']??null,$q['archived']??null);
         return ['mode'=>$mode,'page'=>$page,'pages'=>$pages,'items'=>array_map(static fn($r)=>[
             'id'=>(int)$r['id'],'title'=>$r['title'],'code'=>in_array($mode,['coupon','gift'],true)?$r['hash_id']:null,
@@ -565,15 +575,16 @@ function growthOpBroadcastDetail(array $job): array {
         +$binding+growthOpBroadcastEvidence($job);
 }
 
-function growthOpPreparedResult(array $result): array {
+function growthOpPreparedResult(mysqli $db,array $result): array {
     $draft=$result['draft'];
     if (($draft['mode']??null)==='campaign'&&array_key_exists('stages',$draft)&&function_exists('achbotCampaignStageNew'))
         $result['stage_template']=achbotCampaignStageNew();
-    return ['ok'=>true]+$result+['source_contracts'=>growthOpCommercialSourceContracts()];
+    return ['ok'=>true]+$result+['source_contracts'=>growthOpCommercialSourceContracts($db)];
 }
 
 function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
     $id=$q['id'];$mode=$q['mode'];
+    growthNativeRequireReward($db,$mode);
     if ($mode==='segment') {
         $r=achbotSegmentAdminRecord($db,$id,$now);
         if ($r===null) throw new DomainException('operation_target_missing');
@@ -661,17 +672,17 @@ try {
             if (isset($q['saved_key'])) {
                 $row=achbotPromotionDraftRead($db,$actor,$primary,$q['saved_key']);
                 if ($row===null||$row['state']!=='open') throw new DomainException('promotion_draft_missing');
-                return growthOpPreparedResult(['draft'=>$row['draft'],'saved_key'=>$row['draft_key'],'saved_revision'=>$row['revision']]);
+                return growthOpPreparedResult($db,['draft'=>$row['draft'],'saved_key'=>$row['draft_key'],'saved_revision'=>$row['revision']]);
             }
-            if (!empty($q['copy'])) return growthOpPreparedResult(growthOpPrepareCopy($db,$q['mode'],$q['id'],$now,$q['stage_keys']??null));
-            return growthOpPreparedResult(['draft'=>growthOpPrepare($db,growthOpMode($q['mode']??null),$q['id']??null,$now,$q['stage_only']??false)]);
+            if (!empty($q['copy'])) return growthOpPreparedResult($db,growthOpPrepareCopy($db,$q['mode'],$q['id'],$now,$q['stage_keys']??null));
+            return growthOpPreparedResult($db,['draft'=>growthOpPrepare($db,growthOpMode($q['mode']??null),$q['id']??null,$now,$q['stage_only']??false)]);
         }),
         'list'=>['ok'=>true,'list'=>growthOpTx($db,fn()=>growthOpList($db,$ctx,$q,$now))],
         'capabilities'=>['ok'=>true,'source_features'=>growthOpTx($db,fn()=>growthOpSourceFeatures($db)),
-            'source_contracts'=>growthOpCommercialSourceContracts()],
+            'source_contracts'=>growthOpCommercialSourceContracts($db)],
         'detail'=>['ok'=>true,'detail'=>growthOpTx($db,fn()=>growthOpDetail($db,$ctx,$q,$now))],
         'report'=>['ok'=>true,'report'=>growthOpReport($db,$ctx,$q,$now)],
-        'preview'=>['ok'=>true,'preview'=>growthOpTx($db,fn()=>growthOpPreview($db,$ctx,growthOpWorking($ctx,$q,$owner),$owner,$now,growthPlanningPolicy($ctx)))],
+        'preview'=>['ok'=>true,'preview'=>growthOpTx($db,fn()=>growthOpPreview($db,$ctx,growthOpWorking($db,$ctx,$q,$owner),$owner,$now,growthPlanningPolicy($ctx)))],
         'execute'=>growthCompatibilityRun($crm=growthConnect($ctx['analytics']),$db,$ctx,$q,$owner,$now),
         'select'=>(function()use($ctx,$q){
             $r=growthSelectionRead($ctx,$q['selection']);return ['ok'=>true,'selection'=>$r['handle'],'summary'=>$r['summary']];

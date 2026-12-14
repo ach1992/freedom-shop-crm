@@ -91,6 +91,56 @@ def qualify_commercial_contracts(request, cli, native, source_digest, peer_diges
                 tree={"kind":"all","conditions":[{"kind":"users","ids":[1001]},dict(leaf,negated=True) if negated else leaf]}
                 observed=request("audience_preview","fixture",method="POST",auth=READ_TOKEN,body={"definition":tree})
                 assert observed["ok"],observed
+    reward_supported=(native/"src/Finance/ServiceRewards.php").is_file()
+    expected_support="supported" if reward_supported else "unsupported"
+    assert contract["service_rewards"]["support"]==expected_support,contract
+    assert normal["reward_evidence"]["support"]==expected_support,normal
+    reward_list={"operation":"list","mode":"reward"}
+    listed=request("campaign_operations","fixture",method="POST",auth=READ_TOKEN,body=reward_list)
+    prepared=cli({"operation":"prepare","mode":"reward"})
+    scenario={"mode":"reward","terms":{"title":"Synthetic reward tiers","type":"amount","amount":0,
+        "priority":100,"remaining":100,"limit":1,"config":{"routes":["standard"],"stack":True,
+        "benefit_pattern":{"kind":"tiers","metric":"price","tiers":[
+            {"threshold":0,"effects":{"money":{"type":"amount","amount":3}}},
+            {"threshold":60,"effects":{"money":{"type":"amount","amount":12}}}]}}},
+        "prospective_group":{"kind":"users","ids":[1001]}}
+    query={"requests":[base],"view":"rows","scenario":scenario}
+    if reward_supported:
+        assert listed["ok"] and prepared["ok"],(listed,prepared)
+        assert prepared["draft"]["mode"]=="reward",prepared
+        query["requests"]=[dict(base,payment={"method":"wallet","network":None})]
+        answer=quotes(query["requests"],scenario)
+        row=answer["page"]["rows"][0]
+        assert row["ordinary"]["final_price_toman"]==row["prospective"]["final_price_toman"]==60,row
+        assert row["prospective"]["reward_qualification"]=="known_under_stated_terms",row
+        assert row["prospective"]["reward"]["maximum_reward_toman"]==12,row
+        assert row["incremental_maximum_reward_toman"]==12,row
+        evidence=answer["reward_evidence"]
+        assert evidence["ordinary"]["maximum_total_toman"]==0 and evidence["prospective"]["maximum_total_toman"]==12,evidence
+        assert evidence["comparison"]["incremental_maximum_reward_toman"]=="12",evidence
+        arm=dict(refund_toman=0,provisioning_toman=0,traffic_toman=0,payment_fees_toman=0,support_toman=0,
+                 other_toman=0,conversion_bps=10000,per_assigned_toman=0)
+        # Exact field names are shared with the existing scenario contract.
+        # Unknown reward cost cannot silently become profit.
+        economic=dict(ordinary=arm,offer=arm,no_action=arm,fixed_incremental_toman=0)
+        economic_answer=quotes(query["requests"],scenario,economics=economic)["economic_comparison"]
+        assert economic_answer["ordinary_without_proposed_offer"]["expected_contribution_toman"]==60,economic_answer
+        assert economic_answer["proposed_offer"]["expected_contribution_toman"] is None,economic_answer
+        assert economic_answer["proposed_offer"]["service_reward_cost_basis"]=="unknown_expected_credit",economic_answer
+        economic["offer"]=dict(arm,service_reward_toman=12)
+        economic_answer=quotes(query["requests"],scenario,economics=economic)["economic_comparison"]
+        assert economic_answer["proposed_offer"]["expected_contribution_toman"]==48,economic_answer
+        assert economic_answer["proposed_offer"]["expected_service_reward_credit_toman"]==12,economic_answer
+        assert economic_answer["proposed_offer"]["incremental_contribution_toman"]==-12,economic_answer
+        grouped=request(
+            "commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=dict(query,view="distribution",group_by=["prospective_maximum_reward_toman"]))
+        assert grouped["ok"] and grouped["quote"]["page"]["rows"][0]["dimensions"]["prospective_maximum_reward_toman"]==12,grouped
+    else:
+        assert not listed["ok"] and listed["error"]["code"]=="service_rewards_unsupported",listed
+        assert not prepared["ok"] and prepared["error"]["code"]=="service_rewards_unsupported",prepared
+        rejected=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=query)
+        assert not rejected["ok"] and rejected["error"]["code"]=="service_rewards_unsupported",rejected
+        assert normal["reward_evidence"]["ordinary"]["maximum_total_toman"] is None,normal
     assert (source_digest(),peer_digest(),journal_digest())==before,"commercial contract reads mutated fixture state"
     print("COMMERCIAL_CONTRACTS_PASS "+json.dumps({"conditions":conditions["support"],"payment":payment["support"],"lifecycle":lifecycle["support"]}),flush=True)
 
@@ -325,6 +375,16 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert context["counts"]["matched"]["other_protected_treatment"]==0,context
         assert context["launch_authorized"] is False and "preflight_members" not in aggregate
         assert sum(quote["preflight"]["deliverable_quote_statuses"]["ordinary"].values())==1
+        assert sum(quote["preflight"]["deliverable_quote_reasons"]["ordinary"].values())==1
+        reward=quote["preflight"]["deliverable_reward_exposure"]["ordinary"]
+        assert reward["known_requests"]+reward["unknown_requests"]==1,reward
+        prospective_reward=quote["preflight"]["deliverable_reward_exposure"]["prospective"]
+        assert prospective_reward["known_requests"]+prospective_reward["unknown_requests"]==1,prospective_reward
+        assert sum(quote["preflight"]["deliverable_quote_reasons"]["prospective"].values())==1
+        no_scenario=ok(request("commercial_quote",instance,auth=READ_TOKEN,method="POST",
+            body={k:v for k,v in query.items() if k!="scenario"}))["quote"]
+        assert no_scenario["preflight"]["deliverable_reward_exposure"]["prospective"] is None,no_scenario
+
         assert quote["price_comparison"]==dict(lower_price=2,equal_price=0,higher_price=0,unknown_comparison=0,
             paired_ordinary_total_toman=120,paired_prospective_total_toman=60),quote
         assert quote["ordinary_units"]["volume_bytes"]["purchased_total"]==4294967296,quote
@@ -577,7 +637,9 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert not http(stale)["ok"]
         print("PASS authenticated CLI/FPM roles, instance scope, no-write preview, explicit save/apply/edit, stale approval and lost CRM acknowledgement recovery")
         assert sid in [r["id"] for r in ok(http({"operation":"list","mode":"segment","search":str(sid)}))["list"]["items"]]
-        for mode, amount in (("campaign", 15), ("coupon", 10), ("gift", 100), ("topup", 20)):
+        modes=[("campaign",15),("coupon",10),("gift",100),("topup",20)]
+        if (pathlib.Path(payload["native"])/"src/Finance/ServiceRewards.php").is_file(): modes.append(("reward",15))
+        for mode, amount in modes:
             d = draft(mode, title="API fixture "+mode, amount=amount,
                       type="amount" if mode == "gift" else "percent")
             if d["config"] == []:
@@ -599,6 +661,11 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
             assert sql("SELECT rule_mode FROM discounts WHERE id=%d" % rid).strip() == mode
             assert ok(http({"operation":"list","mode":mode}))["list"]["items"]
             assert ok(http({"operation":"report","kind":"promotion","id":rid}))["report"] == ok(cli({"operation":"report","kind":"promotion","id":rid}))["report"]
+            if mode == "reward":
+                assert ok(http(dict(operation="detail",mode="reward",id=rid)))["detail"]["mode"]=="reward"
+                sql("UPDATE growth_operation SET result=NULL,completed_at=NULL WHERE operation_id='%s'" % q["operation_id"],"growth_coord_fixture")
+                assert ok(http(dict(operation="recover",operation_id=q["operation_id"])))["receipt"]==r
+                assert execute(q)==r
             if mode == "gift":
                 assert native_outcome("gift", code=d["code"])["bonus"] == 100
                 rep = ok(http({"operation":"report","kind":"promotion","id":rid}))["report"]
@@ -610,7 +677,7 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
                 d["end"] = d["start"] + 3600
             q, _ = preview(d, "apply")
             assert execute(q)["id"] == rid
-        print("PASS Native campaign/coupon/Wallet gift/topup create/edit, shared rule browser, explicit schedule replacement and Native reports")
+        print("PASS Native campaign/coupon/Wallet gift/topup and supported service reward create/edit, shared rule browser, explicit schedule replacement and Native reports")
         d = draft("broadcast", title="API fixture dispatch", group="seg_"+str(sid),
                   tracking=3600, attribution=7200,
                   buttons=[[{"kind":"buy","text":"View offer"}]])

@@ -8,7 +8,7 @@ const GROWTH_DIRECT_COST_FIELDS=['provisioning_toman','traffic_toman','payment_f
 const GROWTH_ECONOMIC_FIELDS=['plan_id','catalogue_price_toman','quote_observed_at','observation_days','offer_discount_cap_toman','hypothetical_population','treatment_basis_points',
     'fixed_incremental_toman','capacity_conversions','target_half_width_bps'];
 const GROWTH_ECONOMIC_ARM_FIELDS=['conversion_bps','payable_toman','refund_toman','provisioning_toman','traffic_toman',
-    'payment_fees_toman','support_toman','other_toman','per_assigned_toman','new_cash_toman','wallet_debit_toman'];
+    'payment_fees_toman','support_toman','other_toman','per_assigned_toman','new_cash_toman','wallet_debit_toman','service_reward_toman'];
 
 function growthEconomicString(mixed $value,bool $optional=false): ?string {
     if ($value===null&&$optional) return null;
@@ -31,6 +31,7 @@ function growthEconomicArmInput(mixed $a): array {
     $values=[];
     foreach (GROWTH_ECONOMIC_ARM_FIELDS as $f)
         $values[$f]=growthEconomicNumber($a->{$f}??null,0,$f==='conversion_bps'?10000:PHP_INT_MAX);
+    if ($values['service_reward_toman']===null) unset($values['service_reward_toman']);
     if ($values['refund_toman']!==null&&$values['payable_toman']!==null&&$values['refund_toman']>$values['payable_toman'])
         throw new RuntimeException('economic_refund_exceeds_payable');
     return $values;
@@ -112,7 +113,7 @@ function growthEconomicWriteLocked(mysqli $db,array $m): void {
             ...array_map(fn($f)=>$m[$f],GROWTH_ECONOMIC_FIELDS)]);
     foreach (['ordinary','offer'] as $arm)
         growthPlanningExecute($db,"INSERT INTO growth_economic_arm(scenario_key,arm,$armFields) VALUES($armSlots)",
-            'ss'.str_repeat('i',count(GROWTH_ECONOMIC_ARM_FIELDS)),[$key,$arm,...array_values($m[$arm])]);
+            'ss'.str_repeat('i',count(GROWTH_ECONOMIC_ARM_FIELDS)),[$key,$arm,...array_map(fn($f)=>$m[$arm][$f]??null,GROWTH_ECONOMIC_ARM_FIELDS)]);
 }
 function growthEconomicImport(array $config,mixed $doc,?mysqli $transaction=null): array {
     $models=growthEconomicValidate($config,$doc);

@@ -7,6 +7,7 @@ function growthAnalyticsInit(array $q): array {
     $d=growthAnalyticsDatasets()[$q['dataset']];
     $operational=$d['source']==='retained_operational_records';
     $selected=array_fill_keys(array_merge($q['fields']??[],$q['group_by']??[],array_keys($q['filters']),array_keys($q['ranges'])),true);
+    if (in_array('native_reward_credits',$q['metrics']??[],true)) $selected['native_reward_credited_toman']=true;
     $profileFields=array_intersect_key(growthAnalyticsProfileFields(),$selected);
     $factFields=array_diff_key($d['fields'],array_flip(['year','month','iso_week','day','iso_weekday','hour']));
     foreach (array_keys($factFields) as $field)
@@ -76,6 +77,7 @@ function growthAnalyticsGroup(array $s): array {
         $g=[];
         foreach ($s['query']['metrics'] as $metric) {
             if ($metric==='records') $g['records']=0;
+            if ($metric==='native_reward_credits') $g['native_reward_credits']=growthRewardCreditAggregate();
             if ($metric==='distinct_known_accounts') $g+=['_owners'=>[],'unknown_account_identity_events'=>0];
         }
         return $g;
@@ -109,6 +111,9 @@ function growthAnalyticsEmit(array &$s,array $fact,?int $uid): void {
     $g=&$s['groups'][$key];
     if ($s['operational']) {
         if (isset($g['records'])) ++$g['records'];
+        if (isset($g['native_reward_credits'])) {
+            growthRewardCreditAccumulate($g['native_reward_credits'],$fact['native_reward_credited_toman']);
+        }
         if (isset($g['_owners'])) {
             if ($uid===null) ++$g['unknown_account_identity_events'];else $g['_owners'][$uid]=true;
         }
@@ -245,6 +250,7 @@ function growthAnalyticsFinishMetrics(array $q,array $g,bool $complete): array {
     $d=growthPurchaseFinishGroup($g+['units'=>[]],$complete);$m=[];
     foreach ($q['metrics'] as $metric) $m[$metric]=match($metric) {
         'records'=>$g['records'],
+        'native_reward_credits'=>$g['native_reward_credits'],
         'positive_events'=>$d['positive_events'],
         'net_toman'=>$d['retained_positive_service_net_toman'],
         'distinct_known_accounts'=>['observed'=>$d['distinct_known_accounts'],'exact'=>$d['exact_retained_account_count']],
@@ -367,6 +373,7 @@ function growthAnalyticsFinish(array &$s): array {
     $semantics=growthAnalyticsSemantics($q);
     hash_update($s['hash'],growthJson($comparison===null?[$semantics,$c,$total,$s['matched']]:[$semantics,$c,$total,$s['matched'],$comparison]));
     if (isset($s['native_evidence_support'])) hash_update($s['hash'],growthJson($s['native_evidence_support']));
+    if (isset($s['native_reward_support'])) hash_update($s['hash'],growthJson($s['native_reward_support']));
     $digest=hash_final($s['hash']);
     $expected=$q['expected_result_sha256']??null;
     $returned=count($s['rows']);$next=$q['offset']<$total?$q['offset']+$returned:$total;
@@ -382,5 +389,6 @@ function growthAnalyticsFinish(array &$s): array {
         'execution'=>['source_projection'=>$s['operational']?'retained_record_projection':($s['projection']['details']?'windowed_detail':'core_only'),
             'detail_facts_materialized'=>$s['details_materialized']],
         'peak_child_memory_bytes'=>memory_get_peak_usage(true)]+($comparison===null?[]:['comparison'=>$comparison])+
-        (isset($s['native_evidence_support'])?['native_evidence_support'=>$s['native_evidence_support']]:[]);
+        (isset($s['native_evidence_support'])?['native_evidence_support'=>$s['native_evidence_support']]:[])+
+        (isset($s['native_reward_support'])?['native_reward_support'=>$s['native_reward_support']]:[]);
 }

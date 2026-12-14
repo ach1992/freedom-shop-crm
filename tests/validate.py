@@ -54,6 +54,7 @@ DOMAINS = {
     **{p: INTEL | PILOT for p in ("src/intelligence.php", "scripts/intelligence_queries.php")},
     **{p: PILOT for p in ("src/campaign_value.php", "scripts/read_pilot_outcomes.php",
         "tests/qualify_native_pilot_outcomes.py", "tests/qualify_growth_measurements.py",
+        "tests/qualify_growth_reward_measurement.py",
         "tests/qualify_growth_long_value.py", "src/campaign_journey_native.php", "tests/qualify_growth_journeys.py")},
     "src/planning.php": GROWTH | PILOT | COORD,
     "scripts/prepare_planning_policy.py": {"unit:planning_policy"},
@@ -83,6 +84,7 @@ DOMAINS = {
     "src/audience_scope.php": GROWTH | PILOT | COORD,
     "tests/fixtures/native_coordination.php": COORD,
     "tests/qualify_native_coordination.py": COORD,
+    "tests/qualify_native_reward_projection.py": COORD,
     "tests/qualify_campaign_stage_reads.py": COORD,
     "tests/fixtures/owner_operations_browser.cjs": COORD,
     "tests/fixtures/owner_stage_browser.cjs": COORD,
@@ -359,6 +361,11 @@ def run(plan, native):
             print("Native historical migration fixture not supplied by selected source",flush=True)
     if "coordination" in checks:
         command([sys.executable,"tests/qualify_native_coordination.py",native])
+        if (native/"src/Finance/ServiceRewards.php").is_file():
+            if (native/"tools/test_wallet_first_service_execution.py").is_file():
+                command([sys.executable,"tests/qualify_native_reward_projection.py",native])
+            else:
+                print("Native reward fixture not supplied by selected source; actual reward projection not qualified",flush=True)
     print("VALIDATION_SELECTED_PASS",flush=True)
 
 def main():

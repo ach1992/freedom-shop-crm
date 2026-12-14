@@ -231,10 +231,12 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
 
     # Second release adds a real target-version migration (fixture-only).
     schema=first[0]["src/schema_migrations.php"]
-    anchor=b"],'nullable_existing'=>['actor_id','actor_row_id']]];"
-    assert schema.count(anchor)==1
-    schema=schema.replace(anchor,b"],'nullable_existing'=>['actor_id','actor_row_id']],\n"
-        b"        '0004_fixture'=>['columns'=>['fixture_marker'=>['VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL','varchar(32)','YES','ascii_bin']]]];")
+    anchor=b"]]];\n}"
+    # Only the migration registry's closing array, not a previous ID.
+    boundary=schema.index(b"\nfunction growthSchemaAttemptDdl")
+    prefix=schema[:boundary];tail=schema[boundary:]
+    assert prefix.count(anchor)==1
+    schema=prefix.replace(anchor,b"]],\n        '9999_fixture'=>['columns'=>['fixture_marker'=>['VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL','varchar(32)','YES','ascii_bin']]]];\n}")+tail
     ddl=first[0]["database/schema.sql"].replace(b"    KEY growth_operation_history(",b"    fixture_marker VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,\n    KEY growth_operation_history(",1)
     second=synthetic_release(work,first[0],"v0.5.0",402,{"src/schema_migrations.php":schema,"database/schema.sql":ddl,
         "src/fixture_update_marker.php":None,"src/api_contract.php":changed.replace(b"9.1.0",b"9.2.0")})
@@ -355,7 +357,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     assert command("status")["installed"]["verified"]
     assert not (app/"src/fixture_update_marker.php").exists()
     assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
-    assert sql("SELECT COUNT(*) FROM growth_schema_migration WHERE migration_id='0004_fixture' AND completed_at IS NOT NULL","durable_fresh").strip()=="1"
+    assert sql("SELECT COUNT(*) FROM growth_schema_migration WHERE migration_id='9999_fixture' AND completed_at IS NOT NULL","durable_fresh").strip()=="1"
     recovery=gate/("update-"+oid)/"recovery/crm.sql"
     assert recovery.is_file() and sha(recovery.read_bytes())==op["database_backup"]["sha256"]
     assert recovery.stat().st_mode&0o777==0o600
