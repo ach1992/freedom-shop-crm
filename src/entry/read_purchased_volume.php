@@ -13,6 +13,7 @@ try {
     $instance=$in['instance'];$options=$in['query'];unset($in);
     $identity+=['source_id'=>growthSourceId($instance),'query_sha256'=>hash('sha256',growthJson($options))];
     if (isset($options['customer_detail'])) {
+        require_once dirname(__DIR__).'/planning.php';
         $detail=growthCustomerInput('customer',(object)$options['customer_detail']);
         if ($detail['customer_id']!==$options['customer_id']||!in_array($detail['section'],['orders','payments','operations'],true))
             throw new RuntimeException('customer_detail_contract');
