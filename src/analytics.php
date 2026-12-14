@@ -116,6 +116,7 @@ function growthOperationalAnalyticsDatasets(array $calendar): array {
         $d['metrics']=$metrics;
     }
     unset($d);
+    $defs['service_operations']['metrics']['native_reward_credits']='Verified credited Wallet reward total over known retained operations, plus known/unknown record counts. Null total when no known evidence.';
     return $defs;
 }
 
@@ -133,6 +134,7 @@ function growthAnalyticsComparisonComponents(array $metrics): array {
         if (in_array($metric,$additive,true))
             $fields=[''=>true];
         elseif ($metric==='distinct_known_accounts') $fields=['observed'=>false,'exact'=>false];
+        elseif ($metric==='native_reward_credits') $fields=['known_total_toman'=>true,'known_records'=>true,'unknown_records'=>true];
         elseif ($metric==='retained_units') $fields=['known'=>true,'unknown_quantity_events'=>true];
         elseif (in_array($metric,GROWTH_PURCHASE_DIMENSIONS,true))
             $fields=array_fill_keys(['finite_total','exact_finite_total','finite_events','unknown_events',

@@ -119,6 +119,24 @@ def qualify(older,newer):
             subject=dict(version=1,userid=UID,order_id=41,observed_at_us=now*1000000-123456,admitted_at_us=now*1000000,
                 observation=dict(verified=True,status="limited",expire=None,quota=1000,used=1000,remaining=0),
                 consent=dict(status=1,autoRenew="on",auto_renew_since_us=since,auto_renew_start_known=1)) if support else None
+            if support:
+                # The actual released evaluator pins a real reward promise
+                # for the synthetic automatic renewal, not a CRM calculation.
+                reward_config=json.dumps(dict(routes=["auto_renew"],stack=True,scope=dict(plans=[7])))
+                fixture(f"INSERT INTO discounts(id,hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use) VALUES(91,'fixture-reward','reward','Synthetic reward','{reward_config}','amount',15,0,-1,-1)")
+                fact_php="""require 'src/Services/Funding.php'; require 'src/Finance/ServiceRewards.php';
+                $v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+                $db=new mysqli('localhost',$argv[2],'fixture-only',$argv[3],0,$argv[1]);
+                $q=achbotServiceQuoteRequest($v['request']);$rule=achbotPromotionAdminRule($db,91,'reward');
+                $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=7','',[]);
+                $why=null;$unknown=false;
+                $f=achbotPromotionEvaluate($db,$rule,$v['uid'],achbotServiceRewardBase($q),$plan,$v['now'],true,false,$v['owner'],$why,$unknown);
+                if (($f['reward']??null)!==15) throw new RuntimeException('fixture_reward:'.($why??'unknown'));
+                $q['policy']['service_reward']=$f;achbotServiceRewardQuoteFact($q,$v['uid'],true);
+                echo json_encode($f,JSON_THROW_ON_ERROR);"""
+                fact=json.loads(subprocess.run(["php","-r",fact_php,socket,user,db],cwd=root,env=env,
+                    input=json.dumps(dict(request=req,uid=UID,owner=owner,now=now)),text=True,check=True,capture_output=True,timeout=20).stdout)
+                req["policy"]={"service_reward":fact}
             quote=subprocess.run(["php","-r","require 'src/Services/Funding.php';$v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);if ($v['subject']!==null) {require_once 'src/Services/SubjectFacts.php';$v['request']['policy']['subject_evidence']=$v['subject']+['target_sha256'=>achbotServiceSubjectTargetDigest($v['target'])];}echo achbotServiceJson(['request'=>achbotServiceQuoteRequest($v['request']),'target'=>$v['target']]);"],
                 cwd=root,env=env,input=json.dumps(dict(request=req,target=target,subject=subject)),text=True,check=True,capture_output=True,timeout=20).stdout
             fixture(f"""INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
@@ -129,6 +147,13 @@ def qualify(older,newer):
                     100,'completed',81,0,0,FROM_UNIXTIME({now}),FROM_UNIXTIME({now}));""")
             if support:
                 fixture(f"UPDATE service_operations SET successful_at_us={now*1000000+654321} WHERE id=71")
+                fixture(f"""INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                    VALUES(83,'wallet_service_reward','91',0,{owner},{UID},15,900,915,0,FROM_UNIXTIME({now+1}));
+                    INSERT INTO discount_redemptions(id,discount_id,service_operation_id,userid,state,held_at,consumed_at,service_reward_toman,wallet_entry_id)
+                    VALUES(91,91,71,{UID},'consumed',FROM_UNIXTIME({now}),FROM_UNIXTIME({now+1}),15,83);
+                    UPDATE discounts SET is_active=0 WHERE id=91;""")
+                oracle=json.loads(subprocess.run(["php","-r","require 'src/Finance/PromotionReports.php';$db=new mysqli('localhost',$argv[2],'fixture-only',$argv[3],0,$argv[1]);echo json_encode(achbotPromotionReportSnapshot($db,91,null,null,null,null,null));",socket,user,db],cwd=root,env=env,check=True,text=True,capture_output=True,timeout=20).stdout)
+                assert oracle["bonus"]==15 and oracle["unknown"]==0,oracle
             installed=install(key,root,db,user)
             cfg["instances"][key]=dict(name=key,native_root=str(installed),source=connection(db,user))
         configure_principal(cfg)
@@ -194,6 +219,10 @@ def qualify(older,newer):
                         assert row["native_subject_remaining_seconds"] is None,row
                         assert row["native_subject_remaining_bytes"]==(0 if key=="newer" else None),row
                         assert row["native_subject_ended"]==(1 if key=="newer" else None),row
+                        assert result["native_reward_support"]==expected,result
+                        assert row["native_reward_state"]==("credited" if key=="newer" else None),row
+                        assert row["native_reward_credited_toman"]==(15 if key=="newer" else None),row
+                        assert row["native_reward_earned_toman"]==(15 if key=="newer" else None),row
                     other="older" if key=="newer" else "newer"
                     assert detail["peer_identity"]["coverage_complete"] and detail["peer_identity"]["instances"][other]["customer_id"]==UID,detail
                 quote={"requests":[{"route":"standard","plan_id":7,"customer_id":UID}],"view":"rows"}
@@ -213,7 +242,7 @@ def qualify(older,newer):
             # One request reads both versions with identical row IDs. The
             # support marker survives even when no records match.
             for dataset,fields in (("payment_attempts",["native_event_credited"]),
-                ("service_operations",["native_current_completed","native_successful_at_us","native_subject_time_unlimited","native_subject_remaining_bytes"])):
+                ("service_operations",["native_current_completed","native_successful_at_us","native_subject_time_unlimited","native_subject_remaining_bytes","native_reward_support","native_reward_state","native_reward_credited_toman"])):
                 q=dict(dataset=dataset,mode="rows",start=now-1,end_exclusive=now+1,
                     fields=["event_id","native_evidence_support",*fields],limit=1)
                 a=request("analytics",method="POST",body=q);b=cli("analytics",None,q)
@@ -229,6 +258,8 @@ def qualify(older,newer):
                         assert r["native_successful_at_us"]==(now*1000000+654321 if key=="newer" else None),r
                         assert r["native_subject_time_unlimited"]==(1 if key=="newer" else None),r
                         assert r["native_subject_remaining_bytes"]==(0 if key=="newer" else None),r
+                        assert x["native_reward_support"]==r["native_reward_support"]==("supported" if key=="newer" else "unsupported"),x
+                        assert r["native_reward_credited_toman"]==(15 if key=="newer" else None),r
                     else: assert r["native_event_credited"]==(1 if key=="newer" else None),r
                 aggregate=dict(dataset=dataset,mode="aggregate",start=now-1,end_exclusive=now+1,
                     group_by=[fields[0]],metrics=["records"])
@@ -243,6 +274,16 @@ def qualify(older,newer):
                 restricted=request("analytics",method="POST",auth=limited,body=q)
                 assert restricted["ok"] and set(restricted["instances"])=={"older"},restricted
                 assert request("analytics","newer",method="POST",auth=limited,body=q,status=403)["error"]["code"]=="instance_not_authorized"
+            reward_aggregate=dict(dataset="service_operations",mode="aggregate",start=now-1,end_exclusive=now+1,
+                group_by=["native_reward_state"],metrics=["records","native_reward_credits"])
+            aa=request("analytics",method="POST",body=reward_aggregate);bb=cli("analytics",None,reward_aggregate)
+            assert aa["ok"] and bb["ok"],aa
+            for key in roots:
+                a=aa["instances"][key]["analytics"];b=bb["instances"][key]["analytics"]
+                assert a["page"]==b["page"] and a["result_sha256"]==b["result_sha256"],(a,b)
+                assert a["page"]["rows"][0]["metrics"]["native_reward_credits"]==dict(
+                    known_total_toman=15 if key=="newer" else None,known_records=1 if key=="newer" else 0,
+                    unknown_records=0 if key=="newer" else 1),a
             qualify_visible_proof(work,env,app,request,cli,now)
         assert snapshot()==before,"mixed Native reads modified source or CRM state"
     print("MIXED_N2_COMMERCIAL_PASS distinct exact Native identities, one FPM worker, CLI parity, independent consent/receipt/service proof, selected quote support, aggregate source isolation, empty coverage, authorization, no writes",flush=True)

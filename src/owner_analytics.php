@@ -350,7 +350,8 @@ function growthOwnerAnalyticsCoverage(array $c,string $dataset,bool $summary=tru
 // Source support is not row-level coverage. Do not infer proof coverage
 // from counts, date completeness, or the absence of NULL on a filtered page.
 function growthOwnerAnalyticsNativeEvidence(array $data): string {
-    if (!array_key_exists('native_evidence_support',$data)) return '';
+    $reward=isset($data['native_reward_support'])?'<p class="analytics-coverage muted"><strong>Service reward evidence: '.growthOwnerEscape(growthOwnerLabel($data['native_reward_support'])).'</strong> · Verified Wallet credit is separate from retained service net. Unknown records are not zero.</p>':'';
+    if (!array_key_exists('native_evidence_support',$data)) return $reward;
     $support=$data['native_evidence_support'];
     [$label,$note]=match($support) {
         'supported'=>['Supported','The source can evaluate Native proof. Individual facts may still be unknown.'],
@@ -362,7 +363,7 @@ function growthOwnerAnalyticsNativeEvidence(array $data): string {
     $html.='<p class="analytics-coverage muted">Retained records in window before filters: '.growthOwnerAnalyticsExact($n).'.'.
         ($n===0?' No retained records in this window.':'').'</p>';
     $html.='<p class="analytics-coverage muted">Proof flags: 1 = established, 0 = known false, Unknown = not established. Zero matches do not prove zero occurrences; filters may exclude unknown facts. Group by a proof flag to inspect known false and unknown separately.</p>';
-    return $html.'</div>';
+    return $html.'</div>'.$reward;
 }
 function growthOwnerAnalyticsRestart(array $route,string $csrf,?array $request,string $instance): string {
     $q=growthOwnerAnalyticsQuery($request);

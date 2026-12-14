@@ -141,7 +141,7 @@ function growthOperationalProviderSql(string $column='a.provider'): string {
 // Fixed source projections, one retained row per native identity. No
 // caller SQL, provider text, quote payload, credentials or mutable rule
 // terms. Preserve dangling references and current-owner evidence separately.
-function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidence=false): string {
+function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidence=false,bool $rewardPage=false): string {
     $route=growthOperationalInvoiceRouteSql();
     $invoiceState=growthOperationalStageSql('p.state',GROWTH_OPERATIONAL_INVOICE_STATES);
     $paymentStage=growthOperationalStageSql('a.stage',GROWTH_OPERATIONAL_PAYMENT_STAGES,true);
@@ -164,6 +164,7 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
     $serviceFrom=$nativeEvidence&&$dataset==='service_operations'?
         growthNativeEvidenceFrom('operations'):'service_operations o LEFT JOIN users u ON u.id=o.user_row_id AND u.userid=o.userid';
     $serviceEvidence=$nativeEvidence&&$dataset==='service_operations'?','.growthNativeEvidenceSelect('operations').' _native_evidence':'';
+    $serviceCursor=$rewardPage?' AND o.id>?':'';$servicePage=$rewardPage?' LIMIT 500':'';
     return match($dataset) {
         'checkout_intents'=>"SELECT p.id event_id,p.user_id customer_id,p.request_date request_at,
             $route route,$invoiceState stage,p.plan_id,p.server_id,p.checkout_operation_id operation_id,
@@ -209,7 +210,7 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
             ".growthOperationalStageSql('o.resolution_kind',['closed','refunded'],true)." resolution_kind$serviceEvidence
             FROM $serviceFrom
             LEFT JOIN pays p ON p.checkout_operation_id=o.id
-            WHERE BINARY o.command_kind IN ('checkout','automatic_renewal','automatic_renewal_refusal') ORDER BY o.id",
+            WHERE BINARY o.command_kind IN ('checkout','automatic_renewal','automatic_renewal_refusal')$serviceCursor ORDER BY o.id$servicePage",
         'promotion_redemptions'=>"SELECT r.id event_id,r.userid customer_id,FLOOR(UNIX_TIMESTAMP(r.held_at)) request_at,
             r.discount_id rule_id,r.service_operation_id operation_id,r.wallet_pay_id pay_row_id,
             CASE WHEN r.service_operation_id IS NOT NULL THEN 'service' WHEN r.wallet_pay_id IS NOT NULL THEN 'wallet' ELSE 'gift' END source_kind,
@@ -225,6 +226,19 @@ function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidenc
  * Keep a single public vocabulary for Customer detail and Analytics.
  * Tri-state facts use 1/0/null so they can be grouped without treating
  * unavailable evidence as a negative. Event clocks are never update times. */
+function growthOperationalRewardFields(): array {
+    $num=['type'=>'integer','minimum'=>0,'format'=>'int64','nullable'=>true];
+    return [
+        'native_reward_support'=>['type'=>'string','enum'=>['supported','unsupported','unavailable']],
+        'native_reward_state'=>['type'=>'string','enum'=>['not_offered','reserved','pending','credited','released','unknown'],'nullable'=>true,
+            'description'=>'Current Native verified reward claim state; unknown is not no reward.'],
+        'native_reward_rule_id'=>$num,
+        'native_reward_maximum_toman'=>$num+['description'=>'Original immutable promised maximum, not earned or credited.'],
+        'native_reward_earned_toman'=>$num+['description'=>'Native qualified earned amount; null if unresolved or unknown.'],
+        'native_reward_credited_toman'=>$num+['description'=>'Actual verified Wallet credit; null when unknown.'],
+        'native_reward_credited_at_us'=>$num+['description'=>'Exact evidenced credit clock in UTC microseconds, if known.']
+    ];
+}
 function growthOperationalEvidenceFields(string $kind): array {
     $flag=['type'=>'integer','minimum'=>0,'maximum'=>1,'nullable'=>true];
     $num=['type'=>'integer','minimum'=>0,'format'=>'int64','nullable'=>true];
@@ -261,5 +275,5 @@ function growthOperationalEvidenceFields(string $kind): array {
         'native_subject_time_ratio_remaining'=>$num,'native_subject_time_ratio_total'=>$num,
         'native_subject_volume_ratio_remaining'=>$num,'native_subject_volume_ratio_total'=>$num,
         'native_subject_auto_renew'=>$flag,'native_subject_consent_since_us'=>$micros,'native_subject_consent_start_known'=>$flag,
-    ];
+    ]+growthOperationalRewardFields();
 }
