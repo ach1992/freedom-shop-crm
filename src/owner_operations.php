@@ -82,8 +82,10 @@ function growthOwnerOperationRequest(array $i): string {
         if (isset($draft['stages'])&&is_array($draft['stages']))
             $html.='<p class="muted">'.count($draft['stages']).' authored stages in this request.</p>';
     } else {
-        $material=array_intersect_key($request,array_flip(['id','record_id','campaign_id','proposal_id','saved_key','record','measurement_end','treatment_basis_points']));
+        $material=array_intersect_key($request,array_flip(['id','record_id','campaign_id','proposal_id','saved_key','measurement_end','treatment_basis_points']));
         if ($material) $html.=growthOwnerReadable($material);
+        if (isset($request['record'])&&(is_array($request['record'])||is_object($request['record'])))
+            $html.='<h3>Requested record</h3>'.growthOwnerReadable($request['record']);
     }
     return $html.growthOwnerDetails('Exact request',$i['request']);
 }
