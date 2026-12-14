@@ -51,6 +51,7 @@ function achbotPromotionAdminRule($db,$id,$mode){
 }
 function achbotProviderRow($db,$sql,$types='',$params=[]){
     $f=fixture();
+    if(str_contains($sql,'UTC_TIMESTAMP(6)'))return ['cutoff'=>time()*1000000];
     if(str_contains($sql,'FROM send_list'))$r=$f['job'];
     elseif(str_contains($sql,'FROM broadcast_automations'))$r=$f['automation'];
     else throw new RuntimeException('fixture_unexpected_row');
@@ -126,7 +127,7 @@ class PilotTests(unittest.TestCase):
         snapshot = dict(kind="segment",id=5,definition=dict(kind="all",
             conditions=[dict(kind="users",ids=list(ids))]))
         self.fixture = dict(db="sample_beta_db",
-            rule=dict(id=12,starts_at=self.start,rule_config=json.dumps(config)),
+            rule=dict(id=12,rule_mode="campaign",starts_at=self.start,rule_config=json.dumps(config)),
             job=dict(id=70,state=3,delivery_purpose="marketing",audience_frozen_at="fixture",
                      automation_id=1,occurrence_at=self.start,audience_snapshot=json.dumps(snapshot)),
             automation=dict(id=1,template_job_id=56,mode="schedule",
