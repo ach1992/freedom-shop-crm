@@ -232,7 +232,6 @@ section,.panel,details,.table-wrap,.reference-field { min-inline-size: 0; max-in
 @media(max-width: 520px) { .page-heading { flex-wrap: wrap; } }
 
 .campaign-records th:nth-child(2), .campaign-records td:nth-child(2) { white-space: nowrap; min-inline-size: 6rem; }
-.campaign-records th:last-child,.campaign-records td:last-child { min-inline-size: 15rem; }
 .campaign-records td .actions { gap: .4rem; }
 .campaign-records td details { margin-block-start: .5rem; font-size: .86rem; }
 .draft-scope { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem; border-block-end: 1px solid var(--line); padding-block-end: .8rem; margin-block-end: .8rem; }
@@ -480,3 +479,11 @@ textarea.plain-text { font-family: inherit; }
     .campaign-detail-heading>.actions { width: 100%; }
     .draft-group { padding-inline: .65rem; }
 }
+
+.audience-node { padding: .65rem .75rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); min-inline-size: 0; }
+.audience-node > strong { display: inline-block; margin-block-end: .4rem; }
+.audience-node > .state-pill { margin-inline-start: .5rem; white-space: normal; }
+.audience-conditions { padding-inline-start: 1.15rem; margin-block: .35rem 0; }
+.audience-conditions li { margin-block: .4rem; }
+.audience-node .facts { gap: .3rem .65rem; }
+@media (max-width: 520px) { .audience-node { padding: .45rem; } .audience-conditions { padding-inline-start: .85rem; } }

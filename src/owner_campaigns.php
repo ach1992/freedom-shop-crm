@@ -171,17 +171,20 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
     if ($coordinate&&in_array($mode,$prepareModes,true))
         $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','mode'=>$mode],'New working definition',$context,true);
     $html.='</div>';
+    $dated=false;foreach ($list['items'] as $item) {
+        $row=(array)$item;if (isset($row['occurrence_at'])||isset($row['updated_at'])||isset($row['archived_at'])) {$dated=true;break;}
+    }
     if (!$list['items']) $html.='<p class="muted">No matching Native records in this scope.</p>';
     else {
-        $html.='<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Native campaign records"><table class="campaign-records"><thead><tr><th scope="col">Title / reference</th><th scope="col">Native state</th><th scope="col">Type</th><th scope="col">Recorded date</th><th scope="col">Actions</th></tr></thead><tbody>';
+        $html.='<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Native campaign records"><table class="campaign-records"><thead><tr><th scope="col">Title / reference</th><th scope="col">Native state</th><th scope="col">Type</th>'.($dated?'<th scope="col">Recorded date</th>':'').'<th scope="col">Actions</th></tr></thead><tbody>';
         foreach ($list['items'] as $item) {
             $row=(array)$item;$id=$row['id']??null;$key=$row['draft_key']??null;
             $type=$mode==='drafts'?($row['mode']??'drafts'):$mode;
             $date=$row['occurrence_at']??$row['updated_at']??$row['archived_at']??null;
             $html.='<tr><th scope="row"><strong>'.growthOwnerEscape($row['title']??'Untitled').'</strong><small class="reference">'.growthOwnerEscape($id??$key??'Unknown').'</small>'.
                 (isset($row['code'])&&$row['code']!==''?'<small class="muted">'.growthOwnerEscape($row['code']).'</small>':'').'</th><td>'.
-                growthOwnerCampaignState($mode,$row).'</td><td>'.growthOwnerEscape(growthOwnerCampaignModeLabel((string)$type)).'</td><td>'.
-                growthOwnerCampaignTime($date).'</td><td><div class="actions">';
+                growthOwnerCampaignState($mode,$row) .'</td><td>'.growthOwnerEscape(growthOwnerCampaignModeLabel((string)$type)).'</td>'.
+                ($dated?'<td>'.growthOwnerCampaignTime($date).'</td>':'').'<td><div class="actions">';
             if ($mode==='drafts'&&is_string($key)&&$coordinate)
                 $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','saved_key'=>$key],'Resume draft',$context);
             elseif ($mode!=='drafts'&&$id!==null) {
@@ -222,6 +225,27 @@ function growthOwnerCampaignDelivery(array $outcome): string {
     return $html.'</ul></section><section class="campaign-panel"><h2>Evidence scope</h2><p>Delivery acknowledgement is not a read receipt or proof of consent. Historical accepted-message evidence can exist without a known frozen denominator.</p>'.
         growthOwnerCampaignExtra('Additional delivery evidence',$outcome,['total','counts']).'</section></div>';
 }
+// Display the exact authored predicate tree; no client-side audience
+// evaluator or inferred matches. Unfamiliar Native fields stay readable.
+function growthOwnerCampaignDefinition(mixed $definition): string {
+    $node=(array)$definition;
+    $kind=$node['kind']??null;
+    if (!is_string($kind)) return growthOwnerDisplayValue($definition);
+    $label=match($kind) {
+        'all'=>'All conditions','any'=>'Any condition','users'=>'Customer IDs',
+        'segment_ref'=>'Any referenced group',default=>growthOwnerLabel($kind)
+    };
+    $html='<div class="audience-node"><strong>'.growthOwnerEscape($label).'</strong>'.
+        (($node['negated']??false)===true?'<small class="state-pill neutral">Negated · unknown remains unknown</small>':'');
+    if (in_array($kind,['all','any'],true)&&is_array($node['conditions']??null)) {
+        $html.='<ol class="audience-conditions">';
+        foreach ($node['conditions'] as $condition) $html.='<li>'.growthOwnerCampaignDefinition($condition).'</li>';
+        $html.='</ol>';
+    }
+    $fields=array_diff_key($node,['kind'=>true,'negated'=>true]+(in_array($kind,['all','any'],true)?['conditions'=>true]:[]));
+    if ($fields) $html.=growthOwnerCampaignFacts($fields,array_combine(array_keys($fields),array_map('growthOwnerLabel',array_keys($fields))));
+    return $html.'</div>';
+}
 function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array $detail,bool $coordinate,?array $context): string {
     $mode=(string)($q['mode']??$detail['mode']??'record');$id=$q['id']??null;
     $title=$detail['title']??((array)($detail['template_detail']??[]))['title']??growthOwnerCampaignModeLabel($mode).' #'.$id;
@@ -253,11 +277,11 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
             growthOwnerCampaignFacts($config,['routes'=>'Routes','segments'=>'Named group IDs','stack'=>'Stacking']).
             growthOwnerCampaignExtra('Additional Native terms',$config,['routes','segments','stack']);
     } elseif ($mode==='segment') {
-        $html.=growthOwnerCampaignFacts($detail,['revision'=>'Revision','archived'=>'Archived']).
-            (isset($detail['definition'])?growthOwnerDetails('Exact audience definition',$detail['definition'],true):'<p class="muted">No definition returned.</p>');
+        $html.=growthOwnerCampaignFacts($detail,['archived'=>'Archived']).
+            (isset($detail['definition'])?growthOwnerCampaignDefinition($detail['definition']).growthOwnerDetails('Exact audience definition',$detail['definition']):'<p class="muted">No definition returned.</p>');
     } else {
         $html.=growthOwnerCampaignFacts($detail,['purpose'=>'Delivery purpose','template_id'=>'Template ID','automation_id'=>'Automation ID','occurrence_at'=>'Actual occurrence','next_due_at'=>'Next due time','reason'=>'Native reason','skipped_occurrences'=>'Skipped occurrences','revision'=>'Revision']).
-            (isset($detail['schedule'])?growthOwnerDetails('Exact Native schedule',$detail['schedule'],true):'');
+            (isset($detail['schedule'])?'<h3>Native schedule</h3>'.growthOwnerReadable($detail['schedule']):'');
         $content=(array)($detail['content']??((array)($detail['template_detail']??[]))['content']??[]);
         if (isset($content['text'])&&is_string($content['text']))
             $html.='<h3>Stored message text</h3><pre class="campaign-message">'.growthOwnerEscape($content['text']).'</pre>';
@@ -324,7 +348,20 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
     }
     $html.='</section><section class="campaign-panel"><h2>Interpretation</h2><p>Native prices are conditional local observations, not admission or reserved capacity. Quotes do not establish realized revenue or profit.</p>'.
         growthOwnerCampaignFacts($quote,['comparable_requests'=>'Comparable requests','incremental_saving_toman'=>'Paired difference (Toman)']).
-        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page']).'</section></div>';
+        growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units']).'</section></div>';
+    if (isset($quote['ordinary_units'])||isset($quote['prospective_units'])) {
+        $html.='<section class="campaign-panel"><h2>Quoted allowance</h2><p class="muted">Totals cover only qualified finite requests. Unlimited and unknown requests are separate; scenarios are not an allocation of capacity.</p><div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Quoted allowance"><table><thead><tr><th scope="col">Scenario / unit</th><th scope="col">Finite requests</th><th scope="col">Purchased</th><th scope="col">Effective</th><th scope="col">Bonus</th><th scope="col">Unlimited</th><th scope="col">Unknown</th></tr></thead><tbody>';
+        foreach (['ordinary_units'=>'Ordinary','prospective_units'=>'Prospective'] as $key=>$label) {
+            foreach ((array)($quote[$key]??[]) as $unit=>$entry) {
+                $r=(array)$entry;$finite=$r['known_finite_requests']??null;
+                $html.='<tr><th scope="row">'.$label.' · '.growthOwnerEscape(match($unit){'duration_seconds'=>'Seconds','volume_bytes'=>'Bytes',default=>growthOwnerLabel($unit)}).'</th><td>'.growthOwnerFormatNumber($finite).'</td>';
+                foreach (['purchased_total','effective_total','bonus_total'] as $field) $html.='<td>'.growthOwnerFormatNumber($finite>0?($r[$field]??null):null).'</td>';
+                foreach (['unlimited_requests','unknown_requests'] as $field) $html.='<td>'.growthOwnerFormatNumber($r[$field]??null).'</td>';
+                $html.='</tr>';
+            }
+        }
+        $html.='</tbody></table></div></section>';
+    }
     if (is_array(((array)($quote['page']??[]))['rows']??null)) {
         $page=(array)$quote['page'];
         $html.='<section class="campaign-panel"><h2>Quote records</h2>'.growthOwnerCampaignQuoteRows($page).growthOwnerWorkspacePagination($route,$csrf,$request,$page,$result['instance']??null,$quote['result_sha256']??null).'</section>';
@@ -384,6 +421,17 @@ function growthOwnerCampaignArmComparison(array $row,array $out): string {
         growthOwnerCampaignExtra('Intervals and comparison evidence',$comparison,['arms','observed_difference_pp','primary_endpoint']).'</section></div>';
     return $html;
 }
+function growthOwnerCampaignLongValue(array $value): string {
+    $html='<section class="campaign-panel"><h2>Longer-horizon retained value</h2><p class="muted">Separate observation window · '.growthOwnerCampaignTime($value['window_start']??null).' to '.growthOwnerCampaignTime($value['window_end_exclusive']??null).' (exclusive). Retained positive service net is not profit or causal incremental revenue.</p>'.
+        '<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Longer-horizon retained value"><table><thead><tr><th scope="col">Arm</th><th scope="col">Original assigned</th><th scope="col">Missing current accounts</th><th scope="col">Coverage review accounts</th><th scope="col">Retained positive net (Toman)</th><th scope="col">Net per assigned (Toman)</th></tr></thead><tbody>';
+    foreach (['treatment','control'] as $arm) {
+        $r=(array)(((array)($value['arms']??[]))[$arm]??[]);
+        $html.='<tr><th scope="row">'.ucfirst($arm).'</th>';
+        foreach (['assigned','missing_current_accounts','coverage_review_accounts','retained_positive_service_net_toman','retained_net_per_assigned_toman'] as $key) $html.='<td>'.growthOwnerDisplayValue($r[$key]??null).'</td>';
+        $html.='</tr>';
+    }
+    return $html.'</tbody></table></div>'.growthOwnerCampaignFacts($value,['source_cutoff'=>'Source cutoff','window_elapsed'=>'Observation window elapsed']).'</section>';
+}
 function growthOwnerCampaignJourney(array $journey): string {
     $aggregate=(array)($journey['aggregate']??[]);
     $html='<div class="overview-kpis campaign-kpis">'.
@@ -432,6 +480,8 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
             $html.=$j?growthOwnerCampaignJourney($j):'<p class="muted">No registered occurrence report returned for this binding.</p>';
         } elseif ($out||isset($r['primary'])) $html.=growthOwnerCampaignArmComparison($r,$out);
         else $html.='<p class="muted">No fixed-arm outcome was returned.</p>';
+        $long=(array)($r['long_value']??$out['long_horizon']??[]);
+        if ($long) $html.=growthOwnerCampaignLongValue($long);
         $html.=growthOwnerCampaignFacts($m,['binding'=>'Measurement binding','start'=>'Registered start','admission_days'=>'Admission days','rule_id'=>'Native rule ID','broadcast_id'=>'Original dispatch ID']).
             growthOwnerCampaignExtra('Retained outcome, long-horizon and exact measurement evidence',$r,['campaign_id','instance','measurement_status']).'</article>';
     }
