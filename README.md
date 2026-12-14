@@ -6,6 +6,7 @@ A PHP and MariaDB companion for compatible [Freedom Shop](https://github.com/ach
 
 - Lifecycle snapshots, audience and customer analysis, commercial facts, analytical datasets, and decision intelligence.
 - Planning, economic scenarios, protected allocations, campaign measurement, journeys, and longitudinal value.
+- Source-aware Native campaign, condition and service reward authoring, commercial quote exposure and retained reward evidence; explicit reward cost assumptions remain separate from actual credits.
 - Authenticated API and CLI with capability discovery, scoped principals, Native coordination and explicit authorization. Native retains ownership of its data, transactions, delivery and eligibility.
 - Independent CRM-owned records and reporting; source coverage, uncertainty and freshness remain explicit.
 
@@ -19,7 +20,7 @@ See the [product specification](docs/PROJECT-SPEC.md) for architectural boundari
 
 ## Development and roadmap
 
-Start with [AGENTS.md](AGENTS.md), the [product specification](docs/PROJECT-SPEC.md) and the current [Issues](https://github.com/ach1992/freedom-shop-crm/issues). The current development packages are:
+Start with [AGENTS.md](AGENTS.md), the [product specification](docs/PROJECT-SPEC.md) and the current [Issues](https://github.com/ach1992/freedom-shop-crm/issues). The governing work packages are:
 
 - [Durable operations and Owner control panel](https://github.com/ach1992/freedom-shop-crm/issues/1)
 - [Stable releases, updater and CRM-only migrations](https://github.com/ach1992/freedom-shop-crm/issues/2)
