@@ -14,12 +14,13 @@ const cases=JSON.parse(fixtureJson);
       try {
         const page=await context.newPage();
         page.setDefaultTimeout(15000);
-        const route=base+'?view=campaigns&command=campaign_operations&instance=fixture';
+        const route=base+'?view=campaigns&instance=fixture&command=campaign_operations';
         await page.goto(route);
         await page.getByLabel('Username').fill('fixture-owner');
         await page.getByLabel('Password').fill('synthetic-owner-password');
         await page.getByRole('button',{name:'Sign in',exact:true}).click();
-        await page.waitForURL(route);
+        await page.waitForURL(url=>url.searchParams.get('view')==='campaigns'&&url.searchParams.get('command')==='campaign_operations'&&url.searchParams.get('instance')==='fixture');
+        await page.locator('form[data-campaign-library]').waitFor();
         const library=page.locator('form[data-campaign-library]');
         const plain=library.locator('textarea[name="ws[search][_text]"]');
         const exact=library.locator('textarea[name="ws[search][_exact_json]"]');

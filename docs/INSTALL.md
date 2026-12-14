@@ -98,7 +98,11 @@ search/archive/draft filters, Native continuation and dedicated record details.
 Returning from details, reports or a loaded working definition uses the
 originating exact list request in a POST body and reads current Native
 evidence under the current authorization; search text is not placed in a
-navigation URL. Audience definitions display their authored condition tree,
+navigation URL. The library search reuses the shared exact-text form:
+ordinary multiline edits use LF, while loaded control characters and explicit
+empty strings use escaped JSON. A blank ordinary search omits the search
+filter. The exact representation survives reapplication with or without
+JavaScript. Audience definitions display their authored condition tree,
 not a second evaluator. Audience preview, commercial quote, Native reports,
 registered measurements, fixed-arm outcomes, journey occurrences and experiment
 review present distinct observed evidence with explicit scope, units,
