@@ -189,10 +189,13 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
         foreach ($list['items'] as $item) {
             $row=(array)$item;$id=$row['id']??null;$key=$row['draft_key']??null;
             $type=$mode==='drafts'?($row['mode']??'drafts'):$mode;
+            $linked=(array)($row['campaign_stage']??[]);
+            $typeLabel=$linked?($mode==='dispatch'?'Stage occurrence':'Campaign stage'):growthOwnerCampaignModeLabel((string)$type);
             $date=$row['occurrence_at']??$row['updated_at']??$row['archived_at']??null;
             $html.='<tr><th scope="row"><strong>'.growthOwnerEscape($row['title']??'Untitled').'</strong><small class="reference">'.growthOwnerEscape($id??$key??'Unknown').'</small>'.
                 (isset($row['code'])&&$row['code']!==''?'<small class="muted">'.growthOwnerEscape($row['code']).'</small>':'').'</th><td>'.
-                growthOwnerCampaignState($mode,$row) .'</td><td>'.growthOwnerEscape(growthOwnerCampaignModeLabel((string)$type)).'</td>'.
+                growthOwnerCampaignState($mode,$row) .'</td><td>'.growthOwnerEscape($typeLabel).
+                ($linked?'<small class="muted">Campaign #'.growthOwnerEscape($linked['campaign_id']).'</small>':'').'</td>'.
                 ($dated?'<td>'.growthOwnerCampaignTime($date).'</td>':'').'<td><div class="actions">';
             if ($mode==='drafts'&&is_string($key)&&$coordinate)
                 $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','saved_key'=>$key],'Resume draft',$context);
@@ -200,7 +203,9 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
                 try {
                     $target=growthUInt($id);
                     $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>$mode,'id'=>$target],'Inspect',$context);
-                    if ($coordinate&&in_array($mode,$prepareModes,true))
+                    if ($linked)
+                        $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>'campaign','id'=>$linked['campaign_id']],'View campaign',$context);
+                    elseif ($coordinate&&in_array($mode,$prepareModes,true))
                         $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','mode'=>$mode,'id'=>$target],'Prepare edit',$context);
                 } catch (Throwable) { /* Exact evidence retains identity. */ }
             }
@@ -255,12 +260,50 @@ function growthOwnerCampaignDefinition(mixed $definition): string {
     if ($fields) $html.=growthOwnerCampaignFacts($fields,array_combine(array_keys($fields),array_map('growthOwnerLabel',array_keys($fields))));
     return $html.'</div>';
 }
+function growthOwnerCampaignStages(string $csrf,string $instance,array $projection,?array $context): string {
+    $html='<section class="campaign-panel"><h2>Campaign stages</h2>';
+    if (($projection['support']??null)!=='supported')
+        return $html.'<p class="muted">'.growthOwnerEscape(($projection['support']??null)==='unsupported'?
+            'Linked stages are not supported by this Native source.':'Linked stage evidence is unavailable.').'</p></section>';
+    if (!$projection['items']) return $html.'<p class="muted">No linked stages are stored.</p></section>';
+    $html.='<p class="muted">Stored stage rules and actual dispatches. A finished rule does not establish delivery.</p><ol class="timeline">';
+    foreach ($projection['items'] as $item) {
+        $item=(array)$item;$stage=(array)$item['stage'];$rule=(array)$item['rule'];
+        $message=(array)$stage['message'];$timing=(array)$stage['timing'];
+        $html.='<li><div class="panel-heading"><h3>'.growthOwnerEscape($message['title']).'</h3>'.
+            growthOwnerCampaignState('broadcast',$rule).'</div>'.
+            growthOwnerCampaignFacts(['purpose'=>$message['purpose'],'group'=>$message['group'],
+                'anchor'=>$timing['anchor'],'offset'=>$timing['value'],'grace'=>$timing['grace_seconds'],
+                'next_due_at'=>$rule['next_due_at'],'reason'=>$rule['reason']],
+                ['purpose'=>'Purpose','group'=>'Authored group','anchor'=>'Schedule anchor',
+                'offset'=>$timing['anchor']==='absolute'?'Absolute time (Unix seconds)':'Offset (seconds)',
+                'grace'=>'Grace (seconds)','next_due_at'=>'Next due time','reason'=>'Native reason']);
+        if ($stage['conditions']!==null)
+            $html.='<details><summary>Prerequisites</summary>'.growthOwnerCampaignDefinition($stage['conditions']).'</details>';
+        $html.='<div class="actions">'.growthOwnerCampaignCall($csrf,$instance,
+            ['operation'=>'detail','mode'=>'broadcast','id'=>$rule['id']],'View stage',$context).
+            growthOwnerCampaignCall($csrf,$instance,['operation'=>'report','kind'=>'rule','id'=>$rule['id']],'Stage report',$context).'</div>';
+        if (!$item['occurrences']) $html.='<p class="muted">No stored dispatch occurrence.</p>';
+        foreach ($item['occurrences'] as $occ) {
+            $occ=(array)$occ;
+            $html.='<div class="actions"><span>Dispatch #'.growthOwnerEscape($occ['id']).' · '.growthOwnerCampaignTime($occ['occurrence_at']).'</span>'.
+                growthOwnerCampaignState('dispatch',$occ).
+                ($occ['history_compacted']?'<span class="muted">History compacted</span>':'').
+                growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>'dispatch','id'=>$occ['id']],'View occurrence',$context).'</div>';
+        }
+        $html.='</li>';
+    }
+    return $html.'</ol></section>';
+}
 function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array $detail,bool $coordinate,?array $context): string {
     $mode=(string)($q['mode']??$detail['mode']??'record');$id=$q['id']??null;
     $title=$detail['title']??((array)($detail['template_detail']??[]))['title']??growthOwnerCampaignModeLabel($mode).' #'.$id;
     $html='<div class="page-heading campaign-detail-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($instance).' · '.growthOwnerEscape(growthOwnerCampaignModeLabel($mode)).' · #'.growthOwnerEscape($id).'</p></div><div class="actions">'.
         growthOwnerCampaignState($mode,$detail);
-    if ($coordinate&&in_array($mode,growthApiOperationSchemas()['prepare']['properties']->mode['enum'],true))
+    $linked=(array)($detail['campaign_stage']??[]);
+    if ($linked)
+        $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>'campaign','id'=>$linked['campaign_id']],'View parent campaign',$context);
+    elseif ($coordinate&&in_array($mode,growthApiOperationSchemas()['prepare']['properties']->mode['enum'],true))
         $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'prepare','mode'=>$mode,'id'=>$id],'Prepare edit',$context,true);
     $html.='</div></div>';
     $promotion=in_array($mode,['campaign','coupon','gift','topup'],true);
@@ -305,7 +348,10 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
     if ($kind!==null) $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'report','kind'=>$kind,'id'=>$id],'View Native report',$context);
     foreach (['audience_preview'=>'Audience preview','commercial_quote'=>'Commercial quote','measurements'=>'Registered measurements'] as $command=>$label)
         $html.='<a class="task-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'campaigns','command'=>$command,'instance'=>$instance])).'">'.growthOwnerIcon('arrow-right').growthOwnerEscape($label).'</a>';
-    return $html.'</div><p class="chart-note muted">Related tools require their actual definition or binding; they do not automatically associate this record with a measurement.</p></section></div>';
+    $html.='</div><p class="chart-note muted">Related tools require their actual definition or binding; they do not automatically associate this record with a measurement.</p></section></div>';
+    if ($mode==='campaign'&&isset($detail['campaign_stages']))
+        $html.=growthOwnerCampaignStages($csrf,$instance,(array)$detail['campaign_stages'],$context);
+    return $html;
 }
 function growthOwnerPreparedDraft(array $config,array $principal,string $csrf,string $instance,array $result,?array $context=null): string {
     $draft=$result['draft']??null;

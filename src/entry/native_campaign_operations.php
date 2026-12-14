@@ -282,7 +282,8 @@ function growthOpRuleState(array $r,?array $job): array {
         'next_due_at'=>$r['next_due']===null?null:(int)$r['next_due'],
         'reason'=>$r['reason'],'skipped_occurrences'=>(int)$r['skipped_occurrences'],
         'native_updated_at'=>$r['updated_at'],
-        'template'=>$job===null?null:growthOpBroadcastEvidence($job)];
+        'template'=>$job===null?null:growthOpBroadcastEvidence($job)]
+        +growthOpStageRuleBinding($r);
 }
 
 // Keep just the operator-visible target metadata, not content, membership
@@ -473,6 +474,51 @@ function growthOpRecoverOrRetry(mysqli $crm,mysqli $db,array $ctx,array $q,int $
     });
 }
 
+// A linked stage is not an independently authored advertising rule.
+// Keep stored parent identity separate from observed occurrence evidence.
+function growthOpStageRuleBinding(array $row): array {
+    if (($row['campaign_id']??null)===null) return [];
+    return ['campaign_stage'=>[
+        'campaign_id'=>(int)$row['campaign_id'],
+        'stage_key'=>$row['campaign_stage_key'],
+        'position'=>(int)$row['campaign_stage_position']]];
+}
+
+function growthOpStageReadSupport(mysqli $db): string {
+    $rows=achbotBroadcastQuery($db,"SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations'
+        AND COLUMN_NAME IN ('campaign_id','campaign_stage_key','campaign_stage_position')")->fetch_all(MYSQLI_ASSOC);
+    $owner=function_exists('achbotCampaignStageRecords');
+    if (!$owner && !$rows) return 'unsupported';
+    return $owner && count($rows)===3?'supported':'unavailable';
+}
+
+function growthOpCampaignStages(mysqli $db,int $id): array {
+    $support=growthOpStageReadSupport($db);
+    if ($support!=='supported') return ['support'=>$support,'items'=>null];
+    $records=achbotCampaignStageRecords($db,$id);
+    $occurrences=[];
+    if ($records) {
+        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.automation_id,s.occurrence_at,s.state,
+            s.history_summary IS NOT NULL AS history_compacted FROM send_list s
+            JOIN broadcast_automations a ON a.id=s.automation_id WHERE a.campaign_id=?
+            AND s.state IN (1,2,3,4) AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
+            ' ORDER BY s.id',[$id])->fetch_all(MYSQLI_ASSOC);
+        foreach ($rows as $row) {
+            $occurrences[(int)$row['automation_id']][]=['id'=>(int)$row['id'],
+                'state'=>(int)$row['state'],'occurrence_at'=>$row['occurrence_at']===null?null:(int)$row['occurrence_at'],
+                'history_compacted'=>(bool)$row['history_compacted']];
+        }
+    }
+    $items=[];
+    foreach ($records as $record) {
+        $rule=$record['rule'];
+        $items[]=['stage'=>$record['stage'],'rule'=>growthOpRuleState($rule,$record['job']),
+            'occurrences'=>$occurrences[(int)$rule['id']]??[]];
+    }
+    return ['support'=>$support,'items'=>$items];
+}
+
 function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
     $mode=$q['mode']??null;
     if ($mode==='drafts') {
@@ -490,6 +536,8 @@ function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
             'revision'=>achbotPromotionRuleRevision($r),'status'=>achbotPromotionAdminStatus($r,$now)],$rows)];
     }
     $after=$q['after']??0;$archived=$q['archived']??null;
+    $stageSupport=in_array($mode,['broadcast','dispatch'],true)?growthOpStageReadSupport($db):null;
+    $stageColumns=$stageSupport==='supported'?',a.campaign_id,a.campaign_stage_key,a.campaign_stage_position':'';
     // Native has presentation-only keyset browsers for groups/schedules;
     // this narrow projection only retrieves identities, not eligibility.
     if ($mode==='segment') {
@@ -498,24 +546,36 @@ function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
             ($archived===null?'':' AND archived_at IS '.($archived?'NOT ':'').'NULL').$filter.' ORDER BY id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     } elseif ($mode==='dispatch') {
         [$filter,$params]=achbotBroadcastListFilter($q['search']??'','s.title','s.id');
-        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.state,s.title,s.delivery_purpose,s.automation_id,s.occurrence_at FROM send_list s
-            WHERE s.id>? AND s.state IN '.($archived===null?'(1,2,3,4)':($archived?'(3,4)':'(1,2)')).' AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
+        $rows=achbotBroadcastQuery($db,'SELECT s.id,s.state,s.title,s.delivery_purpose,s.automation_id,s.occurrence_at'.$stageColumns.' FROM send_list s'.
+            ($stageColumns===''?'':' LEFT JOIN broadcast_automations a ON a.id=s.automation_id').
+            ' WHERE s.id>? AND s.state IN '.($archived===null?'(1,2,3,4)':($archived?'(3,4)':'(1,2)')).' AND NOT '.achbotBroadcastDiscardedDraftSql('s.').
             $filter.' ORDER BY s.id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     } else {
         [$filter,$params]=achbotBroadcastListFilter($q['search']??'','s.title','a.id');
-        $rows=achbotBroadcastQuery($db,'SELECT a.id,a.state,s.title,s.delivery_purpose FROM broadcast_automations a
+        $rows=achbotBroadcastQuery($db,'SELECT a.id,a.state,s.title,s.delivery_purpose'.$stageColumns.' FROM broadcast_automations a
             JOIN send_list s ON s.id=a.template_job_id WHERE a.id>?'.($archived===null?'':' AND a.state'.($archived?"='archived'":"<>'archived'")).
             $filter.' ORDER BY a.id LIMIT 21',[$after,...$params])->fetch_all(MYSQLI_ASSOC);
     }
     $more=count($rows)>20;if ($more) array_pop($rows);
-    return ['mode'=>$mode,'items'=>$rows,'next_after'=>$more?(int)end($rows)['id']:null];
+    if ($stageColumns!=='') foreach ($rows as &$row) {
+        $row=growthOpStageRuleBinding($row)+array_diff_key($row,array_flip(['campaign_id','campaign_stage_key','campaign_stage_position']));
+    }
+    unset($row);
+    return ['mode'=>$mode,'items'=>$rows,'next_after'=>$more?(int)end($rows)['id']:null]
+        +($stageSupport===null?[]:['campaign_stage_support'=>$stageSupport]);
 }
 
 function growthOpBroadcastDetail(array $job): array {
     $snapshot=achbotBroadcastDraftSnapshot($job);
+    $linked=($snapshot['kind']??null)==='campaign_stage';
+    // Native deliberately rejects standalone group extraction for linked
+    // stages. Read their authored source without re-resolving recipients.
+    $binding=$linked?['campaign_stage'=>[
+        'campaign_id'=>$snapshot['campaign_id'],'stage_key'=>$snapshot['stage_key'],
+        'authored_group'=>$snapshot['source']['group']]]:[];
     return ['id'=>(int)$job['id'],'title'=>$job['title'],'state'=>(int)$job['state'],
         'purpose'=>$job['delivery_purpose'],'audience'=>$snapshot,
-        'group'=>$snapshot===null?($job['target_group']??null):achbotBroadcastSnapshotGroup($snapshot),
+        'group'=>$linked?$snapshot['source']['group']:($snapshot===null?($job['target_group']??null):achbotBroadcastSnapshotGroup($snapshot)),
         'automation_id'=>$job['automation_id']===null?null:(int)$job['automation_id'],
         'occurrence_at'=>$job['occurrence_at']===null?null:(int)$job['occurrence_at'],
         'tracking_seconds'=>$job['tracking_seconds'],'attribution_seconds'=>$job['attribution_seconds'],
@@ -523,7 +583,7 @@ function growthOpBroadcastDetail(array $job): array {
         'content'=>array_intersect_key($job,array_flip(['type','text','text_html','file_id','chat_id','message_id','copy_origin'])),
         'buttons'=>achbotBroadcastButtonDefinition($job['button_definition']??null),
         'attribution_windows'=>achbotAdDispatchWindows($job)]
-        +growthOpBroadcastEvidence($job);
+        +$binding+growthOpBroadcastEvidence($job);
 }
 
 function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
@@ -549,7 +609,8 @@ function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
     $r=achbotPromotionAdminRule($db,$id,$mode);
     if ($r===null) throw new DomainException('operation_target_missing');
     return ['status'=>achbotPromotionAdminStatus($r,$now),'archived'=>$r['archived_at']!==null,
-        'ended_at'=>$r['ended_at'],'enabled_at'=>$r['enabled_at']]+achbotPromotionAdminDraft($r,$mode,$now,true);
+        'ended_at'=>$r['ended_at'],'enabled_at'=>$r['enabled_at']]+achbotPromotionAdminDraft($r,$mode,$now,true)
+        +($mode==='campaign'?['campaign_stages'=>growthOpCampaignStages($db,$id)]:[]);
 }
 
 function growthOpReport(mysqli $db,array $ctx,array $q,int $now): array {

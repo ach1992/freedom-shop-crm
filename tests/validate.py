@@ -82,6 +82,7 @@ DOMAINS = {
     "src/audience_scope.php": GROWTH | PILOT | COORD,
     "tests/fixtures/native_coordination.php": COORD,
     "tests/qualify_native_coordination.py": COORD,
+    "tests/qualify_campaign_stage_reads.py": COORD,
     "tests/qualify_durable_operations.py": COORD,
     "tests/qualify_plan_bindings.py": COORD,
     "src/durable_intents_native.php": COORD,
