@@ -29,4 +29,3 @@ function growthOwnerRestoreReadContext(array $session,string $workspace,string $
     // principal. The reference never authenticates or authorizes an action.
     return $context['request'];
 }
-
