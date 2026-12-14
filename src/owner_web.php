@@ -130,8 +130,8 @@ function growthOwnerInstanceSelect(array $config,array $principal,?string $selec
         $html.='<option value="'.growthOwnerEscape($key).'"'.($key===$selected?' selected':'').'>'.growthOwnerEscape($config['instances'][$key]['name']??$key).'</option>';
     return $html.'</select>';
 }
-function growthOwnerSelect(string $name,array $values,string $selected='',?string $empty=null): string {
-    $html='<select name="'.growthOwnerEscape($name).'">';
+function growthOwnerSelect(string $name,array $values,string $selected='',?string $empty=null,?string $label=null): string {
+    $html='<select name="'.growthOwnerEscape($name).'"'.($label===null?'':' aria-label="'.growthOwnerEscape($label).'"').'>';
     if ($empty!==null) $html.='<option value="">'.growthOwnerEscape($empty).'</option>';
     foreach ($values as $v) $html.='<option value="'.growthOwnerEscape($v).'"'.($v===$selected?' selected':'').'>'.growthOwnerEscape(growthOwnerLabel((string)$v)).'</option>';
     return $html.'</select>';

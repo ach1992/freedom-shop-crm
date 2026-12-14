@@ -26,10 +26,10 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
             growthOwnerEscape(growthOwnerHref(array_replace(array_diff_key($route,array_flip(['state','mode','after_plan_id','after_operation_id'])),['kind'=>$kind,'instance'=>$instance]))).'">'.
             growthOwnerEscape(growthOwnerLabel($kind)).'</a>';
     $html.='</div><section class="operation-list"><h2>'.($plan?($history?'Plan history':'Saved plans'):($history?'Operation history':'Operation queue')).'</h2><form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>$route['view'],'kind'=>$plan?'plans':'operations']).
-        '<label>Instance'.growthOwnerInstanceSelect($config,$principal,$instance).'</label>'.
+        '<label>Instance'.growthOwnerInstanceSelect($config,$principal,$instance,false,'Instance').'</label>'.
         '<label>Search by title or reference<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
         ($plan?'':'<label>Type<input name="mode" value="'.growthOwnerEscape($route['mode']??'').'"></label>').
-        '<label>Status'.growthOwnerSelect('state',$states,$state,'All').'</label><button>Filter</button></form>';
+        '<label>Status'.growthOwnerSelect('state',$states,$state,'All','Status').'</label><button>Filter</button></form>';
     $q=['action'=>$plan?'plan_list':'list'];
     $cursor=$plan?'after_plan_id':'after_operation_id';
     foreach (['search',$cursor] as $k) if (isset($route[$k])) $q[$k]=$route[$k];
