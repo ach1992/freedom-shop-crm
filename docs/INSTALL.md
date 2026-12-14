@@ -73,7 +73,14 @@ opens as a drawer on narrow screens; appearance supports light, dark and system.
 Customers loads source-scoped lists through Apply filters, with exact numeric ID
 lookup, combined filters, per-source counts and paging. Customer 360 keeps the
 selected instance and numeric identity explicit; Back to customers restores the
-originating filter and page request, which observes a new source snapshot.
+originating exact filter, source, sort and page request within the same Owner
+login session, which observes a new source snapshot. Navigation uses a short
+session-scoped immutable request reference, not the full query in the URL.
+Separate searches/tabs retain their own contexts; identical requests share
+one reference. Contexts use the existing private PHP session storage and its
+normal lifetime; they are not saved customer lists, authorization grants or
+cached results. A missing context (for example after sign-out) prompts a new
+search; direct customer links remain usable with current authorization.
 Profile milestones come from actual retained profile dates, not a fabricated
 event history. History, Orders, Payments, Operations, Campaigns, Attributions,
 Wallet and Promotions have dedicated section tables, with additional evidence

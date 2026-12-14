@@ -5,12 +5,19 @@ import re
 import subprocess
 from fixture_http import fixture_request
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 def owner_fixture_web(work,env,app):
     def web(route=None,form=None,cookie=None,https=True,status=200):
-        query=urlencode(route or {})
+        if isinstance(route,str):
+            # Follow the exact generated relative href/form action through
+            # normal ingress, without re-encoding or shortening the query.
+            parsed=urlsplit(route)
+            assert not parsed.scheme and not parsed.netloc and parsed.path in ("owner.php","/owner.php"),route
+            query=parsed.query
+        else:
+            query=urlencode(route or {})
         uri="/owner.php"+("?" + query if query else "")
         payload=b"" if form is None else urlencode(form).encode()
         args=dict(env,SCRIPT_FILENAME=str(app/"owner.php"),SCRIPT_NAME="/owner.php",

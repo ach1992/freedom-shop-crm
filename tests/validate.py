@@ -99,6 +99,7 @@ DOMAINS = {
     "src/owner_workspace.php": COORD | {"unit:api_contract"},
     "src/owner_overview.php": COORD | {"unit:api_contract"},
     "src/owner_customers.php": COORD | {"unit:api_contract"},
+    "src/owner_continuation.php": COORD | {"unit:api_contract"},
     "src/owner_forms.php": COORD | {"unit:api_contract"},
     "src/entry/owner.php": COORD,
     "tests/qualify_owner_web.py": COORD,

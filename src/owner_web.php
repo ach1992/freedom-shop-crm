@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/dispatch.php';
 require_once __DIR__.'/owner_session.php';
 require_once __DIR__.'/owner_console.php';
+require_once __DIR__.'/owner_continuation.php';
 require_once __DIR__.'/update_operation.php';
 require_once __DIR__.'/owner_icons.php';
 require_once __DIR__.'/owner_forms.php';
@@ -36,8 +37,9 @@ function growthOwnerRoute(array $q): array {
     $out=['view'=>$view];
     foreach (['instance','operation_id','plan_id','customer_id','section','search','mode','state','kind','after_operation_id','after_plan_id','command','subaction','method','variant','return_view','return_search','return_mode','return_state','return_kind','return_after_operation_id','return_after_plan_id'] as $key)
         if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
-    if ($view==='customers') foreach (['customer_query','customer_limit','return_customer_query','return_customer_instance'] as $key)
-        if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
+    if ($view==='customers'&&is_string($q['customer_limit']??null)&&$q['customer_limit']!=='') $out['customer_limit']=$q['customer_limit'];
+    if ($view==='customers'&&isset($q['return_context']))
+        $out['return_context']=is_string($q['return_context'])&&preg_match('/^[a-f0-9]{64}$/D',$q['return_context'])?$q['return_context']:'invalid';
     return $out;
 }
 function growthOwnerHref(array $q=[]): string {
@@ -72,6 +74,7 @@ function growthOwnerPostStart(array $route,string $csrf,string $action): string 
     return '<form method="post" action="'.growthOwnerEscape(growthOwnerHref($route)).'">'.growthOwnerHidden(['csrf'=>$csrf,'web_action'=>$action]);
 }
 function growthOwnerNotice(string $message,bool $error=false): string {
+    if ($message==='owner_continuation_unavailable') $message.=' — the previous search context is not available in this login session. Apply filters again or open the customer directly.';
     if ($message==='owner_request_incomplete') $message.=' — the form was not fully received. Reload and use the advanced JSON request for large definitions.';
     return '<p class="notice'.($error?' error':'').'" role="'.($error?'alert':'status').'">'.growthOwnerEscape($message).'</p>';
 }
@@ -493,7 +496,15 @@ function growthOwnerUpdateAction(string $root,array $config,array $principal,arr
     }
     return null;
 }
-function growthOwnerWebAction(array $config,array $principal,array $route,array $post): array {
+function growthOwnerWebRequest(array $route,array $post): ?array {
+    return match($post['web_action']??null) {
+        'run_workspace'=>growthOwnerWorkspaceRequest($route,$post),
+        'run_guided'=>growthOwnerGuidedRequest($route,$post),
+        'run_request'=>growthOwnerConsoleRequest($post),
+        default=>null
+    };
+}
+function growthOwnerWebAction(array $config,array $principal,array $route,array $post,?array $prepared=null): array {
     $action=$post['web_action']??null;
     if ($action==='operation_action'||$action==='plan_action') {
         $fields=$action==='operation_action'?['action','operation_id','revision','approval']:['action','plan_id','revision','operation_id'];
@@ -510,18 +521,8 @@ function growthOwnerWebAction(array $config,array $principal,array $route,array 
         if (!is_string($post['import']??null)) throw new RuntimeException('owner_import_empty');
         return [growthOwnerConsoleImport($post['import'],array_intersect_key($post,array_flip(['command','method','instance']))),null];
     }
-    if ($action==='run_workspace') {
-        $r=growthOwnerWorkspaceRequest($route,$post);
-        return [$r,growthOwnerConsoleRun($config,$principal,$r)['body']];
-    }
-    if ($action==='run_guided') {
-        $r=growthOwnerGuidedRequest($route,$post);
-        return [$r,growthOwnerConsoleRun($config,$principal,$r)['body']];
-    }
-    if ($action==='run_request') {
-        $r=growthOwnerConsoleRequest($post);
-        return [$r,growthOwnerConsoleRun($config,$principal,$r)['body']];
-    }
+    $r=$prepared??growthOwnerWebRequest($route,$post);
+    if ($r!==null) return [$r,growthOwnerConsoleRun($config,$principal,$r)['body']];
     throw new RuntimeException('owner_action_invalid');
 }
 function growthOwnerStateBadge(string $state): string {

@@ -5,19 +5,12 @@ declare(strict_types=1);
 // remain owned by the registered customers/customer commands.
 function growthOwnerCustomerReturn(array $route): array {
     $target=['view'=>'customers','command'=>'customers'];
-    if (isset($route['return_customer_query'])) {
-        $target['customer_query']=$route['return_customer_query'];
-        if (isset($route['return_customer_instance'])) $target['instance']=$route['return_customer_instance'];
-    } elseif (isset($route['instance'])) $target['instance']=$route['instance'];
+    if (isset($route['return_context'])) $target['return_context']=$route['return_context'];
+    elseif (isset($route['instance'])) $target['instance']=$route['instance'];
     return $target;
 }
 function growthOwnerCustomerReturnFields(array $route): array {
-    return array_intersect_key($route,['return_customer_query'=>true,'return_customer_instance'=>true]);
-}
-function growthOwnerCustomerListContext(?array $request): array {
-    if (($request['command']??null)!=='customers') return [];
-    return ['return_customer_query'=>$request['params']['query']??'{}']+
-        (is_string($request['instance']??null)?['return_customer_instance'=>$request['instance']]:[]);
+    return array_intersect_key($route,['return_context'=>true]);
 }
 function growthOwnerCustomerTarget(string $instance,int $id,string $section='profile',array $context=[],?int $limit=null): array {
     return ['view'=>'customers','command'=>'customer','instance'=>$instance,'customer_id'=>(string)$id,'section'=>$section]+
@@ -157,7 +150,7 @@ function growthOwnerCustomerRowsTable(array $page,string $instance,array $contex
     return $html.'</tbody></table></div>';
 }
 function growthOwnerCustomerExplorer(array $config,array $principal,array $route,string $csrf,?array $request,?array $result,array $submitted,?string $failure): string {
-    $selected=growthOwnerCustomerScope($route,$request,$submitted);$context=growthOwnerCustomerListContext($request);
+    $selected=growthOwnerCustomerScope($route,$request,$submitted);$context=$result===null?[]:growthOwnerCustomerReturnFields($route);
     $html='<div class="page-heading"><div><h1>Customers</h1><p class="muted">Find source-scoped customer records and inspect their retained evidence.</p></div></div>'.
         growthOwnerWorkspaceTabs($route,'Customers',growthOwnerWorkspaces()['customers'][2]).
         '<div class="customer-explorer-grid">'.growthOwnerCustomerLookup($config,$principal,$selected,$context).
@@ -370,9 +363,7 @@ function growthOwnerCustomers(array $config,array $principal,array $route,string
         return growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,$submitted,false).growthOwnerWorkspaceResult($route,$csrf,$request,$result,$config,$principal);
     if ($request===null&&$result===null&&!$submitted) {
         try {
-            if ($command==='customers'&&isset($route['customer_query']))
-                $request=growthOwnerConsoleRequest(['command'=>$command,'instance'=>$route['instance']??null,'query'=>$route['customer_query']]);
-            elseif ($command==='customer'&&isset($route['customer_id'],$route['instance'])) {
+            if ($command==='customer'&&isset($route['customer_id'],$route['instance'])) {
                 $q=['customer_id'=>growthUInt($route['customer_id']),'section'=>$route['section']??'profile'];
                 if (isset($route['customer_limit'])) $q['limit']=growthUInt($route['customer_limit']);
                 $request=growthOwnerConsoleRequest(['command'=>$command,'instance'=>$route['instance'],'query'=>(object)$q]);
@@ -380,8 +371,6 @@ function growthOwnerCustomers(array $config,array $principal,array $route,string
             if ($request!==null) $result=growthOwnerConsoleRun($config,$principal,$request)['body'];
         } catch (Throwable $e) {
             $failure=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_customer')['code'];
-            if ($command==='customers'&&$request===null&&isset($route['customer_query']))
-                $request=['command'=>'customers','method'=>'GET','instance'=>$route['instance']??null,'params'=>['query'=>$route['customer_query']],'body'=>null];
         }
     }
     return $command==='customers'?growthOwnerCustomerExplorer($config,$principal,$route,$csrf,$request,$result,$submitted,$failure):
