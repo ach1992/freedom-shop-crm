@@ -134,8 +134,10 @@ def qualify(older,newer):
                 if (($f['reward']??null)!==15) throw new RuntimeException('fixture_reward:'.($why??'unknown'));
                 $q['policy']['service_reward']=$f;achbotServiceRewardQuoteFact($q,$v['uid'],true);
                 echo json_encode($f,JSON_THROW_ON_ERROR);"""
-                fact=json.loads(subprocess.run(["php","-r",fact_php,socket,user,db],cwd=root,env=env,
-                    input=json.dumps(dict(request=req,uid=UID,owner=owner,now=now)),text=True,check=True,capture_output=True,timeout=20).stdout)
+                proc=subprocess.run(["php","-r",fact_php,socket,user,db],cwd=root,env=env,
+                    input=json.dumps(dict(request=req,uid=UID,owner=owner,now=now)),text=True,capture_output=True,timeout=20)
+                assert proc.returncode==0,proc.stderr
+                fact=json.loads(proc.stdout)
                 req["policy"]={"service_reward":fact}
             quote=subprocess.run(["php","-r","require 'src/Services/Funding.php';$v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);if ($v['subject']!==null) {require_once 'src/Services/SubjectFacts.php';$v['request']['policy']['subject_evidence']=$v['subject']+['target_sha256'=>achbotServiceSubjectTargetDigest($v['target'])];}echo achbotServiceJson(['request'=>achbotServiceQuoteRequest($v['request']),'target'=>$v['target']]);"],
                 cwd=root,env=env,input=json.dumps(dict(request=req,target=target,subject=subject)),text=True,check=True,capture_output=True,timeout=20).stdout
