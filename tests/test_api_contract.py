@@ -137,7 +137,7 @@ class OperationContractTests(unittest.TestCase):
                 if(!str_contains($html,'Run guided request'))
                     $errors[]=[$route,'guided_form_missing'];
                 foreach((array)$actual['properties'] as $key=>$field)
-                    if(!str_contains($html,'name="typed['.growthOwnerEscape($key).']"'))
+                    if(!str_contains($html,'data-schema-path="typed['.growthOwnerEscape($key).']"'))
                         $errors[]=[$route,'field_missing',$key];
             }
         }
@@ -151,6 +151,114 @@ class OperationContractTests(unittest.TestCase):
         self.assertGreater(r["guided"],0)
         self.assertEqual(r["routes"],r["guided"]+r["advanced"])
         print("OWNER_CATALOG_STRUCTURE_PASS",json.dumps(r),flush=True)
+
+    def test_owner_guided_exact_native_draft_round_trip(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $schema=growthApiOperationSchemas()['preview'];
+        $native=(object)['id'=>null,'mode'=>'segment','revision'=>null,'title'=>'',
+            'definition'=>(object)['kind'=>'all','conditions'=>[(object)['kind'=>'everyone']]]];
+        $q=(object)['operation'=>'preview','operation_id'=>str_repeat('a',32),'draft'=>$native,'action'=>'save'];
+        $values=growthOwnerFormValue($schema,$q);
+        $encoded=growthOwnerFormRead($schema,$values);
+        $groupSchema=growthApiObject(['definition'=>growthApiAudienceDefinition()],['definition']);
+        $group=(object)['definition'=>(object)['kind'=>'all','conditions'=>[
+            (object)['kind'=>'users','ids'=>[1001,1002]],
+            (object)['kind'=>'activity','metrics'=>['buy'],'measure'=>'count','operator'=>'between','value'=>0,'upper'=>2,
+                'period'=>(object)['kind'=>'rolling','seconds'=>86400]],
+            (object)['kind'=>'any','negated'=>true,'conditions'=>[(object)['kind'=>'everyone']]],
+        ]]];
+        $groupValues=growthOwnerFormValue($groupSchema,$group);
+        $groupRound=growthOwnerFormRead($groupSchema,$groupValues);
+        $values['draft']['edits']['title']['_text']='Synthetic edit';
+        $changed=growthOwnerFormRead($schema,$values);
+        $exactSchema=growthApiObject([
+            'text'=>['type'=>'string'],'list'=>growthApiList(growthApiEnum(['a','b'])),
+            'optional'=>growthApiObject(['items'=>growthApiList(['type'=>'string'])]),
+            'false_value'=>['type'=>'boolean'],'zero'=>growthApiInteger(),
+            'empty_object'=>growthApiObject([])]);
+        $exact=(object)['text'=>'','list'=>['b','a','b'],'optional'=>(object)['items'=>["line
+line",""]],
+            'false_value'=>false,'zero'=>0,'empty_object'=>(object)[]];
+        $form=growthOwnerFormValue($exactSchema,$exact);
+        $round=growthOwnerFormRead($exactSchema,$form);
+        echo growthJson(['original'=>$q,'encoded'=>$encoded,'changed'=>$changed,'exact'=>$exact,'round'=>$round,
+            'html'=>growthOwnerFormFields($schema,'ws',$values),
+            'group'=>$group,'group_round'=>$groupRound,'group_html'=>growthOwnerFormFields($groupSchema,'ws',$groupValues)]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertEqual(r["original"],r["encoded"])
+        expected=json.loads(json.dumps(r["original"]))
+        expected["draft"]["title"]="Synthetic edit"
+        self.assertEqual(expected,r["changed"])
+        self.assertEqual(r["exact"],r["round"])
+        self.assertEqual(r["group"],r["group_round"])
+        self.assertIn("Combine conditions (ALL / ANY)",r["group_html"])
+        self.assertIn("Complete Native audience (JSON)",r["group_html"])
+        self.assertIn('name="ws[draft][edits][title][_text]"',r["html"])
+        self.assertIn("Original Native definition and identity",r["html"])
+
+    def test_owner_draft_edit_intents_and_exact_text(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $schema=growthApiOperationSchemas()['preview']['properties']->draft;
+        $base=(object)['mode'=>'coupon','id'=>12,'revision'=>str_repeat('a',64),
+            'title'=>"Summer\r\ncampaign \u{0633}\u{0644}\u{0627}\u{0645}",'code'=>'EXACT',
+            'config'=>(object)[],'type'=>'percent','amount'=>10,'remaining'=>20,'original_remaining'=>20,
+            'remaining_changed'=>false,'start'=>1700000000,'end'=>null,'schedule_changed'=>false];
+        $form=growthOwnerFormValue($schema,$base);
+        $unchanged=growthOwnerDraftRead($form);
+        $html=growthOwnerDraftFields('draft',$form);
+        $quota=$form;$quota['edits']['remaining']='10';
+        $changed=growthOwnerDraftRead($quota);
+        $quota['edits']['remaining']='20';
+        $reverted=growthOwnerDraftRead($quota);
+        $saved=growthOwnerFormValue($schema,$changed);
+        $savedRetained=growthOwnerDraftRead($saved);
+        $saved['edits']['remaining']='20';
+        $savedReverted=growthOwnerDraftRead($saved);
+        $schedule=$form;$schedule['edits']['schedule_edit']['end']='1700003600';
+        $time=growthOwnerDraftRead($schedule);
+        $explicit=$form;$explicit['edits']['schedule_edit']['replace_unchanged']='true';
+        $sameTime=growthOwnerDraftRead($explicit);
+        $relative=clone $base;$relative->id=null;$relative->revision=null;
+        $relative->start=0;$relative->relative_duration=3600;$relative->schedule_changed=true;
+        $relativeForm=growthOwnerFormValue($schema,$relative);
+        $relativeRound=growthOwnerDraftRead($relativeForm);
+        $relativeForm['edits']['schedule_edit']['end_rule']['choices'][0]['relative_duration']='7200';
+        $relativeEdited=growthOwnerDraftRead($relativeForm);
+        $relativeForm['edits']['schedule_edit']['end_rule']=['variant'=>'1','choices'=>[1=>['kind'=>'"absolute"','end'=>'1700003600']]];
+        $absoluteEdited=growthOwnerDraftRead($relativeForm);
+        $text=$form;$text['edits']['title']['_exact_json']=growthJson("Edited\rline\nnext\r\n");
+        $exact=growthOwnerDraftRead($text);
+        $plain=clone $base;$plain->title='Plain';$plain->code='';
+        $plainForm=growthOwnerFormValue($schema,$plain);
+        $plainForm['edits']['title']['_text']="New\r\nordinary";
+        $plainEdited=growthOwnerDraftRead($plainForm);
+        echo growthJson(compact('base','unchanged','html','changed','reverted','savedRetained',
+            'savedReverted','time','sameTime','relative','relativeRound','relativeEdited','absoluteEdited','exact','plainEdited'));
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        base=r["base"]
+        self.assertEqual(r["unchanged"],base)
+        self.assertEqual(r["changed"],dict(base,remaining=10,remaining_changed=True))
+        self.assertEqual(r["savedRetained"],r["changed"])
+        self.assertEqual(r["reverted"],base)
+        self.assertEqual(r["savedReverted"],base)
+        self.assertEqual(r["time"],dict(base,end=1700003600,schedule_changed=True))
+        self.assertEqual(r["sameTime"],dict(base,schedule_changed=True))
+        self.assertEqual(r["relativeRound"],r["relative"])
+        self.assertEqual(r["relativeEdited"],dict(r["relative"],relative_duration=7200))
+        absolute=dict(r["relative"],end=1700003600)
+        del absolute["relative_duration"]
+        self.assertEqual(r["absoluteEdited"],absolute)
+        self.assertEqual(r["exact"],dict(base,title="Edited\rline\nnext\r\n"))
+        self.assertEqual(r["plainEdited"],dict(base,title="New\nordinary",code=""))
+        self.assertIn('name="draft[edits][title][_exact_json]"',r["html"])
+        self.assertNotIn('name="draft[edits][remaining_changed]"',r["html"])
+        self.assertNotIn('name="draft[edits][schedule_changed]"',r["html"])
 
     def test_owner_response_preserves_typed_json(self):
         # The Owner presentation layer must preserve actual JSON objects

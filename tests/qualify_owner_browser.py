@@ -2,6 +2,9 @@
 fixture. Uses the same actual PHP-FPM and MariaDB as qualify_owner_web.
 No production config, browser dependency in product or public listener."""
 import os
+import json
+import uuid
+import time
 from contextlib import contextmanager
 import pathlib
 import ssl
@@ -79,6 +82,7 @@ def run_browser_fixture(runtime,filename,base,*args):
     print(result.stdout,end="",flush=True)
     if result.returncode:
         raise RuntimeError(result.stderr[-5000:])
+    return result.stdout
 
 
 def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
@@ -92,6 +96,90 @@ def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
         assert state["state"]=="crm_committed" and state["executed_by"]["transport"]=="web",state
         assert len(state["attempts"])==1,state
         print("OWNER_BROWSER_PASS actual Chromium HTTPS, keyboard navigation, scoped records, responsive reflow, exact commit and reload",flush=True)
+
+
+def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_request,sql,source_digest,peer_digest):
+    """Reviewer F1/F2: real Native definitions, browser form submission,
+    durable readback and unchanged source throughout previews."""
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if not runtime:
+        return
+
+    def native_prepare(mode,identity=None):
+        body=dict(operation="prepare",mode=mode)
+        if identity is not None: body["id"]=identity
+        result=api_request("campaign_operations","fixture",method="POST",body=body)
+        assert result["ok"],result
+        return result["draft"]
+
+    def execution(intent):
+        return dict(action="execute",operation_id=intent["operation_id"],
+                    revision=intent["revision"],approval=intent["approval"])
+
+    def create(mode,**changes):
+        draft=native_prepare(mode)
+        draft.update(changes)
+        action="apply" if mode=="segment" else "activate"
+        intent=prepare(dict(operation="preview",operation_id=uuid.uuid4().hex,action=action,draft=draft))
+        assert intent["state"]=="ready",intent
+        result=operation(execution(intent))
+        assert result["ok"] and result["intent"]["state"]=="native_committed",result
+        return native_prepare(mode,result["intent"]["receipt"]["id"])
+
+    peer_before=peer_digest()
+    # Use the actual Native writer, not fabricated HTML or a mock draft.
+    segments=[]
+    for title in ("Summer\ncampaign \u0633\u0644\u0627\u0645","Summer\rcampaign \u65e5\u672c",
+                  "Summer\r\ncampaign \U0001f642"):
+        segment=create("segment",title=title,definition={"kind":"users","ids":[1001]})
+        assert segment["title"]==title,segment
+        segments.append(segment)
+    now=int(time.time())
+    coupon=create("coupon",title="Owner quota fixture",code="OWNER_BROWSER_QUOTA",
+                  type="percent",amount=10,remaining=20,start=now-60,end=now+86400,
+                  schedule_changed=True)
+    assert coupon["remaining"]==coupon["original_remaining"]==20 and not coupon["remaining_changed"],coupon
+    assert not coupon["schedule_changed"],coupon
+    campaign=create("campaign",title="Owner exact empty fixture",type="percent",amount=5,
+                    config={"routes":["standard"],"stack":False,"segments":[segments[0]["id"]]},
+                    remaining=20)
+    assert campaign["code"]=="",campaign
+    before=(source_digest(),peer_digest())
+    assert before[1]==peer_before
+    with owner_browser_bridge(work,env,app) as base:
+        stdout=run_browser_fixture(runtime,"owner_draft_browser.cjs",base,
+            json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign)))
+    observed=json.loads(next(line.removeprefix("DRAFT_BROWSER_RESULTS ")
+        for line in stdout.splitlines() if line.startswith("DRAFT_BROWSER_RESULTS ")))
+    assert before==(source_digest(),peer_digest())
+    # Inspect persisted intents through the independent existing API path.
+    for entry in observed:
+        intent=inspect(dict(operation_id=entry["id"]))
+        assert intent["state"]=="ready" and intent["receipt"] is None and not intent["attempts"],intent
+        assert intent["request"]["draft"]==entry["draft"] and intent["prepared_by"]["transport"]=="web",intent
+        assert intent["preview"]["facts"]["remaining"]==entry["remaining"],intent
+    replacement=inspect(dict(operation_id=next(entry["id"] for entry in observed if entry["case"]=="quota-change")))
+    # Existing actor/role enforcement must also apply to the newly authored
+    # promotion intent, before any Native effect.
+    from qualify_durable_operations import READ,DENIED
+    denied=operation(execution(replacement),token=READ,status=403)
+    assert denied["error"]["code"]=="capability_not_authorized",denied
+    assert not operation(execution(replacement),token=DENIED)["ok"]
+    assert before==(source_digest(),peer_digest())
+    # Fixture-only concurrent consumption simulation: expire_count is not
+    # part of the editable revision. Native must reject stale replacement,
+    # yet retaining capacity should observe the new live value.
+    sql(f"UPDATE discounts SET expire_count=19 WHERE id={coupon['id']}")
+    drift=(source_digest(),peer_digest())
+    stale=operation(execution(replacement))
+    assert not stale["ok"] and stale["intent"]["last_error"]["code"]=="promotion_capacity_changed",stale
+    assert drift==(source_digest(),peer_digest())
+    retained=inspect(dict(operation_id=next(entry["id"] for entry in observed if entry["case"]=="quota-unrelated")))
+    refreshed=operation(dict(action="preview",operation_id=retained["operation_id"],revision=retained["revision"]))
+    assert refreshed["ok"] and refreshed["intent"]["state"]=="ready",refreshed
+    assert refreshed["intent"]["preview"]["facts"]["remaining"]==19,refreshed
+    assert drift==(source_digest(),peer_digest())
+    print("OWNER_DRAFT_BROWSER_PASS exact LF/CR/CRLF, Unicode, empty string, unchanged fields and intentional edits; real promotion quota, schedule, stale capacity, actor authorization and no Native preview effects",flush=True)
 
 
 def qualify_update_browser(work,env,app,operation_id):
