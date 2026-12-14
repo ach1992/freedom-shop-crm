@@ -136,6 +136,14 @@ const { chromium } = require(modulePath);
       await page.getByRole('heading',{name:heading,exact:true}).waitFor();
       await checkLayout('overview-'+label+'-desktop',1440);
       await checkLayout('overview-'+label+'-mobile',390);
+      const health=await page.locator('.overview-health-table').evaluateAll(regions=>regions.map(region=>({
+        localScroll:region.scrollWidth>region.clientWidth,
+        states:[...region.querySelectorAll('.state-pill')].map(state=>({
+          singleLine:getComputedStyle(state).whiteSpace==='nowrap',
+          fits:state.scrollWidth<=state.clientWidth+1
+        }))
+      })));
+      assert.ok(health.length>0 && health.every(row=>row.localScroll && row.states.every(state=>state.singleLine && state.fits)),JSON.stringify(health));
       await page.setViewportSize({width:1440,height:900});
     }
     await chooseTheme('light');

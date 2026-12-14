@@ -309,7 +309,14 @@ textarea.plain-text { font-family: inherit; }
 .overview-table th,.overview-table td { padding: .7rem .75rem; }
 .overview-table tbody th { color: var(--text); background: var(--surface); font-weight: 550; overflow-wrap: anywhere; }
 .overview-table tbody th .reference { font-size: .74rem; font-weight: 400; }
-.overview-table .source-age { margin-block-start: .25rem; }
+.overview-table .source-age { margin-block-start: .25rem; overflow-wrap: normal; }
+.overview-table .state-pill { white-space: nowrap; max-inline-size: none; }
+/* Preserve readable status columns in narrow viewports. The labelled,
+   keyboard-focusable table region scrolls locally, not the workspace. */
+.overview-health-table table { min-inline-size: 42rem; }
+.overview-health-table th:nth-child(2),.overview-health-table td:nth-child(2) { min-inline-size: 8rem; }
+.overview-health-table th:nth-child(3),.overview-health-table td:nth-child(3),
+.overview-health-table th:nth-child(4),.overview-health-table td:nth-child(4) { min-inline-size: 8.5rem; }
 .overview-table td details { min-inline-size: 8rem; }
 .source-exception { color: var(--attention); font-size: .82rem; overflow-wrap: anywhere; }
 .overview-source-block + .overview-source-block { margin-block-start: 1.2rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }

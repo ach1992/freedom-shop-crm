@@ -100,7 +100,7 @@ function growthOwnerOverviewHealth(array $rows,string $command,bool $expanded=fa
     $review=in_array($command,['review','review_status'],true);
     $maintenance=in_array($command,['refresh','review'],true);
     $statusCommand=$review?'review_status':'status';
-    $html='<div class="table-wrap overview-table" tabindex="0" role="region" aria-label="Source evidence table"><table><thead><tr><th scope="col">Instance</th><th scope="col">Retained evidence</th><th scope="col">Source cutoff</th>'.
+    $html='<div class="table-wrap overview-table overview-health-table" tabindex="0" role="region" aria-label="Source evidence table"><table><thead><tr><th scope="col">Instance</th><th scope="col">Retained evidence</th><th scope="col">Source cutoff</th>'.
         '<th scope="col">Last attempt</th>'.($expanded?'<th scope="col">Last successful publication</th>':'').($maintenance?'<th scope="col">Action result</th>':'').
         '<th scope="col">Details</th></tr></thead><tbody>';
     foreach ($rows as $key=>$row) {
