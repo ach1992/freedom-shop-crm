@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const [modulePath,base]=process.argv.slice(2);
+const [modulePath,base,mode]=process.argv.slice(2);
 const {chromium}=require(modulePath);
 (async()=>{
   const browser=await chromium.launch({headless:true});
@@ -85,9 +85,11 @@ const {chromium}=require(modulePath);
     await page.locator('.customer-lookup').getByRole('button',{name:'Open profile'}).click();
     await page.getByRole('heading',{name:'Customer #1001',exact:true}).waitFor();
     assert.ok((await read()).instances.fixture.found);
+    if(mode==='populated') assert.equal((await read()).instances.fixture.customer.retained_positive_service_net_toman,373456);
     await page.getByRole('button',{name:'Switch to dark appearance'}).click();
     await check('customer-profile-dark',1440);
     await check('customer-profile-mobile-dark',390);
+    assert.ok(await page.locator('.customer-section-tabs').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
     const sections=[
       ['History','Retained service history'],['Orders','Local subscription orders'],['Payments','Payment records'],
       ['Operations','Native service operations'],['Campaigns','Retained campaign delivery'],['Attributions','Retained attributions'],
@@ -100,6 +102,11 @@ const {chromium}=require(modulePath);
       assert.equal(data.query.customer_id,1001);
       assert.ok(data.instances.fixture.found);
       if(data.instances.fixture.page?.rows.length) assert.equal(await page.locator('.customer-history-table tbody tr').count(),data.instances.fixture.page.rows.length);
+      if(mode==='populated'&&section==='History') {
+        assert.equal(data.instances.fixture.page.rows.length,2);
+        assert.match(await page.locator('.customer-history-table').innerText(),/123,456/);
+      }
+      if(mode==='populated'&&section==='Orders') assert.match(await page.locator('.customer-history-table').innerText(),/Valid locally/);
       await check('customer-'+section.toLowerCase()+'-mobile',390);
       await check('customer-'+section.toLowerCase()+'-desktop',1440);
     }

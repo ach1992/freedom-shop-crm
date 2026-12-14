@@ -363,7 +363,7 @@ textarea.plain-text { font-family: inherit; }
 .customer-lookup-form label:nth-of-type(2) { flex-grow: 2; }
 .customer-lookup-form button { gap: .4rem; }
 .customer-filters>p { font-size: .86rem; }
-.customer-filters .field-grid { gap: .65rem .75rem; margin-block: .6rem; }
+.customer-filters .field-grid { gap: .6rem .75rem; margin-block: .55rem; align-items: end; }
 .customer-filters .field-grid>.field:first-child:last-child { grid-column: 1/-1; }
 .customer-filters label { font-size: .85rem; }
 .customer-filters .customer-list-filter { margin-block: .65rem; }
@@ -394,6 +394,7 @@ textarea.plain-text { font-family: inherit; }
 .customer-profile-state>small:first-child { display: block; margin-block-end: .3rem; }
 .customer-unit { font-size: .82rem; font-weight: 500; letter-spacing: normal; }
 .customer-kpis .overview-kpi { min-block-size: 7rem; }
+.customer-kpis .overview-number>.muted { font-size: 1.12rem; line-height: 1.3; letter-spacing: normal; }
 .customer-section-tabs { gap: .2rem; }
 .customer-facts { margin-block: .9rem; align-items: baseline; }
 .customer-facts dd { font-weight: 550; }
@@ -419,4 +420,10 @@ textarea.plain-text { font-family: inherit; }
   .customer-lookup-form button { inline-size: 100%; }
   .customer-filters .field-grid { grid-template-columns: minmax(0,1fr); }
   .customer-profile-state { text-align: start; }
+  .customer-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; }
+  .customer-kpis .overview-kpi { padding: .75rem; min-block-size: 0; }
+  .customer-kpis .overview-kpi-label { gap: .25rem; }
+  .customer-kpis .overview-kpi-label .owner-icon { inline-size: 15px; block-size: 15px; }
+  .customer-kpis .overview-number { font-size: 1.2rem; }
+  .customer-kpis .overview-number>.muted { font-size: .9rem; }
 }

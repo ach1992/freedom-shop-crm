@@ -289,6 +289,7 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             return json.loads(unescape(match.group(1))),body
         from qualify_owner_customers import qualify_customer_views
         qualify_customer_views(web,cookie,token,api_request,cfg,save)
+        customers_route=dict(view="customers",command="customers")
         now=int(time.time())
         analytics_query=dict(dataset="purchase_events",mode="aggregate",start=now-30*86400,end_exclusive=now+1,
                              group_by=["route"],metrics=["positive_events","net_toman"])

@@ -233,6 +233,8 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
             return dict(operation="registry",action="preview",kind="proposal",
                 record_id="owner-fixture-"+uuid.uuid4().hex,operation_id=uuid.uuid4().hex,change="upsert",
                 record=dict(behaviors=["single"],min_elapsed_days_exclusive=1700,max_elapsed_days_inclusive=1701))
+        from qualify_owner_customers import seed_customer_browser_history
+        seed_customer_browser_history(sql)
         before=(source_digest(),peer_digest())
         for cmd in ("refresh","review"):
             assert ok(request(cmd,"fixture",method="POST"))["instances"]["fixture"][cmd]=="success"
@@ -247,9 +249,9 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         headers,_=web(route,dict(web_action="login",csrf=csrf(body),username="fixture-owner",password="synthetic-owner-password"),cookie,status=303)
         cookie=headers["Set-Cookie"].split(";",1)[0]
         token=csrf(web(route,cookie=cookie)[1])
-        qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)))
+        qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)),populated=True)
         qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
-        qualify_customer_browser(work,env,app)
+        qualify_customer_browser(work,env,app,populated=True)
         assert before==(source_digest(),peer_digest())
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
         print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)

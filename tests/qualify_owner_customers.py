@@ -4,6 +4,19 @@ from html import unescape
 import json
 import re
 import os
+import time
+from native_fixture import optional_insert_fields
+
+
+def seed_customer_browser_history(sql):
+    """Populate only the fresh disposable coordination fixture, before the
+    read-only qualification digest. Use supported retained legacy evidence."""
+    now=int(time.time())-3600
+    for index,age,amount in ((1,40,250000),(2,12,123456)):
+        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state,volume,day,payid,description) VALUES('owner-customer-history-{index}',1001,'BUY_SUB',7,2,{amount},{now-age*86400},'approved',0,0,'fixture','fixture')")
+    oc,ov=optional_insert_fields(sql,"orders_list",transid="'fixture'")
+    sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES(1001,'owner-customer-order',7,2,'fixture',{now+20*86400},'fixture',123456,1,'{now}'{ov})")
+    print("OWNER_CUSTOMER_POPULATED_FIXTURE two retained purchases and one local order",flush=True)
 
 
 def read_result(body):
@@ -12,7 +25,7 @@ def read_result(body):
     return json.loads(unescape(m.group(1)))
 
 
-def qualify_customer_views(web,cookie,token,api_request,cfg,save):
+def qualify_customer_views(web,cookie,token,api_request,cfg,save,populated=False):
     route=dict(view="customers",command="customers")
     base=dict(web_action="run_workspace",form_complete="1",csrf=token,instance="fixture")
     def run(fields,route=route):
@@ -74,6 +87,15 @@ def qualify_customer_views(web,cookie,token,api_request,cfg,save):
         assert a.get("page")==b.get("page"),(section,a.get("page"),b.get("page"))
         assert heading in got and 'class="result-panel"' not in got
         assert result["peer_identity"]["coverage_complete"] is False
+        if populated:
+            assert a["customer"]["retained_positive_service_net_toman"]==373456
+            if section=="history":
+                assert a["page"]["rows"][0]["net_toman"]==123456 and a["page"]["next_offset"]==1
+                assert "123,456" in got and "Next page" in got
+            if section=="orders":
+                assert a["page"]["rows"][0]["locally_valid"]==1 and "Valid locally" in got
+            if section=="payments":
+                assert a["page"]["rows"][0]["requested_toman"]==123456 and "123,456" in got
     missing=web(dict(profile_route,customer_id="9223372036854775807",section="profile"),cookie=cookie)[1]
     assert read_result(missing)["instances"]["fixture"]["found"] is False and "Customer not found" in missing
     denied=web(dict(profile_route,instance="peer",section="profile"),cookie=cookie)[1]
@@ -101,9 +123,9 @@ def qualify_customer_views(web,cookie,token,api_request,cfg,save):
     print("OWNER_CUSTOMERS_PASS actual scoped FPM/API parity, nine views, filter/offset restoration, empty/unknown/partial evidence and authorization",flush=True)
 
 
-def qualify_customer_browser(work,env,app):
+def qualify_customer_browser(work,env,app,populated=False):
     runtime=os.environ.get("CRM_BROWSER_RUNTIME")
     if not runtime:return
     from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
     with owner_browser_bridge(work,env,app) as base:
-        run_browser_fixture(runtime,"owner_customers_browser.cjs",base)
+        run_browser_fixture(runtime,"owner_customers_browser.cjs",base,"populated" if populated else "ordinary")
