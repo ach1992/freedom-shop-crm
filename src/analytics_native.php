@@ -6,10 +6,13 @@ require_once __DIR__.'/decision_native.php';
 function growthAnalyticsInit(array $q): array {
     $d=growthAnalyticsDatasets()[$q['dataset']];
     $operational=$d['source']==='retained_operational_records';
-    $profileFields=array_intersect_key(growthAnalyticsProfileFields(),array_flip(
-        array_merge($q['fields']??[],$q['group_by']??[],array_keys($q['filters']),array_keys($q['ranges']))));
+    $selected=array_fill_keys(array_merge($q['fields']??[],$q['group_by']??[],array_keys($q['filters']),array_keys($q['ranges'])),true);
+    $profileFields=array_intersect_key(growthAnalyticsProfileFields(),$selected);
+    $factFields=array_diff_key($d['fields'],array_flip(['year','month','iso_week','day','iso_weekday','hour']));
+    foreach (array_keys($factFields) as $field)
+        if (str_starts_with($field,'native_')&&!isset($selected[$field])) unset($factFields[$field]);
     $s=['profile_fields'=>$profileFields,'profiles'=>[],'query'=>$q,'timezone'=>new DateTimeZone($q['timezone']),'operational'=>$operational,
-        'fact_fields'=>array_diff_key($d['fields'],array_flip(['year','month','iso_week','day','iso_weekday','hour'])),
+        'fact_fields'=>$factFields,
         'projection'=>growthAnalyticsProjection($q),'details_materialized'=>0,
         'filter_lookup'=>array_map(static fn($values)=>array_fill_keys(array_map('growthJson',$values),true),$q['filters']),
         'calendar_fields'=>array_values(array_intersect(['year','month','iso_week','day','iso_weekday','hour'],
@@ -363,6 +366,7 @@ function growthAnalyticsFinish(array &$s): array {
     }
     $semantics=growthAnalyticsSemantics($q);
     hash_update($s['hash'],growthJson($comparison===null?[$semantics,$c,$total,$s['matched']]:[$semantics,$c,$total,$s['matched'],$comparison]));
+    if (isset($s['native_evidence_support'])) hash_update($s['hash'],growthJson($s['native_evidence_support']));
     $digest=hash_final($s['hash']);
     $expected=$q['expected_result_sha256']??null;
     $returned=count($s['rows']);$next=$q['offset']<$total?$q['offset']+$returned:$total;
@@ -377,5 +381,6 @@ function growthAnalyticsFinish(array &$s): array {
         'ordering'=>$comparison!==null&&$comparison['rank_by']!==null?'descending_absolute_change_then_dimension_key':($q['mode']==='aggregate'?'canonical_dimension_json_key':($s['operational']?'native_ascending_record_id':($q['dataset']==='purchase_events'?'native_descending_date_source_event':'customer_then_descending_observed_pair_date'))),
         'execution'=>['source_projection'=>$s['operational']?'retained_record_projection':($s['projection']['details']?'windowed_detail':'core_only'),
             'detail_facts_materialized'=>$s['details_materialized']],
-        'peak_child_memory_bytes'=>memory_get_peak_usage(true)]+($comparison===null?[]:['comparison'=>$comparison]);
+        'peak_child_memory_bytes'=>memory_get_peak_usage(true)]+($comparison===null?[]:['comparison'=>$comparison])+
+        (isset($s['native_evidence_support'])?['native_evidence_support'=>$s['native_evidence_support']]:[]);
 }

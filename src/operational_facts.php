@@ -141,7 +141,7 @@ function growthOperationalProviderSql(string $column='a.provider'): string {
 // Fixed source projections, one retained row per native identity. No
 // caller SQL, provider text, quote payload, credentials or mutable rule
 // terms. Preserve dangling references and current-owner evidence separately.
-function growthOperationalFactQuery(string $dataset,int $now): string {
+function growthOperationalFactQuery(string $dataset,int $now,bool $nativeEvidence=false): string {
     $route=growthOperationalInvoiceRouteSql();
     $invoiceState=growthOperationalStageSql('p.state',GROWTH_OPERATIONAL_INVOICE_STATES);
     $paymentStage=growthOperationalStageSql('a.stage',GROWTH_OPERATIONAL_PAYMENT_STAGES,true);
@@ -157,6 +157,13 @@ function growthOperationalFactQuery(string $dataset,int $now): string {
     $serviceRoute="CASE WHEN o.command_kind IN ('automatic_renewal','automatic_renewal_refusal') AND o.kind='RENEW' THEN 'auto'
         WHEN o.kind='BUY' THEN 'buy' WHEN o.kind='RENEW' THEN 'renew'
         WHEN o.kind='ADD_VOLUME' THEN 'volume' WHEN o.kind='ADD_TIME' THEN 'time' ELSE 'other' END";
+    $paymentFrom=$nativeEvidence&&$dataset==='payment_attempts'?
+        growthNativeEvidenceFrom('payments'):'payment_attempts a JOIN pays p ON p.id=a.pay_row_id LEFT JOIN users u ON u.userid=p.user_id';
+    $paymentEvidence=$nativeEvidence&&$dataset==='payment_attempts'?','.growthNativeEvidenceSelect('payments').' _native_evidence':'';
+    $paymentWhere=$nativeEvidence&&$dataset==='payment_attempts'?' WHERE a.id IS NOT NULL':'';
+    $serviceFrom=$nativeEvidence&&$dataset==='service_operations'?
+        growthNativeEvidenceFrom('operations'):'service_operations o LEFT JOIN users u ON u.id=o.user_row_id AND u.userid=o.userid';
+    $serviceEvidence=$nativeEvidence&&$dataset==='service_operations'?','.growthNativeEvidenceSelect('operations').' _native_evidence':'';
     return match($dataset) {
         'checkout_intents'=>"SELECT p.id event_id,p.user_id customer_id,p.request_date request_at,
             $route route,$invoiceState stage,p.plan_id,p.server_id,p.checkout_operation_id operation_id,
@@ -180,15 +187,14 @@ function growthOperationalFactQuery(string $dataset,int $now): string {
             IF(a.service_operation_id IS NOT NULL,1,0) linked_operation,
             $linkedInvoiceStage invoice_stage,$serviceStage linked_service_stage,$funding funding_result,
             CASE WHEN o.id IS NULL THEN NULL ELSE IF(o.userid=p.user_id,1,0) END operation_uid_matches,
-            FLOOR(UNIX_TIMESTAMP(a.updated_at)) record_updated_at
-            FROM payment_attempts a JOIN pays p ON p.id=a.pay_row_id
-            LEFT JOIN users u ON u.userid=p.user_id
-            LEFT JOIN service_operations o ON o.id=a.service_operation_id ORDER BY a.id",
+            FLOOR(UNIX_TIMESTAMP(a.updated_at)) record_updated_at$paymentEvidence
+            FROM $paymentFrom
+            LEFT JOIN service_operations o ON o.id=a.service_operation_id$paymentWhere ORDER BY a.id",
         'service_operations'=>"SELECT o.id event_id,o.userid customer_id,FLOOR(UNIX_TIMESTAMP(o.created_at)) request_at,
             $serviceRoute route,o.command_kind source_kind,
             ".growthOperationalStageSql('o.stage',GROWTH_OPERATIONAL_SERVICE_STAGES)." stage,p.id pay_row_id,
             p.plan_id,o.target_server_id server_id,
-            IF(u.id IS NULL,0,1) current_owner_matches,
+            IF(u.id=o.user_row_id,1,0) current_owner_matches,
             IF($service,1,0) nonterminal_service,
             IF(o.debit_entry_id IS NOT NULL,1,0) debit_reference,
             IF(o.refund_entry_id IS NOT NULL,1,0) refund_reference,
@@ -200,8 +206,8 @@ function growthOperationalFactQuery(string $dataset,int $now): string {
             $linkedInvoiceStage invoice_stage,o.attempt_count attempt_count,
             FLOOR(UNIX_TIMESTAMP(o.updated_at)) record_updated_at,
             FLOOR(UNIX_TIMESTAMP(o.resolved_at)) resolved_at,
-            ".growthOperationalStageSql('o.resolution_kind',['closed','refunded'],true)." resolution_kind
-            FROM service_operations o LEFT JOIN users u ON u.id=o.user_row_id AND u.userid=o.userid
+            ".growthOperationalStageSql('o.resolution_kind',['closed','refunded'],true)." resolution_kind$serviceEvidence
+            FROM $serviceFrom
             LEFT JOIN pays p ON p.checkout_operation_id=o.id
             WHERE BINARY o.command_kind IN ('checkout','automatic_renewal','automatic_renewal_refusal') ORDER BY o.id",
         'promotion_redemptions'=>"SELECT r.id event_id,r.userid customer_id,FLOOR(UNIX_TIMESTAMP(r.held_at)) request_at,
@@ -213,4 +219,47 @@ function growthOperationalFactQuery(string $dataset,int $now): string {
             FROM discount_redemptions r LEFT JOIN users u ON u.userid=r.userid ORDER BY r.id",
         default=>throw new RuntimeException('analytics_operational_dataset_unsupported')
     };
+}
+
+/** Typed projections of source-owned proof, distinct from recorded stages.
+ * Keep a single public vocabulary for Customer detail and Analytics.
+ * Tri-state facts use 1/0/null so they can be grouped without treating
+ * unavailable evidence as a negative. Event clocks are never update times. */
+function growthOperationalEvidenceFields(string $kind): array {
+    $flag=['type'=>'integer','minimum'=>0,'maximum'=>1,'nullable'=>true];
+    $num=['type'=>'integer','minimum'=>0,'format'=>'int64','nullable'=>true];
+    $clock=$num+['description'=>'Original evidenced epoch seconds; null when the event or clock is unknown.'];
+    $micros=$num+['description'=>'Exact evidenced UTC epoch microseconds; null when unknown.'];
+    $str=['type'=>'string','nullable'=>true];
+    $out=['native_evidence_support'=>['type'=>'string','enum'=>['supported','unsupported'],
+        'description'=>'Installed Native proof contract, not proof that this row is qualified.']];
+    if ($kind==='orders') return $out+[
+        'native_auto_renew'=>$flag+['description'=>'Current local consent on this order reference, not provider eligibility or a renewal event.'],
+        'native_consent_since_us'=>$micros,'native_consent_start_known'=>$flag+['description'=>'1: exact recorded enable instant; 0: at most a retained lower-bound observation.'],
+    ];
+    $lifecycle=match($kind) {'payments'=>'payment_lifecycle','operations'=>'service_lifecycle',default=>null};
+    if ($lifecycle===null) return [];
+    $v=growthApiAudienceLifecycleVocabulary()[$lifecycle];
+    foreach ($v['current'] as $name)
+        $out['native_current_'.$name]=$flag+['description'=>'Native qualified current '.$name.' fact, distinct from historical events.'];
+    foreach ($v['event'] as $name) {
+        $out['native_event_'.$name]=$flag+['description'=>'Native evidenced '.$name.' event; may exist without a reliable original clock.'];
+        $out['native_event_'.$name.'_at']=$clock;
+    }
+    if ($kind==='payments') return $out+[
+        'native_payment_method'=>$str+['description'=>'Original pinned method, not current configuration.'],
+        'native_payment_network'=>$str,
+        'native_payment_network_known'=>$flag+['description'=>'0: unobserved incoming network; 1 with null network: known absence.'],
+    ];
+    return $out+[
+        'native_order_id'=>$num,'native_original_plan_id'=>$num,
+        'native_funded_toman'=>$num,'native_refunded_toman'=>$num,'native_retained_toman'=>$num,
+        'native_successful_at_us'=>$micros,
+        'native_subject_observed_at_us'=>$micros,'native_subject_admitted_at_us'=>$micros,
+        'native_subject_ended'=>$flag,'native_subject_time_unlimited'=>$flag,'native_subject_volume_unlimited'=>$flag,
+        'native_subject_remaining_seconds'=>$num,'native_subject_remaining_bytes'=>$num,
+        'native_subject_time_ratio_remaining'=>$num,'native_subject_time_ratio_total'=>$num,
+        'native_subject_volume_ratio_remaining'=>$num,'native_subject_volume_ratio_total'=>$num,
+        'native_subject_auto_renew'=>$flag,'native_subject_consent_since_us'=>$micros,'native_subject_consent_start_known'=>$flag,
+    ];
 }

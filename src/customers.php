@@ -217,26 +217,37 @@ function growthCustomerPage(mysqli $db,string $query,int $id,array $options): ar
         'next_offset'=>$more?growthAdd($offset,$n):null,'rows'=>array_map(fn($r)=>growthCustomerSectionRow($options['section'],$r),$rows)];
 }
 
-function growthCustomerSource(array $instance,string &$stage,string $command,array $options,?array &$selection=null): array {
+function growthCustomerSource(array $instance,string &$stage,string $command,array $options,?array &$selection=null,bool $nativeDetail=false): array {
     $stage='source_connect';$db=growthConnect($instance['source']);
     try {
         $stage='source_snapshot';$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         $db->query("SET SESSION optimizer_switch='derived_merge=off,split_materialized=off'");
         $db->query('SET SESSION max_statement_time='.($instance['lifecycle_timeout_seconds']??20));
         $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT);
-        $meta=growthOne($db,'SELECT UNIX_TIMESTAMP() cutoff,@@session.time_zone session_time_zone,VERSION() server_version');
+        $meta=growthOne($db,"SELECT UNIX_TIMESTAMP() cutoff,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)) cutoff_us,@@session.time_zone session_time_zone,VERSION() server_version");
         $cutoff=growthUInt($meta['cutoff']);$stage='compile_customers';
         $root=realpath($instance['native_root']);if ($root===false) throw new RuntimeException('native_source_unavailable');
         $bundle=growthBundle('generate_lifecycle_review_sql.php',$root,$cutoff,$command==='customer'?'customer_detail':'customers');$queries=$bundle['queries'];
         if (array_keys($queries)!==['customer_profiles',...GROWTH_CUSTOMER_SECTIONS]||substr_count($queries['customer_profiles'],'/*CUSTOMER_WHERE*/')!==1||substr_count($queries['customer_profiles'],'/*CUSTOMER_ORDER*/')!==1)
             throw new RuntimeException('customer_query_contract_mismatch');
-        $native=growthNativeIdentity([$bundle],$root);
+        $bundles=[$bundle];
         $used=['customer_profiles'=>$queries['customer_profiles']];
         $detail=$command==='customer';$section=$detail?$options['section']:null;
         if ($detail) {
             $used['customer_identity']=GROWTH_CUSTOMER_IDENTITY_QUERY;
             if ($section!=='profile') $used[$section]=$queries[$section];
         }
+        $evidenceQuery=null;$evidenceEnabled=$nativeDetail&&$detail&&in_array($section,['orders','payments','operations'],true);
+        if ($evidenceEnabled) {
+            $stage='compile_native_customer_evidence';
+            require_once __DIR__.'/native_commercial_evidence.php';
+            require_once __DIR__.'/../scripts/native_query_bundle.php';
+            growthNativeEvidenceLoad();
+            $evidenceQuery=growthNativeEvidencePageQuery($section);
+            if ($evidenceQuery!==null) $used['native_evidence']=$evidenceQuery;
+            $bundles[]=['native_files'=>growthNativeIncludedFiles()];
+        }
+        $native=growthNativeIdentity($bundles,$root);
         $stage='source_schema';$schema=growthSchemaIdentity($db,$used);
         $stage='customer_inventory';$inventory=array_map('growthUInt',growthOne($db,'SELECT COUNT(*) users,COUNT(DISTINCT userid) distinct_users FROM users'));
         if ($inventory['users']!==$inventory['distinct_users']) throw new RuntimeException('source_duplicate_customer_identity');
@@ -259,6 +270,11 @@ function growthCustomerSource(array $instance,string &$stage,string $command,arr
                 } else {
                     $stage='customer_'.$section;$data['page']=growthCustomerPage($db,$queries[$section],$rowId,$options);
                     $data['section_status']='observed_retained';
+                    if ($evidenceEnabled) {
+                        $stage='customer_native_evidence';
+                        growthNativeEvidencePage($db,$section,$evidenceQuery,$privateUid,growthUInt($meta['cutoff_us']),$data['page']['rows']);
+                        $data['native_evidence_support']=$evidenceQuery===null?'unsupported':'supported';
+                    }
                 }
             }
         } else {
@@ -282,7 +298,13 @@ function growthCustomerSource(array $instance,string &$stage,string $command,arr
                 'next_offset'=>$selection===null&&$end<$matched?$end:null,'rows'=>$items]];
         }
         $stage='source_reconcile';
-        if ($native!==growthNativeIdentity([$bundle],$root)) throw new RuntimeException('native_source_changed_during_refresh');
+        if ($native!==growthNativeIdentity($bundles,$root)) throw new RuntimeException('native_source_changed_during_refresh');
+        if ($evidenceEnabled) {
+            // Include any Native-owned lazy dependencies actually used by
+            // the proof evaluator while preserving all initial identities.
+            $bundles[]=['native_files'=>growthNativeIncludedFiles()];
+            $native=growthNativeIdentity($bundles,$root);
+        }
         if ($schema!==growthSchemaIdentity($db,$used)) throw new RuntimeException('source_schema_changed_during_refresh');
         $db->commit();
         return ['private_uid'=>$privateUid,'result'=>['source_cutoff'=>$cutoff,'source'=>['source_id'=>growthSourceId($instance),
@@ -328,8 +350,17 @@ function growthCustomerRun(array $config,string $command,?string $selected,mixed
         $base=['instance'=>$key,'name'=>is_array($instance)&&is_string($instance['name']??null)?$instance['name']:$key];$stage='instance_config';
         try {
             growthValidateInstance($key,$instance,$config['analytics']);
-            $source=growthCustomerSource($instance,$stage,$command,$options);$results[$key]=$base+$source['result'];
-            if ($detail&&$source['result']['found']) $peer=growthCustomerPeers($config,$key,$source['private_uid']);
+            if ($detail&&in_array($options['section'],['orders','payments','operations'],true)) {
+                // Reuse the isolated Native reader transport for proof
+                // evaluation; no global Native functions in the parent.
+                $source=growthPurchaseChild($instance,['customer_id'=>$options['customer_id'],'customer_detail'=>$options]);
+                if (isset($source['error'])) {$ok=false;$results[$key]=$base+$source;continue;}
+                $results[$key]=$base+$source;
+                if ($source['found']) $peer=growthCustomerPeers($config,$key,$source['customer']['customer_id']);
+            } else {
+                $source=growthCustomerSource($instance,$stage,$command,$options);$results[$key]=$base+$source['result'];
+                if ($detail&&$source['result']['found']) $peer=growthCustomerPeers($config,$key,$source['private_uid']);
+            }
         }catch(Throwable $e){$ok=false;$results[$key]=$base+['error'=>growthError($e,$stage)];}
     }
     return ['format_version'=>GROWTH_FORMAT,'command'=>$command,'ok'=>$ok,'query'=>$options,'instances'=>(object)$results,

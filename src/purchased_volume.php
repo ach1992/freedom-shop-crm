@@ -245,9 +245,14 @@ function growthPurchaseChild(array $instance,array $options): array {
             return ['error'=>$error];
         }
         $result=$r['result']??null;
-        if (!is_array($result)||!is_int($result['source_cutoff']??null)||!is_bool($result['found']??null)||
-            !array_key_exists('customer_id',$result)||$result['customer_id']!==$options['customer_id']||
-            !is_array($result['periods']??null)||!is_array($result['source']??null))
+        if (!is_array($result)||!is_int($result['source_cutoff']??null)||!is_bool($result['found']??null)||!is_array($result['source']??null))
+            throw new RuntimeException('purchase_report_contract_mismatch');
+        if (isset($options['customer_detail'])) {
+            if (!array_key_exists('customer',$result)||($result['found']&&
+                (($result['customer']['customer_id']??null)!==$options['customer_id']||
+                 ($result['page']['section']??null)!==$options['customer_detail']['section'])))
+                throw new RuntimeException('customer_detail_contract');
+        } elseif (!array_key_exists('customer_id',$result)||$result['customer_id']!==$options['customer_id']||!is_array($result['periods']??null))
             throw new RuntimeException('purchase_report_contract_mismatch');
         return $result;
     } finally {fclose($stderr);}

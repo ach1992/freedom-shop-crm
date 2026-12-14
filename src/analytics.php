@@ -107,6 +107,8 @@ function growthOperationalAnalyticsDatasets(array $calendar): array {
                 'stage'=>growthApiEnum(['held','consumed','released','restored','other']),
                 'consumed_at'=>$id,'released_at'=>$id,'restored_at'=>$id,'current_uid_present'=>$current]]
     ];
+    $defs['payment_attempts']['dimensions']+=growthOperationalEvidenceFields('payments');
+    $defs['service_operations']['dimensions']+=growthOperationalEvidenceFields('operations');
     foreach ($defs as &$d) {
         $d['source']='retained_operational_records';
         $d['dimensions']=$base+$d['dimensions'];
