@@ -260,6 +260,40 @@ line",""]],
         self.assertNotIn('name="draft[edits][remaining_changed]"',r["html"])
         self.assertNotIn('name="draft[edits][schedule_changed]"',r["html"])
 
+    def test_owner_read_continuation_is_immutable_and_scoped(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $session=['owner_proof'=>'fixture','csrf'=>str_repeat('a',64)];
+        $request=growthOwnerConsoleRequest(['command'=>'customers','instance'=>'fixture','query'=>(object)[
+            'filters'=>(object)['cohorts'=>['future_سلام'],'marketing_enabled'=>false,'min_spend_toman'=>0],
+            'sort'=>'spend','direction'=>'desc','offset'=>1]]);
+        $first=growthOwnerRememberReadContext($session,'customers','customers',$request);
+        $same=growthOwnerRememberReadContext($session,'customers','customers',$request);
+        $other=growthOwnerRememberReadContext($session,'another_workspace','customers',$request);
+        $restored=growthOwnerRestoreReadContext($session,'customers','customers',$first);
+        $failures=[];
+        foreach ([[$session,'another_workspace','customers',$first],
+                   [$session,'customers','customer',$first],
+                   [['owner_proof'=>'fixture','csrf'=>str_repeat('b',64)],'customers','customers',$first],
+                   [$session,'customers','customers','invalid']] as [$scope,$view,$command,$id]) {
+            try {growthOwnerRestoreReadContext($scope,$view,$command,$id);$failures[]=false;}
+            catch(RuntimeException $e) {$failures[]=$e->getMessage();}
+        }
+        $mutation=growthOwnerConsoleRequest(['command'=>'operations','method'=>'POST','instance'=>'fixture',
+            'body'=>(object)['action'=>'prepare']]);
+        echo growthJson(['same'=>$same===$first,'other'=>$other!==$first,'size'=>count($session['read_contexts']),
+            'request'=>$request,'restored'=>$restored,'failures'=>$failures,
+            'mutation_eligible'=>growthOwnerReadContextEligible('operations',$mutation)]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
+            capture_output=True,check=True).stdout)
+        self.assertTrue(r["same"])
+        self.assertTrue(r["other"])
+        self.assertEqual(r["size"],2)
+        self.assertEqual(r["request"],r["restored"])
+        self.assertEqual(r["failures"],["owner_continuation_unavailable"]*4)
+        self.assertFalse(r["mutation_eligible"])
+
     def test_owner_response_preserves_typed_json(self):
         # The Owner presentation layer must preserve actual JSON objects
         # and lists, including empty dimension maps and technical evidence.

@@ -173,17 +173,9 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
     $route['command']=$command;
     if (is_string($request['instance']??null)&&isset($principal['instances'][$request['instance']])) $route['instance']=$request['instance'];
     if ($route['view']==='overview') return growthOwnerOverview($config,$principal,$route,$csrf,$request,$outcome,$submitted);
+    if ($route['view']==='customers') return growthOwnerCustomers($config,$principal,$route,$csrf,$request,$outcome,$submitted);
     $html='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($description).'</p></div></div>'.
         growthOwnerWorkspaceTabs($route,$title,$commands);
-    if ($command==='customer'&&isset($route['customer_id'],$route['instance'])&&$outcome===null&&$request===null&&!$submitted) {
-        try {
-            $id=growthUInt($route['customer_id']);
-            $section=$route['section']??'profile';
-            $r=growthOwnerConsoleRequest(['command'=>'customer','instance'=>$route['instance'],
-                'query'=>(object)['customer_id'=>$id,'section'=>$section]]);
-            $outcome=growthOwnerConsoleRun($config,$principal,$r)['body'];$request=$r;
-        } catch (Throwable $e) {$html.=growthOwnerNotice(growthError($e,'owner_customer')['code'],true);}
-    }
     $success=($outcome['ok']??false)===true;
     return $html.growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,$submitted,$success).
         growthOwnerWorkspaceResult($route,$csrf,$request,$outcome,$config,$principal);
@@ -294,18 +286,11 @@ function growthOwnerWorkspacePage(array $route,string $csrf,?array $request,mixe
     $html='<p class="muted">Returned '.growthOwnerEscape($page['returned']??count($page['rows'])).
         (isset($page['total'])?' of '.growthOwnerEscape($page['total']):'').'</p>';
     if (!$page['rows']) $html.='<p class="muted">No records returned in this scope.</p>';
-    elseif (($request['command']??null)==='customers'&&$instance!==null) {
-        $html.='<div class="table-wrap"><table><thead><tr><th scope="col">Customer</th><th scope="col">Cohort</th><th scope="col">Subscriptions</th><th scope="col">Retained service net (Toman)</th><th scope="col">Last paid days</th><th scope="col">Details</th></tr></thead><tbody>';
-        foreach ($page['rows'] as $row) {
-            $row=(array)$row;
-            $id=$row['customer_id']??null;
-            $html.='<tr><td>'.($id!==null?growthOwnerLink((string)$id,['view'=>'customers','command'=>'customer','instance'=>$instance,'customer_id'=>(string)$id]):'<span class="unknown">Unknown</span>').'</td>'.
-                '<td>'.growthOwnerDisplayValue($row['cohort']??null).'</td><td>'.growthOwnerDisplayValue($row['subscription_count']??null).'</td><td>'.
-                growthOwnerDisplayValue($row['retained_positive_service_net_toman']??null).'</td><td>'.growthOwnerDisplayValue($row['last_paid_days']??null).'</td>'.
-                '<td><details><summary>View record</summary>'.growthOwnerFacts($row).'</details></td></tr>';
-        }
-        $html.='</tbody></table></div>';
-    } else $html.=(($request['command']??null)==='analytics'?growthOwnerAnalyticsTable($page['rows']):null)??growthOwnerReadable($page['rows']);
+    else $html.=(($request['command']??null)==='analytics'?growthOwnerAnalyticsTable($page['rows']):null)??growthOwnerReadable($page['rows']);
+    return $html.growthOwnerWorkspacePagination($route,$csrf,$request,$page,$instance,$digest);
+}
+function growthOwnerWorkspacePagination(array $route,string $csrf,?array $request,array $page,?string $instance,?string $digest=null): string {
+    $html='';
     $next=$page['next_offset']??null;$offset=$page['offset']??null;
     if ($request!==null&&(is_int($next)&&$next>=0||is_int($offset)&&$offset>0)) {
         $method=$request['method'];
@@ -436,24 +421,6 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
             $row=(array)$record;
             $html.='<div class="result-instance"><h3>'.growthOwnerEscape($row['name']??$instance).' <small class="muted">'.growthOwnerEscape($instance).'</small></h3>';
             if (isset($row['error'])&&$row['error']!==null) $html.=growthOwnerNotice(growthOwnerError($row),true);
-            if ($command==='customer'&&isset($row['customer'])) {
-                $customer=(array)$row['customer'];$id=$customer['customer_id']??null;
-                if ($id!==null) {
-                    $html.='<div class="profile-summary"><h3>Customer '.growthOwnerEscape($id).'</h3><div class="overview-metrics">';
-                    foreach (['cohort'=>'Cohort','subscription_count'=>'Subscriptions',
-                        'retained_positive_service_net_toman'=>'Retained service net (Toman)','wallet_toman'=>'Wallet (Toman)',
-                        'last_paid_days'=>'Last paid days','marketing_preference'=>'Marketing preference'] as $metric=>$label)
-                        $html.='<div><small>'.growthOwnerEscape($label).'</small><strong>'.growthOwnerDisplayValue($customer[$metric]??null).'</strong></div>';
-                    $html.='</div><div class="workspace-tabs" aria-label="Customer sections">';
-                    foreach (['profile',...GROWTH_CUSTOMER_SECTIONS] as $section) {
-                        $current='profile';
-                        if (is_string($request['params']['query']??null)) $current=(growthOwnerConsoleObject($request['params']['query'])->section??'history');
-                        $target=['view'=>'customers','command'=>'customer','instance'=>(string)$instance,'customer_id'=>(string)$id,'section'=>$section];
-                        $html.='<a'.($current===$section?' aria-current="page"':'').' href="'.growthOwnerEscape(growthOwnerHref($target)).'">'.growthOwnerEscape(growthOwnerLabel($section)).'</a>';
-                    }
-                    $html.='</div></div>';
-                }
-            }
             $pageOwner=match($command) {'analytics'=>'analytics','decision_intelligence'=>'decision',default=>null};
             if ($pageOwner!==null&&isset($row[$pageOwner])) {
                 $data=(array)$row[$pageOwner];

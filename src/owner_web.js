@@ -68,6 +68,35 @@
         repeat.querySelector(':scope > [data-repeat-add]')?.focus();
       }
     });
+    // Friendly common choices progressively enhance the existing exact
+    // one-value-per-line input. No customer state is stored in the browser.
+    for (const filter of document.querySelectorAll('[data-list-filter]')) {
+      const picker = filter.querySelector('[data-list-picker]');
+      const select = filter.querySelector('[data-list-choice]');
+      const editor = filter.querySelector('[data-list-editor]');
+      const values = filter.querySelector('[data-list-values]');
+      const empty = filter.querySelector('[data-list-empty]');
+      const options = [...select.options];
+      const custom = options.findIndex(option => option.dataset.listMode === 'custom');
+      const sync = () => {
+        const match = options.findIndex(option => !option.dataset.listMode && option.value === values.value);
+        select.selectedIndex = empty.checked ? custom : values.value === '' ? 0 : match < 0 ? custom : match;
+        editor.hidden = select.selectedIndex !== custom;
+      };
+      picker.hidden = false;
+      sync();
+      select.addEventListener('change', () => {
+        if (select.selectedIndex === custom) {
+          editor.hidden = false;
+          values.focus();
+        } else {
+          values.value = select.value;
+          empty.checked = false;
+          editor.hidden = true;
+        }
+      });
+      window.addEventListener('pageshow', sync);
+    }
     for (const form of document.querySelectorAll('[data-pending-form]')) {
       const status = form.querySelector('[data-pending-status]');
       form.addEventListener('submit', () => {

@@ -36,15 +36,37 @@ try {
                 growthOwnerSignOut($_POST['csrf']??null);
                 header('Location: owner.php',true,303);exit;
             }
-            session_write_close();
             if (in_array($action,['run_guided','run_workspace'],true)) $submitted=$_POST;
-            [$request,$outcome]=growthOwnerWebAction($config,$principal,$route,$_POST);
+            $prepared=null;
+            if ($route['view']==='customers'&&growthOwnerWorkspaceCommand($route)==='customers'&&
+                in_array($action,['run_workspace','run_request'],true)) {
+                unset($route['return_context']);
+                $prepared=growthOwnerWebRequest($route,$_POST);
+                if ($prepared!==null&&growthOwnerReadContextEligible('customers',$prepared)) {
+                    // Save the exact read request while this login's session
+                    // is locked; release it before any database/source work.
+                    $route['return_context']=growthOwnerRememberReadContext($_SESSION,'customers','customers',$prepared);
+                }
+            }
+            if (!session_write_close()) throw new RuntimeException('owner_session_unavailable');
+            [$request,$outcome]=growthOwnerWebAction($config,$principal,$route,$_POST,$prepared);
         } catch (Throwable $e) {
             $error=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_request')['code'];
             if ($error==='owner_csrf_invalid') http_response_code(403);
             elseif ($error==='authentication_required') http_response_code(401);
             $message=growthOwnerNotice($error,true);
             if (($_POST['web_action']??null)==='run_request') $request=growthOwnerConsoleFormState($_POST);
+        }
+    }
+    if ($method==='GET'&&$principal!==null&&$route['view']==='customers'&&
+        growthOwnerWorkspaceCommand($route)==='customers'&&isset($route['return_context'])) {
+        try {
+            $request=growthOwnerRestoreReadContext($_SESSION,'customers','customers',$route['return_context']);
+            if (!session_write_close()) throw new RuntimeException('owner_session_unavailable');
+            $outcome=growthOwnerConsoleRun($config,$principal,$request)['body'];
+        } catch (Throwable $e) {
+            $error=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_request')['code'];
+            $message=growthOwnerNotice($error,true);
         }
     }
     if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
