@@ -15,7 +15,7 @@ from native_fixture import optional_insert_fields
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def qualify(native, durable_only=False):
+def qualify(native, durable_only=False, owner_browser_only=False):
     native = pathlib.Path(native).resolve()
     assert (native / "tools/database_fixture.py").is_file()
     sys.path.insert(0, str(native / "tools"))
@@ -92,6 +92,10 @@ def qualify(native, durable_only=False):
         assert schema_digest(other)==initial
         peer=installation("native-peer",other)
         payload["crm"]["instances"]["peer"]=dict(name="Peer fixture",native_root=str(peer),source=connection(other))
+        if owner_browser_only:
+            from qualify_owner_browser import qualify_focused_owner_browsers
+            qualify_focused_owner_browsers(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other))
+            return
         if not durable_only:
             qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result)
             print("P12_NATIVE_CAPABILITIES_PASS")
@@ -101,4 +105,4 @@ def qualify(native, durable_only=False):
 
 
 if __name__ == "__main__":
-    qualify(sys.argv[1], "--durable-only" in sys.argv[2:])
+    qualify(sys.argv[1], "--durable-only" in sys.argv[2:], "--owner-browser-only" in sys.argv[2:])
