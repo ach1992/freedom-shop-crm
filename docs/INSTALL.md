@@ -206,9 +206,9 @@ The installation-local config/.crm-runtime directory is private and must be excl
 
 For an exact trusted reviewed Git revision, use the shared committed runtime allowlist:
 
-    python3 scripts/build_release.py --version v0.1.0 --revision HEAD --output /tmp/crm-release-build
+    TZ=UTC python3 scripts/build_release.py --version v0.3.0 --revision HEAD --output /tmp/crm-release-build
 
-The version above is illustrative. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Building assets does not establish public release identity or installed-host verification.
+The version above is illustrative. Use UTC for reproducible Git ZIP timestamps across hosts. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Building assets does not establish public release identity or installed-host verification.
 
 ### Installed identity and Stable discovery
 
@@ -312,8 +312,8 @@ Routine activation currently requires byte-compatible stable admission and
 control entrypoints; an incompatible boundary transition must be qualified
 separately, not bypassed or assumed to work. The workflow has been exercised
 against synthetic official release identities on disposable databases and
-PHP-FPM, and an [actual public-to-public update](https://github.com/ach1992/freedom-shop-crm/issues/5#issuecomment-7683449235)
-has passed on representative isolated hosting. Each deployed installation
+PHP-FPM. [Actual public-to-public updates, including additive CRM migration
+and backup restore](https://github.com/ach1992/freedom-shop-crm/issues/3#combined-delivery--complete) have passed on representative isolated hosting. Each deployed installation
 requires its own authorized adoption and serving verification. A pre-gate legacy installation requires the one-time local bootstrap below.
 It is not a routine updater or an HTTP/remote installation action.
 
