@@ -95,6 +95,65 @@ def qualify_commercial_contracts(request, cli, native, source_digest, peer_diges
     print("COMMERCIAL_CONTRACTS_PASS "+json.dumps({"conditions":conditions["support"],"payment":payment["support"],"lifecycle":lifecycle["support"]}),flush=True)
 
 
+def qualify_subject_quotes(request, sql, source_digest, peer_digest, native):
+    if not (native/"src/Finance/CommercialConditions.php").exists():
+        return
+    from provider_storage_fixture import connection, identity
+    before=(source_digest(),peer_digest())
+    now=int(time.time())
+    seq={t:int(sql(f"SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{t}'")) for t in ("orders_list","service_effects")}
+    order_a,order_b=seq["orders_list"],seq["orders_list"]+1
+    url="https://fixture.invalid"
+    try:
+        sql(connection(2,2,url))
+        for i,oid in enumerate((order_a,order_b)):
+            name=f"n2-subject-{i}"
+            consent="'on'" if i==0 else "'off'"
+            since=str((now-7200)*1000000+123456) if i==0 else "NULL"
+            sql(f"""INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,autoRenew,auto_renew_since_us,auto_renew_start_known)
+                VALUES({oid},1001,'synthetic',7,2,'{name}','fixture-uuid-{i}',{now+86400},'[]',100,1,'{now}',{consent},{since},1)""")
+            eid=seq["service_effects"]+i
+            sql(identity(eid,oid,2,url,700+i,"2026-10-26T05:00:00.123456Z",name,"achbot:v1:"+f"{eid:032x}",
+                dict(group_ids=[1],data_limit=2147483648,expire=now+86400,status="active")))
+        fixture=(source_digest(),peer_digest())
+        scenario={"mode":"campaign","terms":{"title":"Synthetic exact subject","type":"percent","amount":70,
+            "priority":100,"remaining":100,"limit":1,"config":{"routes":["renew"],"stack":True,
+            "subject_conditions":{"kind":"subject_auto_renew","value":True}}},
+            "prospective_group":{"kind":"users","ids":[1001]}}
+        cases=[{"route":"renew","order_id":oid,"customer_id":1001,"payment":{"method":"wallet","network":None}} for oid in (order_a,order_b)]
+        def quote():
+            got=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body={"requests":cases,"view":"rows","scenario":scenario})
+            assert got["ok"],got
+            return got["quote"]["page"]["rows"]
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"]==30 and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+        scenario["terms"]["config"]["subject_conditions"]={"kind":"subject_continuous","operator":"at_least","value":3600}
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"]==30 and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+        for leaf in ({"kind":"subject_remaining_time","operator":"at_most","value":86400},
+                     {"kind":"subject_remaining_volume","operator":"at_least","value":1},
+                     {"kind":"subject_before_end","value":True,"negated":True},
+                     {"kind":"subject_volume_percent","operator":"at_most","value":25}):
+            scenario["terms"]["config"]["subject_conditions"]=leaf
+            rows=quote()
+            assert all(r["prospective"]["final_price_toman"] is None and r["prospective"]["conditional_price_toman"] is not None for r in rows),rows
+        customer=request("customer","fixture",auth=READ_TOKEN,extra_query={"query":json.dumps({"customer_id":1001,"section":"orders","limit":100})})
+        assert customer["ok"],customer
+        records={r["order_id"]:r for r in customer["instances"]["fixture"]["page"]["rows"]}
+        assert records[order_a]["native_auto_renew"]==1 and records[order_b]["native_auto_renew"]==0,records
+        assert records[order_a]["native_consent_since_us"]==(now-7200)*1000000+123456 and records[order_a]["native_consent_start_known"]==1,records
+        assert (source_digest(),peer_digest())==fixture,"subject quote read mutated source"
+        sql(f"UPDATE orders_list SET auto_renew_start_known=0 WHERE id={order_a}")
+        scenario["terms"]["config"]["subject_conditions"]={"kind":"subject_continuous","operator":"at_least","value":10800}
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"] is None and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+    finally:
+        sql(f"DELETE FROM orders_list WHERE id IN ({order_a},{order_b}); DELETE FROM service_effects WHERE id IN ({seq['service_effects']},{seq['service_effects']+1}); UPDATE server_config SET provider_instance_key=REPEAT('a',32),password='fixture-key' WHERE id=2;")
+        sql("; ".join(f"ALTER TABLE {table} AUTO_INCREMENT={n}" for table,n in seq.items()))
+    assert (source_digest(),peer_digest())==before,"subject fixture cleanup changed unrelated state"
+    print("PASS N2 exact order identity: independent consent, exact clock, lower-bound unknown, remaining allowance/percent/before-end unknown without live provider observation, no writes",flush=True)
+
+
 def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result, commercial_contracts_only=False):
     app = work / "coord-api"
     app.mkdir()
@@ -150,6 +209,7 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
                            auth=auth, status=status, body=query)
         qualify_commercial_contracts(request,cli,pathlib.Path(payload["native"]),source_digest,peer_digest,
             lambda: (policy_state(),sql("SELECT COUNT(*) FROM growth_operation","growth_coord_fixture")))
+        qualify_subject_quotes(request,sql,source_digest,peer_digest,pathlib.Path(payload["native"]))
         if commercial_contracts_only: return
         prepare = {"operation": "prepare", "mode": "segment"}
         before = source_digest()

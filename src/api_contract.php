@@ -273,6 +273,10 @@ function growthApiCommands(): array {
     foreach (['analytics','commercial_quote','audience_preview'] as $read)
         $commands[$read]+=['alternate_methods'=>['POST'],
             'post_body'=>'The identical query object, using read authorization. No URL query parameter.'];
+    $commands['customer']['native_evidence_contract']=[
+        'location'=>'instances[instance].page.rows; instance.native_evidence_support on orders, payments and operations',
+        'basis'=>'Native-owned proof of retained records. Tri-state integer flags: 1 true, 0 false, null unknown. Unsupported installed contracts leave fields null. Historic subject observations are not current provider entitlement. No provider calls.',
+        'sections'=>array_combine(['orders','payments','operations'],array_map('growthOperationalEvidenceFields',['orders','payments','operations']))];
     $commands['analytics']+=growthAnalyticsDiscovery();
     $commands['commercial_quote']['workflow']=[
         'summary'=>'Prefer view=summary for a complete population aggregate; no result rows need to cross the transport. Use view=rows for an exact individual quote and its price, terms, purchased/effective/bonus units, reasons and payment evidence.',

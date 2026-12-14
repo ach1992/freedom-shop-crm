@@ -162,6 +162,28 @@ def qualify_analytics(invoke, detail, user, pay, operation, sql, writer, custom,
     refusal_uid=876509150;refusal_owner=user(refusal_uid,400)
     operation(refusal_uid,refusal_owner,990011,3,100,kind="RENEW",source="automatic_renewal_refusal",stage="cancelled")
     sql("UPDATE service_operations SET failure_code='wallet_balance_insufficient' WHERE id=990011",db)
+    # Original receipt proof, not a fake pin or current provider label.
+    # These are retained synthetic facts; no real payment or provider I/O.
+    native_lifecycle=(native/"src/Finance/CommercialConditions.php").exists()
+    proof_cases={}
+    if native_lifecycle:
+        for provider,currency,quote_amount,known in (("nextpay","toman",100,1),("nowpayments","usd",1,0)):
+            uid=seq_uid
+            pid=pay(uid,4,100,kind="INCREASE_WALLET",state="paid")
+            ref=f"fixture-original-{pid}"
+            sql(f"UPDATE pays SET payid='{ref}',local_transition_known=1,local_expired_at_us={(now-3*DAY)*1000000} WHERE id={pid}",db)
+            sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,stage,
+                wallet_invoice_sha256,invoice_expires_at,issued_at_us,local_verified_at_us,created_at,wallet_credit_basis,wallet_funding_result)
+                VALUES({pid},'{provider}','{ref}',{quote_amount},'{currency}','https://fixture.invalid/{ref}','done','',{now-3*DAY},
+                {(now-4*DAY)*1000000},{(now-2*DAY)*1000000},FROM_UNIXTIME({now-4*DAY}),'manual','wallet_only')""",db)
+            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                VALUES('payment_credit','{pid}',0,{seq_owner},{uid},100,1000,1100,9001,FROM_UNIXTIME({now-DAY}))""",db)
+            sql(f"""UPDATE payment_attempts a JOIN wallet_entries w ON w.source_kind='payment_credit' AND w.source_ref=CAST(a.pay_row_id AS CHAR)
+                SET a.wallet_credit_entry_id=w.id WHERE a.pay_row_id={pid}""",db)
+            pin=subprocess.run(["php","-r", "require 'src/Finance/PaymentCredit.php';$db=new mysqli('localhost','customer_fixture_reader','fixture-only','customer_fixture',0,$argv[1]);$id=(int)$argv[2];$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$id]);$a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=?','i',[$id]);echo achbotCreditInvoiceFingerprint($p,$a);",str(work/"mysql.sock"),str(pid)],cwd=native,env=env,check=True,text=True,capture_output=True,timeout=10).stdout
+            assert len(pin)==64 and all(c in "0123456789abcdef" for c in pin),pin
+            sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}",db)
+            proof_cases[pid]=(provider,known)
     snapshot=dumps()
     def q(dataset="purchase_events",mode="aggregate",**kw):
         return dict(dataset=dataset,mode=mode,start=now+1-180*DAY,end_exclusive=now+1,**kw)
@@ -202,6 +224,44 @@ def qualify_analytics(invoke, detail, user, pay, operation, sql, writer, custom,
     assert invoice["page"]["rows"]==[dict(stage="pending",linked_payment_stage="review",linked_service_stage=None,operation_uid_matches=None)]
     service=get(q("service_operations","rows",filters={"event_id":[704]},fields=["stage","invoice_stage","resolution_kind"]))
     assert service["page"]["rows"][0]["stage"]=="awaiting_funds"
+    # Shared proof fields and version metadata, including a real pin,
+    # explicit NULL for contradictory ledger evidence, and creation-window
+    # continuation semantics. Customer 360 and Analytics use the same owner.
+    support="supported" if native_lifecycle else "unsupported"
+    fields=["event_id","native_evidence_support","native_current_completed","native_current_partial_retained",
+        "native_event_completed","native_event_completed_at","native_retained_toman","native_refunded_toman"]
+    proof_query=q("service_operations","rows",filters={"event_id":[701,702,703]},fields=fields,limit=1)
+    first=get(proof_query);assert first["native_evidence_support"]==support,first
+    rows=list(first["page"]["rows"]);offset=first["page"]["next_offset"]
+    while offset is not None:
+        page=get(dict(proof_query,offset=offset,expected_result_sha256=first["result_sha256"]))
+        rows.extend(page["page"]["rows"]);offset=page["page"]["next_offset"]
+    observed={r["event_id"]:r for r in rows}
+    customer={r["operation_id"]:r for r in detail(876500007,"operations")["page"]["rows"]}
+    assert set(observed)=={701,702,703},observed
+    for op,row in observed.items():
+        assert all(row[k]==customer[op][k] for k in fields[1:]),(row,customer[op])
+    aggregate=get(q("service_operations",group_by=["native_current_completed"],filters={"event_id":[701,702,703]}))
+    counts={r["dimensions"]["native_current_completed"]:r["metrics"]["records"] for r in aggregate["page"]["rows"]}
+    assert counts==dict(Counter(r["native_current_completed"] for r in rows)),counts
+    unknown=get(q("service_operations",filters={"event_id":[701,702,703],"native_current_completed":[None]}))
+    assert unknown["page"]["rows"][0]["metrics"]["records"]==counts.get(None,0),unknown
+    empty_result=get(q("service_operations","rows",fields=["native_evidence_support"],filters={"customer_id":[seq_uid+50000]}),key="empty")
+    assert empty_result["native_evidence_support"]==support and empty_result["page"]["total"]==0,empty_result
+    payment_fields=["pay_row_id","native_evidence_support","native_payment_method","native_payment_network","native_payment_network_known",
+        "native_event_verified","native_event_verified_at","native_event_credited","native_event_credited_at","native_event_expired","native_event_expired_at"]
+    unproved=get(q("payment_attempts","rows",filters={"pay_row_id":[attempt_pay]},fields=payment_fields))
+    assert unproved["native_evidence_support"]==support and unproved["page"]["rows"][0]["native_event_credited"] is None,unproved
+    for pid,(provider,known) in proof_cases.items():
+        row=get(q("payment_attempts","rows",filters={"pay_row_id":[pid]},fields=payment_fields))["page"]["rows"][0]
+        expected=dict(pay_row_id=pid,native_evidence_support="supported",native_payment_method=provider,native_payment_network=None,
+            native_payment_network_known=known,native_event_verified=1,native_event_verified_at=now-2*DAY,
+            native_event_credited=1,native_event_credited_at=now-DAY,native_event_expired=1,native_event_expired_at=now-3*DAY)
+        assert row==expected,(row,expected)
+        peer=next(r for r in detail(seq_uid,"payments",limit=100)["page"]["rows"] if r["pay_row_id"]==pid)
+        assert all(row[k]==peer[k] for k in payment_fields),(row,peer)
+    assert dumps()==snapshot
+    print("PASS N2 shared payment/service proof: original receipt pin and ledger, late credit, known/unknown network, original clocks, NULL filters, grouping, exact pages, version support, customer parity and no writes",flush=True)
     promotion=get(q("promotion_redemptions","rows",filters={"rule_id":[99001]},fields=["source_kind","stage","operation_id","consumed_at"]))
     assert promotion["page"]["rows"]==[dict(source_kind="service",stage="consumed",operation_id=704,consumed_at=now-4*DAY)]
     ids=list(payment_cases)

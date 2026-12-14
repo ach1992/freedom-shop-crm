@@ -280,6 +280,37 @@ function growthOwnerCustomerCell(string $key,mixed $value): string {
         return growthOwnerCustomerLabelValue($value);
     return growthOwnerDisplayValue($value,$key);
 }
+// Original proof is distinct from observed stages. Preserve every unknown.
+function growthOwnerCustomerNativeSummary(string $section,array $row): string {
+    if (($row['native_evidence_support']??null)!=='supported') return '';
+    $lines=[];
+    if ($section==='orders') {
+        $consent=$row['native_auto_renew']??null;
+        $lines[]='Consent: '.($consent===1?'Enabled':($consent===0?'Disabled':'Unknown'));
+        $since=$row['native_consent_since_us']??null;
+        if (is_int($since)) $lines[]=(($row['native_consent_start_known']??null)===1?'Enabled at ':'Observed since ').gmdate('Y-m-d H:i:s',intdiv($since,1000000)).' UTC';
+    } elseif ($section==='payments') {
+        foreach (['native_event_verified'=>'Verified payment','native_event_credited'=>'Wallet credit'] as $key=>$label) {
+            $flag=$row[$key]??null;
+            $lines[]=$label.': '.($flag===1?'Yes':($flag===0?'No':'Unknown'));
+        }
+        if (is_string($row['native_payment_method']??null)) {
+            $network=$row['native_payment_network']??null;
+            $lines[]='Original method: '.$row['native_payment_method'].' · '.($network??(($row['native_payment_network_known']??null)===1?'No network':'Network unknown'));
+        }
+    } elseif ($section==='operations') {
+        foreach (['native_current_completed'=>'Full completion','native_current_partial_retained'=>'Partial retained','native_current_refunded'=>'Refunded'] as $key=>$label) {
+            $flag=$row[$key]??null;
+            $lines[]=$label.': '.($flag===1?'Yes':($flag===0?'No':'Unknown'));
+        }
+        if (is_int($row['native_successful_at_us']??null))
+            $lines[]='Completed at '.gmdate('Y-m-d H:i:s',intdiv($row['native_successful_at_us'],1000000)).' UTC';
+        if (is_int($row['native_retained_toman']??null))
+            $lines[]='Verified retained: '.$row['native_retained_toman'].' Toman';
+    }
+    if (!$lines) return '';
+    return '<div class="native-evidence-summary">'.implode('',array_map(static fn(string $line): string=>'<div>'.growthOwnerEscape($line).'</div>',$lines)).'</div>';
+}
 function growthOwnerCustomerSection(array $source,string $section,array $route,string $csrf,?array $request,string $instance): string {
     [$title,$description,$columns]=growthOwnerCustomerSectionDefinition($section);
     $page=(array)($source['page']??[]);
@@ -290,6 +321,12 @@ function growthOwnerCustomerSection(array $source,string $section,array $route,s
         $meta=(array)$source['source'];
         $html.='<p class="muted">Source timestamp zone: '.growthOwnerDisplayValue($meta['session_time_zone']??null).'</p>';
     }
+    if (isset($source['native_evidence_support'])) {
+        $note=$source['native_evidence_support']==='supported'?
+            'Original Native evidence is evaluated separately from recorded states. Unknown does not mean no.':
+            'This Native source does not provide the newer evidence contract. Recorded facts remain available.';
+        $html.='<p class="muted">'.growthOwnerEscape($note).'</p>';
+    }
     $html.='<p class="muted">Returned '.growthOwnerFormatNumber($page['returned']??count($page['rows'])).' · offset '.growthOwnerFormatNumber($page['offset']??null).'</p>';
     if (!$page['rows']) $html.='<p class="muted">No retained records on this page.</p>';
     else {
@@ -299,7 +336,7 @@ function growthOwnerCustomerSection(array $source,string $section,array $route,s
         foreach ($page['rows'] as $item) {
             $row=(array)$item;$html.='<tr>';
             foreach ($columns as $key=>$label) $html.='<td>'.growthOwnerCustomerCell($key,$row[$key]??null).'</td>';
-            $html.='<td><details><summary>View evidence</summary>'.growthOwnerFacts(array_diff_key($row,$columns)).'</details></td></tr>';
+            $html.='<td>'.growthOwnerCustomerNativeSummary($section,$row).'<details><summary>View evidence</summary>'.growthOwnerFacts(array_diff_key($row,$columns)).'</details></td></tr>';
         }
         $html.='</tbody></table></div>';
     }
