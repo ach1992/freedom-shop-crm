@@ -260,6 +260,33 @@ function growthOwnerCampaignDefinition(mixed $definition): string {
     if ($fields) $html.=growthOwnerCampaignFacts($fields,array_combine(array_keys($fields),array_map('growthOwnerLabel',array_keys($fields))));
     return $html.'</div>';
 }
+function growthOwnerCampaignCommercialConditions(array $config): string {
+    $html='';
+    foreach (['subject_conditions'=>'Target subscription conditions','transaction_conditions'=>'Transaction conditions'] as $field=>$label) {
+        if (!array_key_exists($field,$config)) continue;
+        $html.='<h3>'.growthOwnerEscape($label).'</h3>'.growthOwnerCampaignDefinition($config[$field]);
+    }
+    return $html===''?'':'<p class="muted">Customer groups are separate from these Native eligibility conditions. A local quote may leave conditions unknown.</p>'.$html;
+}
+function growthOwnerCampaignSourceContracts(array $source): string {
+    $html='<details class="campaign-evidence"><summary>Installed Native authoring support</summary>'.
+        '<p class="muted">Registered source vocabulary only. It does not establish payment availability, entitlement or eligibility.</p>';
+    foreach (['commercial_conditions'=>'Target subscription and transaction conditions','lifecycle_conditions'=>'Verified customer lifecycle conditions','payment_choices'=>'Explicit payment choices'] as $field=>$label) {
+        $facts=(array)($source[$field]??[]);
+        $html.='<h3>'.growthOwnerEscape($label).'</h3><p>'.growthOwnerDisplayValue($facts['support']??null).'</p>';
+        if ($field!=='payment_choices'||($facts['support']??null)!=='supported') continue;
+        $html.='<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Registered payment choices"><table><thead><tr><th scope="col">Method key</th><th scope="col">Network key</th><th scope="col">Top-up registry</th></tr></thead><tbody>';
+        $topup=array_map(static fn($v)=>growthJson($v),$facts['topup']??[]);
+        foreach ($facts['service']??[] as $item) {
+            $r=(array)$item;
+            $network=($r['network_known']??null)===true?($r['network']??'Not applicable'):'Unknown';
+            $html.='<tr><th scope="row">'.growthOwnerDisplayValue($r['method']??null).'</th><td>'.
+                growthOwnerDisplayValue($network).'</td><td>'.(in_array(growthJson($item),$topup,true)?'Yes':'No').'</td></tr>';
+        }
+        $html.='</tbody></table></div>';
+    }
+    return $html.growthOwnerDetails('Exact source vocabulary',$source).'</details>';
+}
 function growthOwnerCampaignStages(string $csrf,string $instance,array $projection,?array $context,bool $coordinate=false): string {
     $html='<section class="campaign-panel"><h2>Campaign stages</h2>';
     if (($projection['support']??null)!=='supported')
@@ -342,7 +369,8 @@ function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array 
         $html.=growthOwnerCampaignFacts($detail,['type'=>'Effect type','min'=>'Stored minimum (Toman)','cap'=>'Stored cap (Toman)','limit'=>'Stored per-account limit','priority'=>'Priority','revision'=>'Native revision']).
             '<dl class="facts campaign-facts"><dt>Start (UTC)</dt><dd>'.growthOwnerCampaignTime($detail['start']??null).'</dd><dt>End (UTC)</dt><dd>'.growthOwnerCampaignTime($detail['end']??null).'</dd></dl>'.
             growthOwnerCampaignFacts($config,['routes'=>'Routes','segments'=>'Named group IDs','stack'=>'Stacking']).
-            growthOwnerCampaignExtra('Additional Native terms',$config,['routes','segments','stack']);
+            growthOwnerCampaignCommercialConditions($config).
+            growthOwnerCampaignExtra('Additional Native terms',$config,['routes','segments','stack','subject_conditions','transaction_conditions']);
     } elseif ($mode==='segment') {
         $html.=growthOwnerCampaignFacts($detail,['archived'=>'Archived']).
             (isset($detail['definition'])?growthOwnerCampaignDefinition($detail['definition']).growthOwnerDetails('Exact audience definition',$detail['definition']):'<p class="muted">No definition returned.</p>');
@@ -385,7 +413,10 @@ function growthOwnerCampaignIntentReview(array $intent): ?string {
             $html.='<h4>Unresolved stage references</h4><p>Resolve missing or later prerequisites before activation. Saving the draft is still possible.</p>'.growthOwnerReadable($review['unresolved_prerequisites']);
         return $html.'</div>';
     }
-    if (!isset($facts['campaign_stages'])) return null;
+    $conditions=growthOwnerCampaignCommercialConditions((array)(((array)($facts['terms']??[]))['config']??[]));
+    if ($conditions!=='') $conditions='<div class="campaign-panel"><h3>Reviewed eligibility conditions</h3>'.
+        $conditions.'<details><summary>Native review evidence</summary>'.growthOwnerReadable($facts).'</details></div>';
+    if (!isset($facts['campaign_stages'])) return $conditions===''?null:$conditions;
     $plan=(array)$facts['campaign_stages'];
     $html='<div class="campaign-panel"><h3>Reviewed campaign stages</h3><p class="muted">These are Native plan observations, not frozen recipients or proof of dispatch.</p><ol class="timeline">';
     foreach ($plan['items']??[] as $item) {
@@ -399,7 +430,7 @@ function growthOwnerCampaignIntentReview(array $intent): ?string {
     }
     $html.='</ol>';
     if (!empty($plan['removals'])) $html.='<h4>Pending rules to end</h4>'.growthOwnerReadable($plan['removals']);
-    return $html.'</div>';
+    return $conditions.$html.'</div>';
 }
 function growthOwnerPreparedDraft(array $config,array $principal,string $csrf,string $instance,array $result,?array $context=null): string {
     $draft=$result['draft']??null;
@@ -410,6 +441,7 @@ function growthOwnerPreparedDraft(array $config,array $principal,string $csrf,st
     foreach (['saved_key','saved_revision','copy_source'] as $key) if (isset($result[$key])) $q->$key=$result[$key];
     $request=growthOwnerConsoleRequest(['command'=>'campaign_operations','method'=>'POST','instance'=>$instance,'body'=>$q]);
     return '<div class="prepared-draft"><h1>Review a working definition</h1><p class="muted">Edit the actual Native draft. Save, apply and activate are distinct reviewed actions; preparing an operation does not execute it.</p>'.
+        (isset($result['source_contracts'])?growthOwnerCampaignSourceContracts((array)$result['source_contracts']):'').
         growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,[],false,growthOwnerCampaignReturnFields($context),$result).'</div>';
 }
 function growthOwnerCampaignAudience(array $scope): string {
@@ -486,8 +518,22 @@ function growthOwnerCampaignQuoteRows(array $page): string {
     foreach ($page['rows'] as $entry) {
         $r=(array)$entry;$a=(array)($r['ordinary']??[]);$b=(array)($r['prospective']??[]);
         $html.='<tr><th scope="row">'.growthOwnerDisplayValue($r['customer_id']??null).'</th><td>'.growthOwnerDisplayValue($r['route']??null).'</td>';
-        foreach ([$a,$b] as $q) $html.='<td>'.growthOwnerFormatNumber($q['final_price_toman']??null).
-            '<small class="source-age">'.growthOwnerDisplayValue($q['status']??null).'</small></td>';
+        foreach ([$a,$b] as $q) {
+            $html.='<td>'.growthOwnerFormatNumber($q['final_price_toman']??null).
+                '<small class="source-age">'.growthOwnerDisplayValue($q['status']??null).'</small>';
+            if (isset($q['conditional_price_toman'])&&($q['final_price_toman']??null)===null)
+                $html.='<small class="source-age">Conditional candidate: '.growthOwnerFormatNumber($q['conditional_price_toman']).' Toman (not final)</small>';
+            if (isset($q['order_id'])) $html.='<small class="source-age">Order #'.growthOwnerDisplayValue($q['order_id']).'</small>';
+            $offer=(array)($q['offer']??[]);
+            if (isset($offer['id'])) $html.='<small class="source-age">Add-on offer #'.growthOwnerDisplayValue($offer['id']).'</small>';
+            $payment=(array)($q['payment']??[]);$selected=(array)($payment['selected']??[]);
+            if ($selected) {
+                $network=($selected['network_known']??null)===true?($selected['network']??'Not applicable'):'Unknown';
+                $html.='<small class="source-age">Payment: '.growthOwnerDisplayValue($selected['method']??null).
+                    ' / '.growthOwnerDisplayValue($network).' / '.growthOwnerDisplayValue($payment['selected_availability']??null).'</small>';
+            }
+            $html.='</td>';
+        }
         $html.='<td>'.growthOwnerDetails('Exact quote',$r).'</td></tr>';
     }
     return $html.'</tbody></table></div>';
@@ -651,6 +697,9 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
         return $html.'</section>'.growthOwnerCampaignAdvanced($config,$principal,$route,$csrf,$request,$result);
     }
     if ($normal&&$command==='campaign_operations'&&($result['ok']??false)&&is_string($instance)) {
+        if (isset($result['source_contracts'])&&$operation==='capabilities')
+            return $heading.growthOwnerCampaignSourceContracts((array)$result['source_contracts']).
+                growthOwnerDetails('Exact capability response',$result);
         if (isset($result['detail']))
             return growthOwnerCampaignBack($csrf,$instance,$context).growthOwnerCampaignDetail($csrf,$instance,$q,(array)$result['detail'],$coordinate,$context).
                 growthOwnerCampaignAdvanced($config,$principal,$route,$csrf,$request,$result);
@@ -670,6 +719,8 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
             growthOwnerWorkspaceResult($route,$csrf,$request,$result,$config,$principal);
     }
     $form=growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,$submitted,($result['ok']??false)===true);
+    if (in_array($command,['commercial_quote','audience_preview'],true)&&is_string($instance))
+        $form='<div class="actions">'.growthOwnerCampaignCall($csrf,$instance,['operation'=>'capabilities','source'=>true],'Inspect Native authoring support').'</div>'.$form;
     if ($result===null) return $heading.$form;
     $html=$heading.$form.'<div class="campaign-result">';
     if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some evidence is unavailable.',true);

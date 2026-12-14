@@ -15,7 +15,7 @@ from native_fixture import optional_insert_fields
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def qualify(native, durable_only=False, owner_browser_only=False, stage_reads_only=False, updater_only=False):
+def qualify(native, durable_only=False, owner_browser_only=False, stage_reads_only=False, updater_only=False, commercial_contracts_only=False):
     native = pathlib.Path(native).resolve()
     assert (native / "tools/database_fixture.py").is_file()
     sys.path.insert(0, str(native / "tools"))
@@ -109,7 +109,8 @@ def qualify(native, durable_only=False, owner_browser_only=False, stage_reads_on
             print("FOCUSED_UPDATER_PASS actual managed update and recovery fixture",flush=True)
             return
         if not durable_only:
-            qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result)
+            qualify_operations(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),initial,other,result,commercial_contracts_only=commercial_contracts_only)
+            if commercial_contracts_only: return
             print("P12_NATIVE_CAPABILITIES_PASS")
         from qualify_durable_operations import qualify_durable
         qualify_durable(work,env,payload,sql,lambda:schema_digest(db),lambda:schema_digest(other),result,
@@ -121,4 +122,5 @@ if __name__ == "__main__":
     qualify(sys.argv[1], durable_only="--durable-only" in sys.argv[2:],
             owner_browser_only="--owner-browser-only" in sys.argv[2:],
             stage_reads_only="--stage-reads-only" in sys.argv[2:],
-            updater_only="--updater-only" in sys.argv[2:])
+            updater_only="--updater-only" in sys.argv[2:],
+            commercial_contracts_only="--commercial-contracts-only" in sys.argv[2:])

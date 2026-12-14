@@ -139,7 +139,7 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $db->query("SET SESSION optimizer_switch='derived_merge=off,split_materialized=off'");
         $db->query('SET SESSION max_statement_time='.($instance['lifecycle_timeout_seconds']??20));
         $db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT);
-        $meta=growthOne($db,'SELECT UNIX_TIMESTAMP() cutoff,@@session.time_zone session_time_zone,VERSION() server_version');
+        $meta=growthOne($db,"SELECT UNIX_TIMESTAMP() cutoff,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)) cutoff_us,@@session.time_zone session_time_zone,VERSION() server_version");
         $cutoff=growthUInt($meta['cutoff']);$end=$options['end_exclusive']??growthAdd($cutoff,1);
         if ($end>growthAdd($cutoff,1)) throw new RuntimeException('purchase_future_window');
         $customer=$options['customer_id'];$stage='resolve_customer_identity';
@@ -147,9 +147,26 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $stage='compile_purchased_volume';
         $mode=$analytics!==null?($options['analytics']['dataset']==='purchase_sequences'?'analytics_sequences':'analytics_events'):($id===null?'purchased_volume':'purchased_customer');
         $operational=$analytics['operational']??false;
+        $evidenceKind=null;$evidenceFields=[];$requested=[];$evidenceRequested=false;
         if ($operational) {
             $stage='compile_operational_records';
-            $queries=['operational_records'=>growthOperationalFactQuery($options['analytics']['dataset'],$cutoff)];
+            $aq=$options['analytics'];
+            $evidenceKind=match($aq['dataset']) {'payment_attempts'=>'payments','service_operations'=>'operations',default=>null};
+            if ($evidenceKind!==null) {
+                $evidenceFields=array_keys(growthOperationalEvidenceFields($evidenceKind));
+                $selected=array_merge($aq['fields']??[],$aq['group_by']??[],array_keys($aq['filters']),array_keys($aq['ranges']));
+                $evidenceRequested=(bool)array_intersect($selected,$evidenceFields);
+                if ($evidenceRequested) {
+                    require_once __DIR__.'/native_commercial_evidence.php';
+                    growthNativeEvidenceLoad();
+                    // Only requested proof fields need an expensive Native
+                    // projection; other analytics keep the old SQL path.
+                    $requested=array_values(array_intersect($evidenceFields,$selected));
+                }
+            }
+            if ($evidenceRequested) $analytics['native_evidence_support']=growthNativeEvidenceSupport($evidenceKind)?'supported':'unsupported';
+            $queries=['operational_records'=>growthOperationalFactQuery($aq['dataset'],$cutoff,
+                $evidenceRequested&&$requested!==['native_evidence_support']&&growthNativeEvidenceSupport($evidenceKind))];
             $helper=['native_files'=>growthNativeIncludedFiles()];$bundles=[$helper];
         } else {
             $bundle=growthBundle('generate_lifecycle_review_sql.php',$root,$cutoff,$mode,null,$analytics['projection']??null);
@@ -187,8 +204,20 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $periods=[];$page=[];
         if ($operational) {
             $stage='operational_records';
+            $cutoffUs=growthUInt($meta['cutoff_us']);
             growthPurchaseVisit($db,$queries['operational_records'],null,
-                function(array $row) use (&$analytics,$cutoff) {growthAnalyticsObserveOperational($analytics,$row,$cutoff);});
+                function(array $row) use (&$analytics,$cutoff,$cutoffUs,$evidenceKind,$evidenceRequested,$requested) {
+                    if ($evidenceRequested) {
+                        // Only decode records in either requested window;
+                        // never expose the private original proof packet.
+                        $ts=$row['request_at']===null?null:growthCustomerSigned($row['request_at']);
+                        $inWindow=$ts!==null&&$ts<=$cutoff&&(growthAnalyticsWindow($analytics['query'],$ts)||
+                            isset($analytics['comparison_state'])&&growthAnalyticsWindow($analytics['comparison_state']['query'],$ts));
+                        if ($inWindow) $row+=growthNativeEvidenceDecode($evidenceKind,$row['_native_evidence']??null,$cutoffUs,$requested);
+                    }
+                    unset($row['_native_evidence']);
+                    growthAnalyticsObserveOperational($analytics,$row,$cutoff);
+                });
         } elseif ($found&&$known) {
             foreach (growthPurchaseWindows($options['days'],$end) as $w)
                 $periods[]=['days'=>$w['days'],'current'=>growthPurchaseStartWindow($w['current']),'previous'=>growthPurchaseStartWindow($w['previous'])];
@@ -246,8 +275,13 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $stage='analytics_finalize';
         $analyticResult=$analytics===null?null:growthAnalyticsFinish($analytics);
         $stage='source_reconcile';
-        if ($helper['native_files']!==growthNativeIncludedFiles()||$native!==growthNativeIdentity($bundles,$root)||$schema!==growthSchemaIdentity($db,$queries))
+        if ((!$evidenceRequested&&$helper['native_files']!==growthNativeIncludedFiles())||
+            $native!==growthNativeIdentity($bundles,$root)||$schema!==growthSchemaIdentity($db,$queries))
             throw new RuntimeException('purchase_source_changed_during_read');
+        if ($evidenceRequested) {
+            $bundles[]=['native_files'=>growthNativeIncludedFiles()];
+            $native=growthNativeIdentity($bundles,$root);
+        }
         $db->commit();
         $next=$id!==null&&$options['offset']<$quality['positive_events']?
             growthAdd($options['offset'],count($page)):$quality['positive_events'];

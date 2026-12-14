@@ -65,6 +65,49 @@ const fixture=JSON.parse(fixtureJson);
     await field('[title][_text]').fill(plainTitle);
     await preview('plain-multiline-empty-code',{...campaign,title:plainTitle},campaign.remaining);
 
+    if (fixture.conditional_campaign) {
+      const original=fixture.conditional_campaign;
+      await load(original);
+      const config='[config][choices][0]';
+      assert.equal(await field('[config][variant]').inputValue(),'0');
+      const subject=config+'[subject_conditions]';
+      const transaction=config+'[transaction_conditions]';
+      await field(subject+'[variant]').selectOption({label:'Subject continuous'});
+      const subjectIndex=await field(subject+'[variant]').inputValue();
+      await field(subject+'[choices]['+subjectIndex+'][operator]').selectOption('"at_least"');
+      await field(subject+'[choices]['+subjectIndex+'][value]').fill('7200');
+      await field(transaction+'[variant]').selectOption({label:'Transaction method'});
+      const transactionIndex=await field(transaction+'[variant]').inputValue();
+      await field(transaction+'[choices]['+transactionIndex+'][value][lines]').fill('manual_usdt');
+      // These actual Native-guided branches add substantial content to the
+      // existing editor. Verify the active controls at desktop and narrow
+      // widths, not just the previously exercised generic campaign form.
+      const evidenceDir=process.env.CRM_BROWSER_EVIDENCE_DIR;
+      if (evidenceDir) require('node:fs').mkdirSync(evidenceDir,{recursive:true,mode:0o700});
+      for (const width of [1280,390,320]) {
+        await page.setViewportSize({width,height:900});
+        for (const [label,control] of [['subscription',field(subject+'[variant]')],['transaction',field(transaction+'[variant]')]]) {
+          await control.scrollIntoViewIfNeeded();
+          const layout=await control.evaluate(el=>{
+            const root=document.documentElement,rect=el.getBoundingClientRect();
+            return {width:root.clientWidth,scroll:root.scrollWidth,left:rect.left,right:rect.right,
+              label:el.labels?.length>0||!!el.getAttribute('aria-label')};
+          });
+          assert.equal(layout.width,layout.scroll,JSON.stringify({label,...layout}));
+          assert.ok(layout.label&&layout.left>=0&&layout.right<=layout.width+1,JSON.stringify({label,...layout}));
+          console.log('COMMERCIAL_EDITOR_LAYOUT '+JSON.stringify({condition:label,...layout}));
+          if (evidenceDir&&width!==320) await page.screenshot({
+            path:require('node:path').join(evidenceDir,'commercial-'+label+'-'+width+'.jpg'),type:'jpeg',quality:80});
+        }
+      }
+      await page.setViewportSize({width:1280,height:900});
+      await preview('native-commercial-guided-edit',{
+        ...original,config:{...original.config,
+          subject_conditions:{kind:'subject_continuous',operator:'at_least',value:7200},
+          transaction_conditions:{kind:'transaction_method',value:['manual_usdt']}}
+      },original.remaining);
+    }
+
     const coupon=fixture.coupon;
     await load(coupon);
     assert.equal(await field('[remaining_changed]').count(),0);

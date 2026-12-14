@@ -144,6 +144,14 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
                     config={"routes":["standard"],"stack":False,"segments":[segments[0]["id"]]},
                     remaining=20)
     assert campaign["code"]=="",campaign
+    source=api_request("campaign_operations","fixture",method="POST",body={"operation":"capabilities","source":True})
+    assert source["ok"],source
+    conditional_campaign=None
+    if source["source_contracts"]["commercial_conditions"]["support"]=="supported":
+        conditional_campaign=create("campaign",title="Owner exact commercial fixture",type="percent",amount=5,
+            config={"routes":["renew"],"stack":False,"segments":[segments[0]["id"]],
+                    "subject_conditions":{"kind":"subject_auto_renew","value":True},
+                    "transaction_conditions":{"kind":"transaction_method","value":["wallet"]}},remaining=20)
     # Exercise exact literal searches on actual Native promotion and
     # broadcast-library records, not just an isolated form serializer.
     search_campaigns=[]
@@ -209,7 +217,7 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
         assert before==(source_digest(),peer_digest())
         print("OWNER_CAMPAIGN_EXACT_SEARCH_PASS "+json.dumps(dict(search_result,verified_status_changes=len(observations))),flush=True)
         stdout=run_browser_fixture(runtime,"owner_draft_browser.cjs",base,
-            json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign)))
+            json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign,conditional_campaign=conditional_campaign)))
     observed=json.loads(next(line.removeprefix("DRAFT_BROWSER_RESULTS ")
         for line in stdout.splitlines() if line.startswith("DRAFT_BROWSER_RESULTS ")))
     assert before==(source_digest(),peer_digest())

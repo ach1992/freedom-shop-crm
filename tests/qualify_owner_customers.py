@@ -84,6 +84,15 @@ def qualify_customer_views(web,cookie,token,api_request,cfg,save,populated=False
         same_profile(a["customer"],b["customer"])
         assert a.get("page")==b.get("page"),(section,a.get("page"),b.get("page"))
         assert heading in got and 'class="result-panel"' not in got
+        if section in ("orders","payments","operations"):
+            assert a["native_evidence_support"]==b["native_evidence_support"]
+            if a["native_evidence_support"]=="supported":
+                assert "Original Native evidence is evaluated separately" in got
+                if populated and section=="orders": assert "Consent: Disabled" in got
+                if populated and section=="payments": assert "Verified payment: Unknown" in got
+            else:
+                assert a["native_evidence_support"]=="unsupported"
+                assert "does not provide the newer evidence contract" in got
         assert result["peer_identity"]["coverage_complete"] is False
         if populated:
             assert a["customer"]["retained_positive_service_net_toman"]==373456

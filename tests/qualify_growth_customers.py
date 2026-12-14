@@ -42,7 +42,7 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         return n
     def order(uid,plan,expiry,server=2):
         sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({uid},'{PRIVATE}',{plan},{server},'{PRIVATE}',{expiry},'{PRIVATE}',100,1,'{now}'{ov})",db)
-    def operation(uid,owner,op,age,price,plan=8,volume=30,days=91,refund=0,valid=True,stage="completed",kind="BUY",source="checkout",quantity=1,cancelled=0,policy=None):
+    def operation(uid,owner,op,age,price,plan=8,volume=30,days=91,refund=0,valid=True,stage="completed",kind="BUY",source="checkout",quantity=1,cancelled=0,policy=None,subject=None):
         # Use the real pure native quote builder, not a shortened JSON shape.
         # The target is synthetic but structurally follows the native adapter.
         request=dict(kind=kind,variant="standard" if kind=="BUY" else "managed",plan_id=plan,price=price,quantity=quantity,server_id=2,order_id=0 if kind=="BUY" else 1,days=days,volume=volume,remark=PRIVATE)
@@ -50,7 +50,9 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         target=dict(provider="pasarguard",endpoint=hashlib.sha256(b"synthetic-endpoint").hexdigest(),physical="pg:"+PRIVATE,panel_id=2)
         if kind=="BUY":target["groups"]=[1]
         else:target["account"]=dict(remark=PRIVATE,uuid=PRIVATE,native=dict(id=1))
-        quote=subprocess.run(["php","-r", "require 'src/Services/Funding.php';$v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);echo achbotServiceJson(['request'=>achbotServiceQuoteRequest($v['request']),'target'=>$v['target']]);"],cwd=native,input=json.dumps(dict(request=request,target=target)),text=True,capture_output=True,check=True,timeout=10).stdout
+        # Seal an actual Native subject observation using the Native target
+        # digest owner. No current provider call or inference from a plan.
+        quote=subprocess.run(["php","-r", "require 'src/Services/Funding.php';$v=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);if ($v['subject']!==null) {require_once 'src/Services/SubjectFacts.php';$v['request']['policy']['subject_evidence']=$v['subject']+['target_sha256'=>achbotServiceSubjectTargetDigest($v['target'])];}echo achbotServiceJson(['request'=>achbotServiceQuoteRequest($v['request']),'target'=>$v['target']]);"],cwd=native,input=json.dumps(dict(request=request,target=target,subject=subject)),text=True,capture_output=True,check=True,timeout=10).stdout
         # Independent fixture tables have independent ID domains. Allocate
         # against their actual contents, including previously generated rows.
         payid=int(sql("SELECT COALESCE(MAX(id),0)+1 FROM pays",db))
@@ -100,7 +102,15 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
     sql(f"UPDATE pays SET state='paid' WHERE id={op_wait}",db)
     # Actual auto-renew route, no invoice. Future and undated legacy events
     # have explicit coverage limitations; future rows are not in the totals.
-    operation(876500009,iid,705,12,200,kind="RENEW",source="automatic_renewal",plan=7,volume=0,days=31)
+    native_lifecycle=(native/"src/Finance/CommercialConditions.php").exists()
+    admitted=now-12*86400
+    subject=dict(version=1,userid=876500009,order_id=1,
+        observed_at_us=admitted*1000000-123456,admitted_at_us=admitted*1000000,
+        observation=dict(verified=True,status="active",expire=admitted+7200,quota=1000,used=333,remaining=667),
+        cycle=dict(start=admitted-1800,end=admitted+7200),
+        consent=dict(status=1,autoRenew="on",auto_renew_since_us=(admitted-86400)*1000000,auto_renew_start_known=1))
+    operation(876500009,iid,705,12,200,kind="RENEW",source="automatic_renewal",plan=7,volume=0,days=31,
+        subject=subject if native_lifecycle else None)
     pay(876500009,-1,999);pay(876500009,60,50,kind="RENEW_ACCOUNT")
     pc,pv=optional_insert_fields(lambda q:sql(q,db),"payment_attempts",order_hash=f"(SELECT hash_id FROM pays WHERE id={op_wait})")
     sql(f"INSERT INTO payment_attempts(pay_row_id,provider,quote_amount,quote_currency,stage,provider_reference,checkout_url,service_operation_id{pc}) VALUES({op_wait},'bank_transfer',100,'IRT','review','{PRIVATE}','{PRIVATE}',704{pv})",db)
@@ -167,8 +177,43 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
     native_count=subprocess.run(["php","-r","require 'src/Finance/ServiceHistory.php';$db=new mysqli('localhost','customer_fixture_reader','fixture-only','customer_fixture',0,$argv[1]);echo achbotServicePurchaseCount($db,(int)$argv[2],(int)$argv[2]);",str(work/"mysql.sock"),str(stamp)],cwd=native,env=env,text=True,capture_output=True,check=True,timeout=10).stdout
     assert int(native_count)==h[0]["retained_quantity"]==3,native_count
 
+    support="supported" if native_lifecycle else "unsupported"
     ops=detail(876500007,"operations")["page"]["rows"]
     assert len(ops)==3 and ops[0]["debit_evidence"]=="unverified_debit" and ops[1]["refund_delta_toman"]==100,ops
+    evidence={x["operation_id"]:x for x in ops}
+    assert all(x["native_evidence_support"]==support for x in ops),ops
+    assert evidence[703]["native_current_completed"] is None and evidence[703]["native_retained_toman"] is None,evidence[703]
+    if native_lifecycle:
+        assert evidence[701]["native_current_completed"]==0 and evidence[701]["native_current_partial_retained"]==1,evidence[701]
+        assert (evidence[701]["native_funded_toman"],evidence[701]["native_refunded_toman"],evidence[701]["native_retained_toman"])==(100,25,75),evidence[701]
+        assert evidence[701]["native_event_refunded"]==1 and evidence[701]["native_event_refunded_at"] is not None,evidence[701]
+        assert evidence[701]["native_successful_at_us"] is None,evidence[701]
+        assert evidence[702]["native_current_refunded"]==1 and evidence[702]["native_retained_toman"]==0,evidence[702]
+    else:
+        assert all(x["native_current_completed"] is None and x["native_retained_toman"] is None for x in ops),ops
+    # Current consent and a retained original service clock are distinct.
+    consent=detail(a,"orders")["page"]["rows"][0]
+    assert consent["native_evidence_support"]==support,consent
+    if native_lifecycle:
+        assert consent["native_auto_renew"]==0 and consent["native_consent_since_us"] is None,consent
+    else: assert consent["native_auto_renew"] is None,consent
+    auto=detail(876500009,"operations")["page"]["rows"][0]
+    assert auto["native_evidence_support"]==support,auto
+    if native_lifecycle:
+        assert auto["native_current_completed"]==1 and auto["native_event_completed"]==1,auto
+        assert auto["native_event_completed_at"] is None and auto["native_successful_at_us"] is None,auto
+        expected_subject=dict(native_order_id=1,native_subject_observed_at_us=subject["observed_at_us"],
+            native_subject_admitted_at_us=subject["admitted_at_us"],native_subject_ended=0,
+            native_subject_time_unlimited=0,native_subject_volume_unlimited=0,
+            native_subject_remaining_seconds=7200,native_subject_remaining_bytes=667,
+            native_subject_time_ratio_remaining=7200,native_subject_time_ratio_total=9000,
+            native_subject_volume_ratio_remaining=667,native_subject_volume_ratio_total=1000,
+            native_subject_auto_renew=1,native_subject_consent_since_us=subject["consent"]["auto_renew_since_us"],
+            native_subject_consent_start_known=1)
+        assert all(auto[k]==v for k,v in expected_subject.items()),(auto,expected_subject)
+        print("PASS N2 sealed original subject: exact reference, original clocks, time and byte boundaries, ratio and consent; no live observation inferred",flush=True)
+    else: assert auto["native_current_completed"] is None,auto
+    print("PASS N2 retained service proof: partial, refund, corrupt ledger, missing success clock and version-aware consent",flush=True)
     assert detail(876500007,"wallet")["page"]["returned"]==5
     assert detail(876500007,"promotions")["page"]["rows"]==[]
     f=detail(876500006,"payments")["page"]["rows"];assert any(x["attempt_stage"]=="review" and x["service_operation_reference_present"]==1 for x in f),f
@@ -281,7 +326,7 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         app=work/"customer-api-app";app.mkdir()
         shutil.copy2(ROOT/"api.php",app/"api.php");shutil.copytree(ROOT/"src",app/"src")
         (app/"scripts").mkdir();(app/"config").mkdir(mode=0o700)
-        for f in ("generate_lifecycle_review_sql.php","native_query_bundle.php","customer_queries.php"):
+        for f in ("generate_lifecycle_review_sql.php","native_query_bundle.php","customer_queries.php","read_purchased_volume.php"):
             shutil.copy2(ROOT/"scripts"/f,app/"scripts"/f)
         active=copy.deepcopy(writer);configure_principal(active)
         (app/"config"/"config.json").write_text(json.dumps(active));(app/"config"/"config.json").chmod(0o600)

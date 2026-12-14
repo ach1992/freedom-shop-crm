@@ -107,6 +107,8 @@ function growthOperationalAnalyticsDatasets(array $calendar): array {
                 'stage'=>growthApiEnum(['held','consumed','released','restored','other']),
                 'consumed_at'=>$id,'released_at'=>$id,'restored_at'=>$id,'current_uid_present'=>$current]]
     ];
+    $defs['payment_attempts']['dimensions']+=growthOperationalEvidenceFields('payments');
+    $defs['service_operations']['dimensions']+=growthOperationalEvidenceFields('operations');
     foreach ($defs as &$d) {
         $d['source']='retained_operational_records';
         $d['dimensions']=$base+$d['dimensions'];
@@ -250,6 +252,7 @@ function growthAnalyticsResultContract(): array {
         'query_identity'=>'query_sha256 identifies the canonical normalized semantic query. query_echo=compact intentionally omits filter values from query, not from evaluation; filter_counts reports their cardinality. Large filters may be sent as a POST JSON body using the same read capability.',
         'transport'=>'Use GET with an encoded query for small requests, or POST command=analytics with the identical query object as the body. Check HTTP status, transport projection, JSON ok and per-instance errors; never infer completeness from status alone. Prefer server-side aggregation and only necessary detail projections.',
         'execution'=>'source_projection and detail_facts_materialized describe execution work, not missing evidence. Core-only queries do not need retained quote materialization.',
+        'native_evidence'=>'When a native_ proof dimension is selected, grouped or filtered in payment_attempts or service_operations, native_evidence_support describes the installed proof contract. Tri-state flags are 1/0/null; support does not imply a known row. Event clocks are independently qualified, not inferred from updates. The observation window still selects retained records by original creation date, not event date. Current and historical facts must not be conflated. No provider calls.',
         'interpretation'=>'Distinct account counts are not additive across groups or bots. Operational rows use retained record creation/held dates and current stages; linkage/reference markers are not ledger or completed-sale evidence. Purchase pairs are observed retained events, not confirmed migrations or causal effects. Current refund evidence is not historical-as-of data; forecasts require a separate model and holdout.',
         'metric_outputs'=>$outputs,
         'comparison_components'=>growthAnalyticsComparisonComponents([...array_keys($outputs),...$unitMetricNames]),

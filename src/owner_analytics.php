@@ -347,6 +347,23 @@ function growthOwnerAnalyticsCoverage(array $c,string $dataset,bool $summary=tru
         $rows[]=['fact'=>growthOwnerLabel($k),'value'=>$value,'meaning'=>$fields[$k]['description']??'Returned source evidence'];
     return $html.'<details class="analytics-options"><summary>Coverage evidence</summary><p class="muted">Source-wide retained evidence before selected filters.</p>'.growthOwnerAnalyticsRecordTable($rows,['fact'=>'Fact','value'=>'Value','meaning'=>'Meaning']).'</details>';
 }
+// Source support is not row-level coverage. Do not infer proof coverage
+// from counts, date completeness, or the absence of NULL on a filtered page.
+function growthOwnerAnalyticsNativeEvidence(array $data): string {
+    if (!array_key_exists('native_evidence_support',$data)) return '';
+    $support=$data['native_evidence_support'];
+    [$label,$note]=match($support) {
+        'supported'=>['Supported','The source can evaluate Native proof. Individual facts may still be unknown.'],
+        'unsupported'=>['Unsupported','This source cannot establish the requested Native proof.'],
+        default=>['Unknown','Support for the requested Native proof is not established.']
+    };
+    $html='<div class="analytics-native-evidence"><p class="analytics-coverage '.($support==='supported'?'muted':'coverage-warning').'"><strong>Native evidence: '.$label.'</strong> · '.$note.'</p>';
+    $n=((array)($data['coverage']??[]))['retained_records_in_window']??null;
+    $html.='<p class="analytics-coverage muted">Retained records in window before filters: '.growthOwnerAnalyticsExact($n).'.'.
+        ($n===0?' No retained records in this window.':'').'</p>';
+    $html.='<p class="analytics-coverage muted">Proof flags: 1 = established, 0 = known false, Unknown = not established. Zero matches do not prove zero occurrences; filters may exclude unknown facts. Group by a proof flag to inspect known false and unknown separately.</p>';
+    return $html.'</div>';
+}
 function growthOwnerAnalyticsRestart(array $route,string $csrf,?array $request,string $instance): string {
     $q=growthOwnerAnalyticsQuery($request);
     if ($q===null) return '';
@@ -360,6 +377,7 @@ function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,st
     $html='<div class="analytics-report-heading"><h3>'.growthOwnerEscape(growthOwnerLabel($dataset)).'</h3><p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow((array)($data['window']??[]))).' · '.growthOwnerEscape($data['timezone']??'UTC').'</p></div>';
     $coverage=(array)($data['coverage']??[]);
     $html.=growthOwnerAnalyticsCoverageSummary($coverage);
+    $html.=growthOwnerAnalyticsNativeEvidence($data);
     if (!isset($data['page'])||!is_array($page['rows']??null)) return $html.growthOwnerAnalyticsCoverage($coverage,$dataset,false);
     $rows=$page['rows'];$aggregate=($data['mode']??null)==='aggregate';
     $html.='<div class="analytics-report-stats"><div><span>Matched observations</span><strong>'.
@@ -369,6 +387,9 @@ function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,st
         $c=(array)$data['comparison'];
         $html.='<div class="analytics-comparison"><h3>Comparison window</h3><p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow((array)($c['previous_window']??[]))).'</p>'.
             '<p class="muted">'.(($c['equal_elapsed_duration']??null)===true?'Equal elapsed duration.':'Unequal or unknown elapsed duration.').' '.(($c['overlapping_windows']??false)?'Windows overlap. ':'').'Same-source observed comparison, not causal attribution.</p>'.
+            (array_key_exists('native_evidence_support',$data)?
+                '<p class="analytics-coverage muted">Comparison retained records before filters: '.growthOwnerAnalyticsExact(((array)($c['previous_coverage']??[]))['retained_records_in_window']??null).
+                ' · Matched observations: '.growthOwnerAnalyticsExact($c['previous_matched_observations']??null).'. Same Native proof limitations apply.</p>':'').
             growthOwnerAnalyticsCoverage((array)($c['previous_coverage']??[]),$dataset).
             growthOwnerDetails('Exact additive comparison totals',$c['additive_totals']??null).'</div>';
     }

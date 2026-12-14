@@ -18,7 +18,148 @@ DENIED_TOKEN = "fixture-native-denied"
 SECOND_ACTOR_TOKEN = "fixture-second-authorized-actor"
 
 
-def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result):
+def qualify_commercial_contracts(request, cli, native, source_digest, peer_digest, journal_digest):
+    """Actual Native contract probe, exact quote choices, and read-only parity."""
+    before=(source_digest(),peer_digest(),journal_digest())
+    q={"operation":"capabilities","source":True}
+    result=request("campaign_operations","fixture",method="POST",auth=READ_TOKEN,body=q)
+    assert result["ok"],result
+    contract=result["source_contracts"]
+    assert cli(q,token=READ_TOKEN)["source_contracts"]==contract
+    assert contract["availability"]=="not_evaluated",contract
+    assert request("campaign_operations","peer",method="POST",auth=READ_TOKEN,body=q,status=403)["error"]["code"]=="instance_not_authorized"
+    caps=request("capabilities",auth=READ_TOKEN,extra_query={"query":json.dumps({"command":"commercial_quote"})})
+    assert caps["ok"],caps
+    base={"route":"standard","plan_id":7,"customer_id":1001}
+    def quotes(requests,scenario=None,**extra):
+        body=dict(requests=requests,view="rows",**extra)
+        if scenario is not None: body["scenario"]=scenario
+        result=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body=body)
+        assert result["ok"],result
+        return result["quote"]
+    normal=quotes([base])
+    assert normal["page"]["rows"][0]["ordinary"]["final_price_toman"]==60,normal
+    payment=contract["payment_choices"]
+    conditions=contract["commercial_conditions"]
+    lifecycle=contract["lifecycle_conditions"]
+    if not (native/"src/Finance/CommercialConditions.php").exists():
+        assert conditions=={"support":"unsupported","domains":None},conditions
+        assert payment=={"support":"unsupported","service":None,"topup":None},payment
+        assert lifecycle=={"support":"unsupported","kinds":None},lifecycle
+        unavailable=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,
+            body={"requests":[dict(base,payment={"method":"wallet","network":None})],"view":"rows"})
+        assert not unavailable["ok"],unavailable
+    else:
+        assert conditions["support"]==payment["support"]==lifecycle["support"]=="supported",contract
+        choices={(x["method"],x["network"]):x for x in payment["service"]}
+        for key,known in [(("wallet",None),True),(("nowpayments",None),False),(("manual_usdt","TRC20"),True)]:
+            assert choices[key]["network_known"] is known,choices
+        assert all(x["method"]!="wallet" for x in payment["topup"]),payment
+        wallet={"method":"wallet","network":None}
+        hosted={"method":"nowpayments","network":None}
+        trx={"method":"manual_usdt","network":"TRC20"}
+        scenario={"mode":"campaign","terms":{"title":"Synthetic payment conditions","type":"percent","amount":70,
+                  "priority":100,"remaining":100,"limit":1,"config":{"routes":["standard"],"stack":True,
+                  "transaction_conditions":{"kind":"transaction_method","value":["wallet"]}}},
+                  "prospective_group":{"kind":"users","ids":[1001]}}
+        cases=[dict(base,payment=wallet),dict(base,payment=hosted),dict(base,payment=trx),base]
+        answer=quotes(cases,scenario)
+        rows=answer["page"]["rows"]
+        assert rows[0]["prospective"]["final_price_toman"]==30,rows[0]
+        assert rows[1]["prospective"]["final_price_toman"]==60,rows[1]
+        assert rows[2]["prospective"]["final_price_toman"]==60,rows[2]
+        for row,expected in zip(rows[:3],[True,False,True]):
+            assert row["ordinary"]["payment"]["selected"]["network_known"] is expected,row
+        scenario["terms"]["config"]["transaction_conditions"]={"kind":"transaction_network","value":["TRC20"],"negated":True}
+        net=quotes(cases[:3],scenario)["page"]["rows"]
+        assert net[0]["prospective"]["final_price_toman"]==30,net[0]
+        assert net[2]["prospective"]["final_price_toman"]==60,net[2]
+        assert net[1]["prospective"]["final_price_toman"] is None,net[1]
+        assert net[1]["prospective"]["conditional_price_toman"] is not None,net[1]
+        dimensions=["ordinary_payment_method","ordinary_payment_network","ordinary_payment_network_known","prospective_final_price_toman","prospective_conditional_price_toman"]
+        dist=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,
+            body={"requests":cases[:3],"scenario":scenario,"view":"distribution","group_by":dimensions})
+        assert dist["ok"],dist
+        grouped=dist["quote"]["page"]["rows"]
+        assert len(grouped)==3,grouped
+        hosted_row=next(r for r in grouped if r["dimensions"]["ordinary_payment_method"]=="nowpayments")
+        assert hosted_row["dimensions"]["ordinary_payment_network_known"] is False,hosted_row
+        assert hosted_row["dimensions"]["prospective_final_price_toman"] is None,hosted_row
+        for kind,basis,status in [("service_lifecycle","current","completed"),("payment_lifecycle","event","credited")]:
+            leaf={"kind":kind,"basis":basis,"status":status,"operator":"at_least","value":1}
+            for negated in (False,True):
+                tree={"kind":"all","conditions":[{"kind":"users","ids":[1001]},dict(leaf,negated=True) if negated else leaf]}
+                observed=request("audience_preview","fixture",method="POST",auth=READ_TOKEN,body={"definition":tree})
+                assert observed["ok"],observed
+    assert (source_digest(),peer_digest(),journal_digest())==before,"commercial contract reads mutated fixture state"
+    print("COMMERCIAL_CONTRACTS_PASS "+json.dumps({"conditions":conditions["support"],"payment":payment["support"],"lifecycle":lifecycle["support"]}),flush=True)
+
+
+def qualify_subject_quotes(request, sql, source_digest, peer_digest, native):
+    if not (native/"src/Finance/CommercialConditions.php").exists():
+        return
+    from provider_storage_fixture import connection, identity
+    before=(source_digest(),peer_digest())
+    now=int(time.time())
+    seq={t:int(sql(f"SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{t}'")) for t in ("orders_list","service_effects")}
+    order_a,order_b=seq["orders_list"],seq["orders_list"]+1
+    url="https://fixture.invalid"
+    try:
+        sql(connection(2,2,url))
+        for i,oid in enumerate((order_a,order_b)):
+            name=f"n2-subject-{i}"
+            consent="'on'" if i==0 else "'off'"
+            since=str((now-7200)*1000000+123456) if i==0 else "NULL"
+            sql(f"""INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,autoRenew,auto_renew_since_us,auto_renew_start_known)
+                VALUES({oid},1001,'synthetic',7,2,'{name}','fixture-uuid-{i}',{now+86400},'[]',100,1,'{now}',{consent},{since},1)""")
+            eid=seq["service_effects"]+i
+            sql(identity(eid,oid,2,url,700+i,"2026-10-26T05:00:00.123456Z",name,"achbot:v1:"+f"{eid:032x}",
+                dict(group_ids=[1],data_limit=2147483648,expire=now+86400,status="active")))
+            # Native's administrator-bulk origin binds the recorded actor to
+            # this exact order owner for paid-plan eligibility.
+            sql(f"UPDATE service_effects SET actor_userid=1001 WHERE id={eid}")
+        fixture=(source_digest(),peer_digest())
+        scenario={"mode":"campaign","terms":{"title":"Synthetic exact subject","type":"percent","amount":70,
+            "priority":100,"remaining":100,"limit":1,"config":{"routes":["renew"],"stack":True,
+            "subject_conditions":{"kind":"subject_auto_renew","value":True}}},
+            "prospective_group":{"kind":"users","ids":[1001]}}
+        cases=[{"route":"renew","order_id":oid,"customer_id":1001,"payment":{"method":"wallet","network":None}} for oid in (order_a,order_b)]
+        def quote():
+            got=request("commercial_quote","fixture",method="POST",auth=READ_TOKEN,body={"requests":cases,"view":"rows","scenario":scenario})
+            assert got["ok"],got
+            rows=got["quote"]["page"]["rows"]
+            assert all("final_price_toman" in r["ordinary"] and "final_price_toman" in r["prospective"] for r in rows),rows
+            return rows
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"]==30 and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+        scenario["terms"]["config"]["subject_conditions"]={"kind":"subject_continuous","operator":"at_least","value":3600}
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"]==30 and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+        for leaf in ({"kind":"subject_remaining_time","operator":"at_most","value":86400},
+                     {"kind":"subject_remaining_volume","operator":"at_least","value":1},
+                     {"kind":"subject_before_end","value":True,"negated":True},
+                     {"kind":"subject_volume_percent","operator":"at_most","value":25}):
+            scenario["terms"]["config"]["subject_conditions"]=leaf
+            rows=quote()
+            assert all(r["prospective"]["final_price_toman"] is None and r["prospective"]["conditional_price_toman"] is not None for r in rows),rows
+        customer=request("customer","fixture",auth=READ_TOKEN,extra_query={"query":json.dumps({"customer_id":1001,"section":"orders","limit":100})})
+        assert customer["ok"],customer
+        records={r["order_id"]:r for r in customer["instances"]["fixture"]["page"]["rows"]}
+        assert records[order_a]["native_auto_renew"]==1 and records[order_b]["native_auto_renew"]==0,records
+        assert records[order_a]["native_consent_since_us"]==(now-7200)*1000000+123456 and records[order_a]["native_consent_start_known"]==1,records
+        assert (source_digest(),peer_digest())==fixture,"subject quote read mutated source"
+        sql(f"UPDATE orders_list SET auto_renew_start_known=0 WHERE id={order_a}")
+        scenario["terms"]["config"]["subject_conditions"]={"kind":"subject_continuous","operator":"at_least","value":10800}
+        rows=quote()
+        assert rows[0]["prospective"]["final_price_toman"] is None and rows[1]["prospective"]["final_price_toman"]==rows[1]["ordinary"]["final_price_toman"],rows
+    finally:
+        sql(f"DELETE FROM orders_list WHERE id IN ({order_a},{order_b}); DELETE FROM service_effects WHERE id IN ({seq['service_effects']},{seq['service_effects']+1}); UPDATE server_config SET provider_instance_key=REPEAT('a',32),password='fixture-key' WHERE id=2;")
+        sql("; ".join(f"ALTER TABLE {table} AUTO_INCREMENT={n}" for table,n in seq.items()))
+    assert (source_digest(),peer_digest())==before,"subject fixture cleanup changed unrelated state"
+    print("PASS N2 exact order identity: independent consent, exact clock, lower-bound unknown, remaining allowance/percent/before-end unknown without live provider observation, no writes",flush=True)
+
+
+def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result, commercial_contracts_only=False):
     app = work / "coord-api"
     app.mkdir()
     shutil.copy2(ROOT / "api.php", app / "api.php")
@@ -71,6 +212,10 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         def http(query, auth=TOKEN, status=200, instance="fixture", method="POST"):
             return request("campaign_operations", instance, method=method,
                            auth=auth, status=status, body=query)
+        qualify_commercial_contracts(request,cli,pathlib.Path(payload["native"]),source_digest,peer_digest,
+            lambda: (policy_state(),sql("SELECT COUNT(*) FROM growth_operation","growth_coord_fixture")))
+        qualify_subject_quotes(request,sql,source_digest,peer_digest,pathlib.Path(payload["native"]))
+        if commercial_contracts_only: return
         prepare = {"operation": "prepare", "mode": "segment"}
         before = source_digest()
         assert http(prepare, auth=READ_TOKEN, status=403)["error"]["code"] == "capability_not_authorized"
