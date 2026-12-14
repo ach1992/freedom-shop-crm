@@ -230,9 +230,11 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         # Verify the dedicated projections against the actual shared dispatcher.
         for cmd in ("lifecycle","segments","status","review_status"):
             route_overview=dict(view="overview",command=cmd,instance="fixture")
+            # Match the Owner's authorized source scope. The wider preparer
+            # legitimately receives installation-wide planning policy metadata.
+            expected=api_request(cmd,"fixture",auth="fixture-durable-reader")
             _,rendered=web(route_overview,cookie=cookie)
             observed=read_result(rendered)
-            expected=api_request(cmd,"fixture")
             assert observed["ok"] and expected["ok"],(cmd,observed,expected)
             assert set(observed["instances"])=={"fixture"},observed
             row=observed["instances"]["fixture"]
@@ -252,6 +254,22 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
             form_overview=dict(web_action="run_workspace",csrf=token,instance="fixture",form_complete="1")
             result=read_result(web(route_overview,form_overview,cookie)[1])
             assert result["ok"] and result["instances"]["fixture"][status_key]=="success",result
+        # Actual scoped missing-source response; no new snapshot is published
+        # by merely opening the Overview. Preserve the existing peer fixture.
+        saved_peer=copy.deepcopy(cfg["instances"]["peer"])
+        try:
+            cfg["owner_web"]["instances"]["peer"]={"actor":9002,"primary":9001}
+            cfg["instances"]["peer"]["source"]["database"]="unavailable_synthetic_source"
+            save(cfg)
+            _,partial=web(dict(view="overview"),cookie=cookie)
+            partial_result=read_result(partial)
+            assert not partial_result["ok"] and set(partial_result["instances"])=={"fixture","peer"},partial_result
+            assert partial_result["instances"]["peer"]["source_cutoff"] is None,partial_result
+            assert "Known subtotal" in partial and "1 of 2 sources" in partial and "Unavailable" in partial
+        finally:
+            cfg["instances"]["peer"]=saved_peer
+            del cfg["owner_web"]["instances"]["peer"]
+            save(cfg)
         cfg["owner_web"]["capabilities"]=["read"];save(cfg)
         assert "does not have the maintain capability" in web(dict(view="overview",command="refresh"),cookie=cookie)[1]
         cfg["owner_web"]["capabilities"]=["read","maintain","coordinate"];save(cfg)
