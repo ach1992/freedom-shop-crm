@@ -121,7 +121,7 @@ const { chromium } = require(modulePath);
     assert.equal(await editor.locator('form').first().locator('select[name="instance"]').count(),0);
     assert.equal(await editor.locator('form').first().locator('input[name="instance"]').inputValue(),'fixture');
     assert.equal(await editor.locator('form').first().locator('select[name="ws[operation]"]').count(),0);
-    await page.locator('input[name="ws[draft][edits][title][_text]"]').fill('Owner fixture staged edit');
+    await page.locator('textarea[name="ws[draft][edits][title][_text]"]').fill('Owner fixture staged edit');
     await checkLayout('workspace-native-draft-desktop',1280);
     await checkLayout('workspace-native-draft-mobile',390);
     await page.setViewportSize({width:1280,height:900});

@@ -139,31 +139,71 @@ function growthOwnerFormNativeDraft(array $schema): bool {
     $native??=growthApiOperationSchemas()['preview']['properties']->draft;
     return $schema===$native;
 }
+// This is a presentation adapter for the released promotion draft shape,
+// not a quota calculator or a schedule validator. Native owns both.
+function growthOwnerDraftPromotion(stdClass $draft): bool {
+    return in_array($draft->mode??null,['campaign','coupon','gift','topup'],true)
+        &&is_int($draft->original_remaining??null)&&is_bool($draft->remaining_changed??null)
+        &&is_bool($draft->schedule_changed??null);
+}
+function growthOwnerDraftField(mixed $value): array {
+    if (is_bool($value)) return ['type'=>'boolean'];
+    if (is_int($value)) return ['type'=>'integer'];
+    if (is_string($value)) return ['type'=>'string','owner_exact_text'=>true];
+    return ['type'=>'object','nullable'=>true,'description'=>'Exact Native value in JSON. Preserve the returned structure and explicit null values.'];
+}
 function growthOwnerDraftPresentationSchema(stdClass $draft): array {
-    $fields=[];
+    $fields=[];$schedule=[];$promotion=growthOwnerDraftPromotion($draft);
     foreach (get_object_vars($draft) as $key=>$value) {
         // Existing identities and retained terms are not ordinary authoring
         // controls; the full exact request remains available in Advanced.
         if (!preg_match('/^[a-z][a-z0-9_]*$/D',$key)||in_array($key,['id','mode','revision','original_remaining','audience_type','audience_user_id','target_type','target_id'],true)) continue;
-        if ($key==='definition') $fields[$key]=growthApiAudienceDefinition();
-        elseif (is_bool($value)) $fields[$key]=['type'=>'boolean'];
-        elseif (is_int($value)) $fields[$key]=['type'=>'integer'];
-        elseif (is_string($value)) $fields[$key]=['type'=>'string','owner_exact_text'=>true];
-        else $fields[$key]=['type'=>'object','nullable'=>true,'description'=>'Exact Native value in JSON. Preserve the returned structure and explicit null values.'];
+        if ($promotion&&in_array($key,['remaining_changed','schedule_changed'],true)) continue;
+        if ($promotion&&in_array($key,['start','end','relative_duration'],true)) {
+            $schedule[$key]=growthOwnerDraftField($value);
+            $schedule[$key]['owner_label']=match($key) {
+                'start'=>'Start (UTC)','end'=>'End (UTC seconds or null)',default=>'Relative duration (seconds)'
+            };
+            // Keep the exact nullable integer shape when a schedule has no
+            // end or uses a relative duration. Native validates combinations.
+            if ($key==='end') $schedule[$key]=['type'=>'integer','nullable'=>true]+$schedule[$key];
+            continue;
+        }
+        $fields[$key]=$key==='definition'?growthApiAudienceDefinition():growthOwnerDraftField($value);
+        if ($promotion&&$key==='remaining') {
+            $fields[$key]['owner_label']='Remaining capacity';
+            $fields[$key]['description']='Original observed capacity: '.$draft->original_remaining.'. '.
+                ($draft->remaining_changed?'Loaded draft requests replacement.':'Loaded draft retains current capacity.').
+                ' Editing the count requests replacement; returning to the original count retains current capacity. -1 means unlimited.';
+        }
+    }
+    if ($promotion) {
+        $required=array_keys($schedule);
+        $schedule['replace_unchanged']=['type'=>'boolean','enum'=>[true],
+            'owner_label'=>'Explicitly replace even if dates are unchanged',
+            'description'=>'Optional. Changing schedule values already requests replacement.'];
+        $fields['schedule_edit']=growthApiObject($schedule,$required)+[
+            'owner_label'=>'Schedule',
+            'description'=>($draft->schedule_changed?'Loaded draft already requests schedule replacement.':'Loaded schedule is retained unless edited.').
+                ' Changes request explicit replacement. Unchanged dates preserve the loaded intent. Reload the live definition to discard a previously staged replacement.'];
     }
     return growthApiObject($fields,array_keys($fields));
+}
+function growthOwnerDraftFormValues(stdClass $draft,array $schema): array {
+    $projected=new stdClass();
+    foreach ((array)$schema['properties'] as $key=>$field) {
+        if ($key==='schedule_edit'&&growthOwnerDraftPromotion($draft)) {
+            $projected->$key=(object)array_intersect_key(get_object_vars($draft),array_flip(['start','end','relative_duration']));
+        } else $projected->$key=$draft->$key;
+    }
+    return growthOwnerFormValue($schema,$projected);
 }
 function growthOwnerDraftFields(string $name,array $value): string {
     $base=$value['_native_base']??null;
     if (!is_string($base)) return '';
     try {$draft=growthOwnerConsoleObject($base);}catch(Throwable) {return '';}
     $schema=growthOwnerDraftPresentationSchema($draft);
-    $edits=is_array($value['edits']??null)?$value['edits']:growthOwnerFormValue($schema,$draft);
-    if (!is_array($edits)) {
-        $edits=[];
-        foreach ((array)$schema['properties'] as $key=>$field)
-            $edits[$key]=growthOwnerFormValue($field,$draft->$key);
-    }
+    $edits=is_array($value['edits']??null)?$value['edits']:growthOwnerDraftFormValues($draft,$schema);
     $html='<div class="draft-editor"><div class="draft-identity"><strong>'.growthOwnerEscape(growthOwnerLabel((string)($draft->mode??'Native draft'))).'</strong>'.
         '<span>'.growthOwnerEscape(isset($draft->id)?'Native ID '.$draft->id:'New working definition').'</span></div>'.
         growthOwnerHidden([$name.'[_native_base]'=>$base]).
@@ -177,17 +217,37 @@ function growthOwnerDraftRead(array $value): stdClass {
         throw new RuntimeException('owner_request_parameter_invalid');
     $draft=growthOwnerConsoleObject($value['_native_base']);
     $changes=growthOwnerFormRead(growthOwnerDraftPresentationSchema($draft),$value['edits']);
+    if (growthOwnerDraftPromotion($draft)) {
+        // Match the Native editor's edit-intent semantics. Do not recalculate
+        // live remaining capacity or replace the original observation.
+        if ($changes->remaining!==$draft->remaining)
+            $draft->remaining_changed=$changes->remaining!==$draft->original_remaining;
+        $schedule=$changes->schedule_edit;
+        if (!$schedule instanceof stdClass) throw new RuntimeException('owner_request_parameter_invalid');
+        $replace=($schedule->replace_unchanged??false)===true;
+        foreach (['start','end','relative_duration'] as $key) {
+            if (!property_exists($schedule,$key)) continue;
+            if (!property_exists($draft,$key)||$schedule->$key!==$draft->$key) $replace=true;
+            $draft->$key=$schedule->$key;
+        }
+        if ($replace) $draft->schedule_changed=true;
+        unset($changes->schedule_edit);
+    }
     foreach (get_object_vars($changes) as $key=>$part) $draft->$key=$part;
     return $draft;
 }
 function growthOwnerFormValue(array $schema,mixed $value): mixed {
     if (growthOwnerFormNativeDraft($schema)&&$value instanceof stdClass&&property_exists($value,'id')&&property_exists($value,'mode')&&property_exists($value,'revision')) {
         $fields=growthOwnerDraftPresentationSchema($value);
-        $edits=[];
-        foreach ((array)$fields['properties'] as $key=>$field) $edits[$key]=growthOwnerFormValue($field,$value->$key);
-        return ['_native_base'=>growthJson($value),'edits'=>$edits];
+        return ['_native_base'=>growthJson($value),'edits'=>growthOwnerDraftFormValues($value,$fields)];
     }
-    if ($schema['owner_exact_text']??false) return ['_text'=>(string)$value];
+    if ($schema['owner_exact_text']??false) {
+        // HTML parsing/form submission normalizes CR, LF and NUL. An exact
+        // JSON string escapes these characters before the HTML boundary.
+        // Ordinary text remains easy to edit; exact mode retains all bytes.
+        return preg_match('/[\x00-\x1f\x7f]/',(string)$value)
+            ?['_exact_json'=>growthJson($value)]:['_text'=>(string)$value];
+    }
     $schema=growthOwnerFormPresentationSchema($schema);
     if (growthOwnerFormUnion($schema)) {
         $i=growthOwnerFormUnionIndex($schema,$value);
@@ -236,18 +296,20 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         $required=in_array($key,$schema['required']??[],true)&&$requiredParent;
         $name=$prefix.'['.$key.']';
         $value=$values[$key]??null;
-        $label=growthOwnerLabel((string)$key);
+        $label=$field['owner_label']??growthOwnerLabel((string)$key);
         $path=' data-schema-path="'.growthOwnerEscape($name).'"';
         if (growthOwnerFormNativeDraft($field)&&is_array($value)&&isset($value['_native_base'])) {
             $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
             continue;
         }
         if (($field['owner_exact_text']??false)&&is_array($value)&&array_key_exists('_text',$value)) {
-            $html.='<label class="field"'.$path.'><span>'.growthOwnerEscape($label).'</span><input name="'.growthOwnerEscape($name).'[_text]" value="'.growthOwnerEscape($value['_text']).'"></label>';
+            $html.='<label class="field"'.$path.'><span>'.growthOwnerEscape($label).'</span><textarea class="plain-text" name="'.growthOwnerEscape($name).'[_text]" rows="1">'."\n".growthOwnerEscape($value['_text']).'</textarea>'.
+                '<small class="help">Plain text uses LF line breaks. For exact CR/CRLF or control characters, use Advanced JSON.</small></label>';
             continue;
         }
         if (is_array($value)&&isset($value['_exact_json'])) {
-            $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).' (exact JSON)</span><textarea name="'.growthOwnerEscape($name).'[_exact_json]" rows="2" required>'.growthOwnerEscape($value['_exact_json']).'</textarea></label>';
+            $html.='<label class="field wide"'.$path.'><span>'.growthOwnerEscape($label).' (exact JSON)</span><textarea name="'.growthOwnerEscape($name).'[_exact_json]" rows="2" required>'.growthOwnerEscape($value['_exact_json']).'</textarea>'.
+                (($field['owner_exact_text']??false)?'<small class="help">JSON string: keep quotes and escape exact line breaks or control characters. Empty string: &quot;&quot;.</small>':'').'</label>';
             continue;
         }
         $field=growthOwnerFormPresentationSchema($field);
@@ -271,6 +333,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
             $children=is_array($value)?$value:[];
             $html.='<details class="field-group wide"'.$path.($required||growthOwnerFormHasInput(array_diff_key($children,['_form_include'=>true]))?' open':'').'><summary>'.
                 growthOwnerEscape($label).($required?' *':'').'</summary>'.
+                (is_string($field['description']??null)?'<p class="help">'.growthOwnerEscape($field['description']).'</p>':'').
                 growthOwnerFormFields($field,$name,$children,$required).
                 ($required?growthOwnerHidden([$name.'[_form_include]'=>'1']):
                     '<label class="choice"><input type="checkbox" name="'.growthOwnerEscape($name).'[_form_include]" value="1"'.
@@ -368,11 +431,16 @@ function growthOwnerFormRead(array $schema,array $values): stdClass {
         $value=$values[$key]??null;
         if (is_array($value)&&array_key_exists('_exact_json',$value)) {
             if (!is_string($value['_exact_json'])) throw new RuntimeException('owner_request_parameter_invalid');
-            $out->$key=json_decode($value['_exact_json'],false,512,JSON_THROW_ON_ERROR);
+            $decoded=json_decode($value['_exact_json'],false,512,JSON_THROW_ON_ERROR);
+            if (($original['owner_exact_text']??false)&&!is_string($decoded))
+                throw new RuntimeException('owner_request_parameter_invalid');
+            $out->$key=$decoded;
             continue;
         }
         if (($original['owner_exact_text']??false)&&is_array($value)&&is_string($value['_text']??null)) {
-            $out->$key=$value['_text'];continue;
+            // Native form submission encodes textarea line endings as CRLF.
+            // Plain text explicitly uses LF; exact JSON is never normalized.
+            $out->$key=str_replace(["\r\n","\r"],"\n",$value['_text']);continue;
         }
         if (growthOwnerFormNativeDraft($original)&&is_array($value)&&isset($value['_native_base'])) {
             $out->$key=growthOwnerDraftRead($value);continue;

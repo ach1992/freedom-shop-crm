@@ -73,7 +73,13 @@ with the submitted controls collapsed but available for adjustment. Native
 campaign lists expose the actual list continuation, record inspection and
 working-definition preparation. The returned draft identity and retained terms
 flow into a prefilled editor (ordinary scalar fields and audience controls;
-exact JSON for complex Native values). The loaded source and operation
+exact JSON for complex Native values and strings containing control characters.
+Ordinary text edits use LF line breaks; escaped JSON retains exact CR/LF/CRLF,
+Unicode and empty strings without HTML normalization. Promotion quota edits
+derive the Native replacement flag from the original observed count; unchanged
+quota retains the loaded intent. Schedule edits request replacement, with an
+explicit option to replace even when dates are unchanged. Native still owns
+current capacity, stale revision, authorization and approval checks). The loaded source and operation
 reference remain visible without redundant selectors. Preview creates the existing durable
 review intent; it does not save or apply the Native draft. Open its operation
 record for exact reviewed execution or recovery. Advanced request/Capability

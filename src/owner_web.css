@@ -229,3 +229,5 @@ section,.panel,details,.table-wrap,.reference-field { min-inline-size: 0; max-in
 .draft-scope strong,.draft-scope span { display: block; margin-block-start: .2rem; overflow-wrap: anywhere; }
 .prepared-draft .workspace-request { background: var(--surface); }
 @media(max-width:520px) { .draft-scope { grid-template-columns: minmax(0,1fr); } }
+
+textarea.plain-text { font-family: inherit; }
