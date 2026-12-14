@@ -294,6 +294,48 @@ line",""]],
         self.assertIn("Open operation",r["html"])
         self.assertEqual(r["error"],"test_error (test)")
 
+    def test_owner_overview_exact_partial_and_unknown(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $row=['snapshot_semantics_current'=>true,'freshness'=>'stale',
+            'name'=>'<script>unsafe</script>','source_cutoff'=>1700000000,
+            'lifecycle'=>(object)['totals'=>(object)['users'=>PHP_INT_MAX,'paid_history'=>0,
+                'buy_sales30'=>PHP_INT_MAX,'renew_sales30'=>1,'addon_sales30'=>0]]];
+        $other=$row;
+        $old=array_replace($row,['snapshot_semantics_current'=>false,'freshness'=>'last_good_previous_semantics']);
+        $missing=['snapshot_semantics_current'=>null,'freshness'=>'unavailable'];
+        $rows=['one'=>$row,'two'=>$other,'old'=>$old,'missing'=>$missing];
+        $out=['ok'=>false,'instances'=>(object)$rows];
+        echo growthJson([
+            'exact'=>growthOwnerOverviewAggregate($rows,fn($r)=>growthOwnerOverviewMetric($r,['users'])),
+            'net'=>growthOwnerOverviewMetric($row,['buy_sales30','renew_sales30','addon_sales30']),
+            'zero'=>growthOwnerOverviewAggregate($rows,fn($r)=>growthOwnerOverviewMetric($r,['paid_history'])),
+            'unknown'=>growthOwnerOverviewAggregate($rows,fn($r)=>growthOwnerOverviewMetric($r,['paid_no_valid'])),
+            'empty'=>growthOwnerOverviewAggregate([],fn($r)=>0),
+            'html'=>growthOwnerOverviewBusiness($out,null,null,4,null),
+            'bar'=>growthOwnerOverviewBar(0,0),
+            'no_bar'=>growthOwnerOverviewBar(null,0),
+            'review'=>growthOwnerOverviewReview(['one'=>['review_report'=>['periods'=>['current'=>['financial_coverage_complete'=>false]]]]])
+        ]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
+        self.assertEqual(r["exact"],["18446744073709551614",2])
+        self.assertEqual(r["net"],"9223372036854775808")
+        self.assertEqual(r["zero"],[0,2])
+        self.assertEqual(r["unknown"],[None,0])
+        self.assertEqual(r["empty"],[None,0])
+        self.assertIn("Known subtotal",r["html"])
+        self.assertIn("18,446,744,073,709,551,614",r["html"])
+        self.assertIn("Not available",r["html"])
+        self.assertIn("Previous / unverified definition",r["html"])
+        self.assertIn("Stale",r["html"])
+        self.assertIn("&lt;script&gt;unsafe&lt;/script&gt;",r["html"])
+        self.assertNotIn("<script>unsafe</script>",r["html"])
+        self.assertIn('width="0.000000"',r["bar"])
+        self.assertNotIn("<svg",r["no_bar"])
+        self.assertIn("Incomplete",r["review"])
+        self.assertIn("Unknown",r["review"])
+
     def test_typed_plan_contract(self):
         php=r"""
         require 'src/application.php';

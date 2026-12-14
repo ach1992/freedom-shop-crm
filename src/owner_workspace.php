@@ -155,12 +155,9 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
         growthOwnerConsoleForm($config,$principal,array_replace($route,['view'=>'catalog']),$csrf,$advanced,$schema).'</details></details>';
     return $html;
 }
-function growthOwnerWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $outcome,array $submitted): string {
-    [$title,$description,$commands]=growthOwnerWorkspaces()[$route['view']];
+function growthOwnerWorkspaceTabs(array $route,string $title,array $commands): string {
     $command=growthOwnerWorkspaceCommand($route);
-    $route['command']=$command;
-    if (is_string($request['instance']??null)&&isset($principal['instances'][$request['instance']])) $route['instance']=$request['instance'];
-    $html='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($description).'</p></div></div><div class="workspace-tabs" aria-label="'.growthOwnerEscape($title).' tools">';
+    $html='<div class="workspace-tabs" aria-label="'.growthOwnerEscape($title).' tools">';
     foreach ($commands as $key=>$label) {
         if (!isset(growthApiCommands()[$key])) continue;
         $target=['view'=>$route['view'],'command'=>$key];
@@ -168,15 +165,16 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
         $html.='<a'.($key===$command?' aria-current="page"':'').' href="'.growthOwnerEscape(growthOwnerHref($target)).'">'.growthOwnerEscape($label).'</a>';
     }
     $html.='</div>';
-    if ($route['view']==='overview'&&in_array($command,['status','lifecycle'],true)&&$outcome===null&&$request===null&&!$submitted) {
-        try {
-            $r=growthOwnerConsoleRequest(['command'=>$command,'instance'=>$route['instance']??null]);
-            $outcome=growthOwnerConsoleRun($config,$principal,$r)['body'];
-            $request=$r;
-        } catch (Throwable $e) {
-            $html.=growthOwnerNotice(growthError($e,'owner_overview')['code'],true);
-        }
-    }
+    return $html;
+}
+function growthOwnerWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $outcome,array $submitted): string {
+    [$title,$description,$commands]=growthOwnerWorkspaces()[$route['view']];
+    $command=growthOwnerWorkspaceCommand($route);
+    $route['command']=$command;
+    if (is_string($request['instance']??null)&&isset($principal['instances'][$request['instance']])) $route['instance']=$request['instance'];
+    if ($route['view']==='overview') return growthOwnerOverview($config,$principal,$route,$csrf,$request,$outcome,$submitted);
+    $html='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($description).'</p></div></div>'.
+        growthOwnerWorkspaceTabs($route,$title,$commands);
     if ($command==='customer'&&isset($route['customer_id'],$route['instance'])&&$outcome===null&&$request===null&&!$submitted) {
         try {
             $id=growthUInt($route['customer_id']);
@@ -185,36 +183,6 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
                 'query'=>(object)['customer_id'=>$id,'section'=>$section]]);
             $outcome=growthOwnerConsoleRun($config,$principal,$r)['body'];$request=$r;
         } catch (Throwable $e) {$html.=growthOwnerNotice(growthError($e,'owner_customer')['code'],true);}
-    }
-    if ($route['view']==='overview'&&in_array($command,['status','lifecycle'],true)) {
-        if (isset($outcome['instances'])) {
-            $html.='<div class="quick-grid instance-grid">';
-            foreach ((array)$outcome['instances'] as $instance=>$data) {
-                $data=(array)$data;
-                $html.='<article class="quick-link"><strong>'.growthOwnerEscape($data['name']??$instance).'</strong>'.
-                    growthOwnerStateBadge((string)($data['last_attempt']??'unavailable')).
-                    '<span>Freshness: '.growthOwnerEscape(growthOwnerLabel((string)($data['freshness']??'unverified'))).(is_int($data['age_seconds']??null)?' &middot; '.growthOwnerEscape($data['age_seconds']).' s source age':'').'</span>'.
-                    '<span>Source cutoff: '.growthOwnerDisplayValue($data['source_cutoff']??null,'source_cutoff').'</span>'.
-                    '<span>Last successful refresh: '.growthOwnerDisplayValue($data['last_success_at']??null,'last_success_at').'</span>';
-                if (isset($data['lifecycle'])) {
-                    $l=(array)$data['lifecycle'];$totals=(array)($l['totals']??[]);
-                    $html.='<div class="overview-metrics">';
-                    foreach (['users'=>'Accounts','paid_history'=>'Paid history','buy_sales30'=>'Retained buy net (30 days, Toman)',
-                        'renew_sales30'=>'Retained renewal net (30 days, Toman)','addon_sales30'=>'Retained add-on net (30 days, Toman)',
-                        'paid_no_valid'=>'Paid, no valid local subscription'] as $metric=>$label)
-                        $html.='<div><small>'.growthOwnerEscape($label).'</small><strong>'.growthOwnerDisplayValue($totals[$metric]??null).'</strong></div>';
-                    $html.='</div><small class="muted">Retained dated positive service evidence; not full accounting revenue or profit.</small>';
-                }
-                $html.='</article>';
-            }
-            $html.='</div>';
-        }
-        $html.='<div class="quick-grid">';
-        foreach (['customers','campaigns','analytics','opportunities'] as $view) {
-            [$name,$summary]=growthOwnerWorkspaces()[$view];
-            $html.='<a class="quick-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>$view])).'"><strong>'.growthOwnerEscape($name).'</strong><span>'.growthOwnerEscape($summary).'</span><span class="quick-arrow">'.growthOwnerIcon('arrow-right').'</span></a>';
-        }
-        $html.='</div>';
     }
     $success=($outcome['ok']??false)===true;
     return $html.growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,$submitted,$success).

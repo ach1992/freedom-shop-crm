@@ -97,6 +97,7 @@ DOMAINS = {
     "src/third-party/Lucide-LICENSE.txt": {"package", "unit:api_contract"},
     "src/owner_web.js": COORD,
     "src/owner_workspace.php": COORD | {"unit:api_contract"},
+    "src/owner_overview.php": COORD | {"unit:api_contract"},
     "src/owner_forms.php": COORD | {"unit:api_contract"},
     "src/entry/owner.php": COORD,
     "tests/qualify_owner_web.py": COORD,

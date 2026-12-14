@@ -227,6 +227,35 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         overview,overview_html=web(dict(view="overview"),cookie=cookie)
         assert "Overview</h1>" in overview_html and "Source cutoff" in overview_html
         assert "script-src 'nonce-" in overview["Content-Security-Policy"]
+        # Verify the dedicated projections against the actual shared dispatcher.
+        for cmd in ("lifecycle","segments","status","review_status"):
+            route_overview=dict(view="overview",command=cmd,instance="fixture")
+            _,rendered=web(route_overview,cookie=cookie)
+            observed=read_result(rendered)
+            expected=api_request(cmd,"fixture")
+            assert observed["ok"] and expected["ok"],(cmd,observed,expected)
+            assert set(observed["instances"])=={"fixture"},observed
+            row=observed["instances"]["fixture"]
+            compare=expected["instances"]["fixture"]
+            for key in ("source_cutoff","last_success_at","snapshot_semantics_current"):
+                assert row.get(key)==compare.get(key),(cmd,key,row,compare)
+            for key in ("lifecycle","segments","review_report"):
+                if key in compare:assert row[key]==compare[key],(cmd,key)
+            assert 'class="result-panel"' not in rendered
+        assert 'class="overview-kpi"' in overview_html and 'class="overview-bar"' in overview_html
+        denied=web(dict(view="overview",instance="peer"),cookie=cookie)[1]
+        assert "instance_not_authorized" in denied and 'class="overview-bar"' not in denied
+        for cmd,status_key in (("refresh","refresh"),("review","review")):
+            route_overview=dict(view="overview",command=cmd,instance="fixture")
+            _,rendered=web(route_overview,cookie=cookie)
+            assert "Current retained status" in rendered
+            form_overview=dict(web_action="run_workspace",csrf=token,instance="fixture",form_complete="1")
+            result=read_result(web(route_overview,form_overview,cookie)[1])
+            assert result["ok"] and result["instances"]["fixture"][status_key]=="success",result
+        cfg["owner_web"]["capabilities"]=["read"];save(cfg)
+        assert "does not have the maintain capability" in web(dict(view="overview",command="refresh"),cookie=cookie)[1]
+        cfg["owner_web"]["capabilities"]=["read","maintain","coordinate"];save(cfg)
+        print("OWNER_OVERVIEW_PASS scoped retained data parity, explicit maintenance, and authorization",flush=True)
         from html import unescape
         import time
         def workspace_result(route,fields):
