@@ -74,6 +74,10 @@ function growthOwnerOperationRequest(array $i): string {
     $html=growthOwnerReadable(['domain'=>$i['domain'],'type'=>$i['mode'],'requested_action'=>$request['transition']??$i['operation_action']]);
     if ($draft) {
         $material=array_intersect_key($draft,array_flip(['id','title','type','amount','remaining','start','end','relative_duration','schedule_changed','remaining_changed','code','group','purpose','stage_only','copy_new']));
+        if (!empty($draft['stage_only'])) {
+            $material=array_intersect_key($material,array_flip(['id','title','stage_only']));
+            $html.='<p class="muted">Stage-only edit. The parent commercial terms are retained for identity, not changed by this operation.</p>';
+        }
         if ($material) $html.='<h3>Requested definition</h3>'.growthOwnerReadable($material);
         if (isset($draft['stages'])&&is_array($draft['stages']))
             $html.='<p class="muted">'.count($draft['stages']).' authored stages in this request.</p>';

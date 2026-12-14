@@ -15,7 +15,8 @@ const { chromium } = require(modulePath);
     await page.getByLabel('Username').fill('fixture-owner');
     await page.getByLabel('Password').fill('synthetic-owner-password');
     await page.getByRole('button',{name:'Sign in',exact:true}).click();
-    await page.waitForURL(route);
+    await page.waitForURL(url=>url.searchParams.get('view')==='inbox'&&url.searchParams.get('kind')==='plans'&&url.searchParams.get('instance')==='fixture');
+    await page.getByRole('heading',{name:'Plans',exact:true}).waitFor();
     const layout=async(label,width)=>{
       await page.setViewportSize({width,height:900});
       const result=await page.evaluate(()=>{
