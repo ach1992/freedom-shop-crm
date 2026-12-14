@@ -65,6 +65,27 @@ const fixture=JSON.parse(fixtureJson);
     await field('[title][_text]').fill(plainTitle);
     await preview('plain-multiline-empty-code',{...campaign,title:plainTitle},campaign.remaining);
 
+    if (fixture.conditional_campaign) {
+      const original=fixture.conditional_campaign;
+      await load(original);
+      const config='[config][choices][0]';
+      assert.equal(await field('[config][variant]').inputValue(),'0');
+      const subject=config+'[subject_conditions]';
+      const transaction=config+'[transaction_conditions]';
+      await field(subject+'[variant]').selectOption({label:'Subject continuous'});
+      const subjectIndex=await field(subject+'[variant]').inputValue();
+      await field(subject+'[choices]['+subjectIndex+'][operator]').selectOption('"at_least"');
+      await field(subject+'[choices]['+subjectIndex+'][value]').fill('7200');
+      await field(transaction+'[variant]').selectOption({label:'Transaction method'});
+      const transactionIndex=await field(transaction+'[variant]').inputValue();
+      await field(transaction+'[choices]['+transactionIndex+'][value][lines]').fill('manual_usdt');
+      await preview('native-commercial-guided-edit',{
+        ...original,config:{...original.config,
+          subject_conditions:{kind:'subject_continuous',operator:'at_least',value:7200},
+          transaction_conditions:{kind:'transaction_method',value:['manual_usdt']}}
+      },original.remaining);
+    }
+
     const coupon=fixture.coupon;
     await load(coupon);
     assert.equal(await field('[remaining_changed]').count(),0);

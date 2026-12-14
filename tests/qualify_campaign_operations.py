@@ -115,6 +115,9 @@ def qualify_subject_quotes(request, sql, source_digest, peer_digest, native):
             eid=seq["service_effects"]+i
             sql(identity(eid,oid,2,url,700+i,"2026-10-26T05:00:00.123456Z",name,"achbot:v1:"+f"{eid:032x}",
                 dict(group_ids=[1],data_limit=2147483648,expire=now+86400,status="active")))
+            # Native's administrator-bulk origin binds the recorded actor to
+            # this exact order owner for paid-plan eligibility.
+            sql(f"UPDATE service_effects SET actor_userid=1001 WHERE id={eid}")
         fixture=(source_digest(),peer_digest())
         scenario={"mode":"campaign","terms":{"title":"Synthetic exact subject","type":"percent","amount":70,
             "priority":100,"remaining":100,"limit":1,"config":{"routes":["renew"],"stack":True,
