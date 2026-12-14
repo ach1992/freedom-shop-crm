@@ -17,7 +17,23 @@ def seed_campaign_measurement(app,env,cfg,native_result,sql):
         broadcast_id=native_result["broadcast"])
     journey=dict(campaign_id="existing-pilot",instance="fixture",
         original_broadcast_id=native_result["broadcast"],rule_id=native_result["campaign"],occurrences=[])
-    php="""require $argv[1].'/src/campaign_journey.php';$c=json_decode(file_get_contents($argv[1].'/config/config.json'),true,512,JSON_THROW_ON_ERROR);$d=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);growthMeasurementImport($c,$d->measurement);growthJourneyImport($c,$d->journey);"""
+    # Add this fixture binding without replacing the other registered
+    # measurements/journeys created by the comprehensive durable suite.
+    # Reuse the production validators, lock and row writers on the owned DB.
+    php="""require $argv[1].'/src/campaign_journey.php';
+    $c=json_decode(file_get_contents($argv[1].'/config/config.json'),true,512,JSON_THROW_ON_ERROR);
+    $d=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);
+    $db=growthConnect($c['analytics']);$db->begin_transaction();
+    try {
+        growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
+        $models=growthMeasurementImportModels($c,$d->measurement);
+        growthMeasurementImportCheck($db,$models);
+        foreach ($models as $m) growthMeasurementWriteLocked($db,$m);
+        [$journeys,$measurements]=growthJourneyImportBind($db,$c,growthJourneyImportModels($c,$d->journey));
+        foreach ($journeys as $j) growthJourneyWriteLocked($db,$j);
+        if (!$db->commit()) throw new RuntimeException('fixture_measurement_commit_unconfirmed');
+    } catch (Throwable $e) {$db->rollback();throw $e;}
+    finally {$db->close();}"""
     subprocess.run(["php","-r",php,str(app)],env=env,check=True,capture_output=True,
         input=json.dumps(dict(measurement=dict(format_version=1,measurements=[measurement]),
             journey=dict(format_version=1,journeys=[journey]))),text=True)
