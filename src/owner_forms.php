@@ -154,12 +154,14 @@ function growthOwnerDraftField(mixed $value): array {
 }
 function growthOwnerDraftPresentationSchema(stdClass $draft): array {
     $fields=[];$schedule=[];$promotion=growthOwnerDraftPromotion($draft);
+    $relative=$promotion&&isset($draft->relative_duration);
     foreach (get_object_vars($draft) as $key=>$value) {
         // Existing identities and retained terms are not ordinary authoring
         // controls; the full exact request remains available in Advanced.
         if (!preg_match('/^[a-z][a-z0-9_]*$/D',$key)||in_array($key,['id','mode','revision','original_remaining','audience_type','audience_user_id','target_type','target_id'],true)) continue;
         if ($promotion&&in_array($key,['remaining_changed','schedule_changed'],true)) continue;
         if ($promotion&&in_array($key,['start','end','relative_duration'],true)) {
+            if ($relative&&in_array($key,['end','relative_duration'],true)) continue;
             $schedule[$key]=growthOwnerDraftField($value);
             $schedule[$key]['owner_label']=match($key) {
                 'start'=>'Start (UTC)','end'=>'End (UTC seconds or null)',default=>'Relative duration (seconds)'
@@ -172,12 +174,24 @@ function growthOwnerDraftPresentationSchema(stdClass $draft): array {
         $fields[$key]=$key==='definition'?growthApiAudienceDefinition():growthOwnerDraftField($value);
         if ($promotion&&$key==='remaining') {
             $fields[$key]['owner_label']='Remaining capacity';
-            $fields[$key]['description']='Original observed capacity: '.$draft->original_remaining.'. '.
+            $fields[$key]['description']=(isset($draft->id)?'Original observed capacity: ':'Loaded default capacity: ').$draft->original_remaining.'. '.
                 ($draft->remaining_changed?'Loaded draft requests replacement.':'Loaded draft retains current capacity.').
                 ' Editing the count requests replacement; returning to the original count retains current capacity. -1 means unlimited.';
         }
     }
     if ($promotion) {
+        if ($relative) {
+            // Native's end editor chooses absolute/no end OR relative
+            // duration. Do not expose two competing effective end values.
+            $schedule['end_rule']=['oneOf'=>[
+                growthApiObject(['kind'=>growthApiEnum(['relative']),
+                    'relative_duration'=>['type'=>'integer','owner_label'=>'Duration (seconds)']],
+                    ['kind','relative_duration'])+['title'=>'Relative duration'],
+                growthApiObject(['kind'=>growthApiEnum(['absolute']),
+                    'end'=>['type'=>'integer','nullable'=>true,'owner_label'=>'End (UTC seconds or null)']],
+                    ['kind','end'])+['title'=>'Absolute end / no end']
+            ],'owner_label'=>'End policy'];
+        }
         $required=array_keys($schedule);
         $schedule['replace_unchanged']=['type'=>'boolean','enum'=>[true],
             'owner_label'=>'Explicitly replace even if dates are unchanged',
@@ -194,6 +208,10 @@ function growthOwnerDraftFormValues(stdClass $draft,array $schema): array {
     foreach ((array)$schema['properties'] as $key=>$field) {
         if ($key==='schedule_edit'&&growthOwnerDraftPromotion($draft)) {
             $projected->$key=(object)array_intersect_key(get_object_vars($draft),array_flip(['start','end','relative_duration']));
+            if (isset($draft->relative_duration)) {
+                unset($projected->$key->end,$projected->$key->relative_duration);
+                $projected->$key->end_rule=(object)['kind'=>'relative','relative_duration'=>$draft->relative_duration];
+            }
         } else $projected->$key=$draft->$key;
     }
     return growthOwnerFormValue($schema,$projected);
@@ -225,6 +243,19 @@ function growthOwnerDraftRead(array $value): stdClass {
         $schedule=$changes->schedule_edit;
         if (!$schedule instanceof stdClass) throw new RuntimeException('owner_request_parameter_invalid');
         $replace=($schedule->replace_unchanged??false)===true;
+        if (isset($draft->relative_duration)) {
+            $rule=$schedule->end_rule??null;
+            if (!$rule instanceof stdClass) throw new RuntimeException('owner_request_parameter_invalid');
+            if (($rule->kind??null)==='relative'&&property_exists($rule,'relative_duration')) {
+                if ($rule->relative_duration!==$draft->relative_duration) {
+                    $draft->relative_duration=$rule->relative_duration;
+                    $draft->end=null;$replace=true;
+                }
+            } elseif (($rule->kind??null)==='absolute'&&property_exists($rule,'end')) {
+                unset($draft->relative_duration);
+                $draft->end=$rule->end;$replace=true;
+            } else throw new RuntimeException('owner_request_parameter_invalid');
+        }
         foreach (['start','end','relative_duration'] as $key) {
             if (!property_exists($schedule,$key)) continue;
             if (!property_exists($draft,$key)||$schedule->$key!==$draft->$key) $replace=true;

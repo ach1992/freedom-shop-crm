@@ -222,6 +222,14 @@ line",""]],
         $time=growthOwnerDraftRead($schedule);
         $explicit=$form;$explicit['edits']['schedule_edit']['replace_unchanged']='true';
         $sameTime=growthOwnerDraftRead($explicit);
+        $relative=clone $base;$relative->id=null;$relative->revision=null;
+        $relative->start=0;$relative->relative_duration=3600;$relative->schedule_changed=true;
+        $relativeForm=growthOwnerFormValue($schema,$relative);
+        $relativeRound=growthOwnerDraftRead($relativeForm);
+        $relativeForm['edits']['schedule_edit']['end_rule']['choices'][0]['relative_duration']='7200';
+        $relativeEdited=growthOwnerDraftRead($relativeForm);
+        $relativeForm['edits']['schedule_edit']['end_rule']=['variant'=>'1','choices'=>[1=>['kind'=>'"absolute"','end'=>'1700003600']]];
+        $absoluteEdited=growthOwnerDraftRead($relativeForm);
         $text=$form;$text['edits']['title']['_exact_json']=growthJson("Edited\rline\nnext\r\n");
         $exact=growthOwnerDraftRead($text);
         $plain=clone $base;$plain->title='Plain';$plain->code='';
@@ -229,7 +237,7 @@ line",""]],
         $plainForm['edits']['title']['_text']="New\r\nordinary";
         $plainEdited=growthOwnerDraftRead($plainForm);
         echo growthJson(compact('base','unchanged','html','changed','reverted','savedRetained',
-            'savedReverted','time','sameTime','exact','plainEdited'));
+            'savedReverted','time','sameTime','relative','relativeRound','relativeEdited','absoluteEdited','exact','plainEdited'));
         """
         r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,
             capture_output=True,check=True).stdout)
@@ -241,6 +249,11 @@ line",""]],
         self.assertEqual(r["savedReverted"],base)
         self.assertEqual(r["time"],dict(base,end=1700003600,schedule_changed=True))
         self.assertEqual(r["sameTime"],dict(base,schedule_changed=True))
+        self.assertEqual(r["relativeRound"],r["relative"])
+        self.assertEqual(r["relativeEdited"],dict(r["relative"],relative_duration=7200))
+        absolute=dict(r["relative"],end=1700003600)
+        del absolute["relative_duration"]
+        self.assertEqual(r["absoluteEdited"],absolute)
         self.assertEqual(r["exact"],dict(base,title="Edited\rline\nnext\r\n"))
         self.assertEqual(r["plainEdited"],dict(base,title="New\nordinary",code=""))
         self.assertIn('name="draft[edits][title][_exact_json]"',r["html"])

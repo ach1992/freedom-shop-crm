@@ -11,7 +11,7 @@ const fixture=JSON.parse(fixtureJson);
     page.setDefaultTimeout(15000);
     const errors=[];
     page.on('pageerror', e=>errors.push(e.message));
-    const route=base+'?view=campaigns&command=campaign_operations&subaction=prepare&instance=fixture';
+    const route=base+'?view=campaigns&instance=fixture&command=campaign_operations&subaction=prepare';
     await page.goto(route);
     await page.getByLabel('Username').fill('fixture-owner');
     await page.getByLabel('Password').fill('synthetic-owner-password');
