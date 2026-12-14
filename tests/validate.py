@@ -75,6 +75,7 @@ DOMAINS = {
     "src/selection.php": GROWTH | COORD,
     "src/crm_records.php": ALL,
     "src/native_transitions.php": COORD,
+    "src/native_campaign_drafts.php": COORD,
     "tests/qualify_ai_workflow.py": COORD,
     "scripts/native_campaign_operations.php": COORD,
     "tests/qualify_campaign_operations.py": COORD,

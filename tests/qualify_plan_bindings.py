@@ -264,9 +264,9 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
         lambda value,verb:check_equal(sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={value}").strip(),
                                      "1" if verb=="archive" else "0"))
     d=copy.deepcopy(scheduled);d["title"]="Fixture lifecycle schedule"
-    lifecycle("broadcast",preview(d),("pause","resume","end","archive"),
+    lifecycle("broadcast",preview(d),("pause","reapprove","pause","resume","end","archive"),
         lambda value,verb:check_equal(sql(f"SELECT state FROM broadcast_automations WHERE id={value}").strip(),
-                    {"pause":"paused","resume":"active","end":"ended","archive":"archived"}[verb]))
+                    {"pause":"paused","resume":"active","reapprove":"active","end":"ended","archive":"archived"}[verb]))
     d=copy.deepcopy(b);d.update(title="Fixture lifecycle dispatch",group="seg_"+str(sid))
     lifecycle("dispatch",preview(d),("cancel",),
         lambda value,verb:check_equal(sql(f"SELECT state FROM send_list WHERE id={value}").strip(),"4"))

@@ -28,12 +28,12 @@ function growthOperationInput(mixed $raw): array {
     if (!$object instanceof stdClass) throw new RuntimeException('operation_input_invalid');
     $q=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
     $fields=match($q['operation']??null) {
-        'prepare'=>['mode','id','saved_key'],
+        'prepare'=>['mode','id','saved_key','stage_only','copy','stage_keys'],
         'list'=>['mode','page','after','search','archived','draft_mode','cursor'],
-        'preview'=>['operation_id','draft','action','saved_key','saved_revision','sample'],
-        'execute'=>['operation_id','draft','action','saved_key','saved_revision','sample','approval'],
+        'preview'=>['operation_id','draft','action','saved_key','saved_revision','sample','copy_source'],
+        'execute'=>['operation_id','draft','action','saved_key','saved_revision','sample','approval','copy_source'],
         'recover','retry'=>['operation_id'],
-        'capabilities'=>[],
+        'capabilities'=>['source'],
         'select'=>['selection'],
         'transition'=>['action','mode','transition','id','saved_key','operation_id','approval'],
         'registry'=>['action','kind','record_id','change','record','operation_id','approval','after_record_id','limit'],
@@ -51,6 +51,41 @@ function growthOperationInput(mixed $raw): array {
     if (in_array($q['operation'],['preview','execute'],true) &&
         (!(($object->draft??null) instanceof stdClass) || !in_array($q['action']??null,['save','apply','activate'],true)))
         throw new RuntimeException('operation_definition_invalid');
+    if ($q['operation']==='prepare') {
+        foreach (['copy','stage_only'] as $flag)
+            if (isset($q[$flag])&&!is_bool($q[$flag])) throw new RuntimeException('operation_prepare_invalid');
+        if (!empty($q['copy'])&&(!in_array($q['mode']??null,['campaign','broadcast','dispatch'],true)||!isset($q['id'])||
+            isset($q['saved_key'])||!empty($q['stage_only']))) throw new RuntimeException('operation_prepare_invalid');
+        if (!empty($q['stage_only'])&&(($q['mode']??null)!=='campaign'||!isset($q['id'])||isset($q['saved_key'])))
+            throw new RuntimeException('operation_prepare_invalid');
+        if (array_key_exists('stage_keys',$q)) {
+            if (empty($q['copy'])||($q['mode']??null)!=='campaign'||!is_array($q['stage_keys'])||
+                !array_is_list($q['stage_keys'])||!is_array($object->stage_keys??null))
+                throw new RuntimeException('operation_prepare_invalid');
+            foreach ($q['stage_keys'] as $key)
+                if (!is_string($key)||!preg_match('/^[a-f0-9]{32}$/D',$key)) throw new RuntimeException('campaign_stage_identity');
+            if (count(array_unique($q['stage_keys']))!==count($q['stage_keys'])) throw new RuntimeException('campaign_stage_duplicate');
+        }
+    }
+    if ($q['operation']==='capabilities'&&isset($q['source'])&&!is_bool($q['source']))
+        throw new RuntimeException('operation_capability_invalid');
+    if (isset($q['copy_source'])) {
+        $copy=$q['copy_source'];
+        if (!($object->copy_source instanceof stdClass)||!is_array($copy)||
+            array_diff(array_keys($copy),['mode','id','fingerprint','stage_map'])||count($copy)!==4||
+            !in_array($copy['mode'],['campaign','broadcast','dispatch'],true)||!is_int($copy['id'])||$copy['id']<1||
+            !is_string($copy['fingerprint'])||!preg_match('/^[a-f0-9]{64}$/D',$copy['fingerprint'])||
+            !is_array($copy['stage_map'])||!array_is_list($copy['stage_map'])||!is_array($object->copy_source->stage_map??null)||
+            ($copy['mode']!=='campaign'&&$copy['stage_map'])) throw new RuntimeException('operation_copy_source_invalid');
+        $sources=[];$targets=[];
+        foreach ($copy['stage_map'] as $pair) {
+            if (!is_array($pair)||count($pair)!==2||!is_string($pair['source']??null)||!is_string($pair['target']??null)||
+                !preg_match('/^[a-f0-9]{32}$/D',$pair['source'])||!preg_match('/^[a-f0-9]{32}$/D',$pair['target'])||
+                isset($sources[$pair['source']])||isset($targets[$pair['target']]))
+                throw new RuntimeException('operation_copy_source_invalid');
+            $sources[$pair['source']]=true;$targets[$pair['target']]=true;
+        }
+    }
     if ($q['operation']==='select' && !(($object->selection??null) instanceof stdClass)) throw new RuntimeException('selection_invalid');
     if ($q['operation']==='transition') {
         $mode=$q['mode']??null;$action=$q['action']??null;
@@ -162,14 +197,14 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
     $command=$durable?'operations':'campaign_operations';
     $stage='operation_input';
     try {
-        if (!$durable&&$q['operation']==='capabilities')
+        if (!$durable&&$q['operation']==='capabilities'&&empty($q['source']))
             return ['format_version'=>GROWTH_FORMAT,'command'=>'campaign_operations','instance'=>$selected,'ok'=>true,
                 'contract'=>growthApiOperations(),'access'=>growthApiAccess($config)];
         $instance=$config['instances'][$selected];
         growthValidateInstance($selected,$instance,$config['analytics']);
         $stage='operation_native';
         // Never send the API credential or other principals' mappings to the native child.
-        $nativeOnly=!$durable&&in_array($q['operation'],['list','detail','report'],true)&&growthOperationCapability($q)==='read';
+        $nativeOnly=!$durable&&in_array($q['operation'],['capabilities','list','detail','report'],true)&&growthOperationCapability($q)==='read';
         $result=growthNativeInvoke('native_campaign_operations.php',$instance['native_root'],time(),
             privateInput:['instance'=>$selected,'registration'=>$instance,'analytics'=>$nativeOnly?null:$config['analytics'],
                 'instances'=>($durable?in_array($q['action'],['prepare','preview','execute','retry','plan_continue'],true):
@@ -178,6 +213,8 @@ function growthOperationRun(array $config,?string $selected,array $q,?array $act
                 '_authorized_instances'=>$config['_authorized_instances']??null,'actor'=>$actor,'query'=>$q,
                 'durable'=>$durable,'request_json'=>$requestJson,'principal'=>['name'=>$config['_principal_name']??null,'transport'=>$config['_principal_transport']??(PHP_SAPI==='cli'?'cli':'api')]],preserveResultObjects:true);
         if (!is_bool($result['ok']??null)) throw new RuntimeException('operation_result_invalid');
+        if (!$durable&&$q['operation']==='capabilities'&&$result['ok'])
+            $result+=['contract'=>growthApiOperations(),'access'=>growthApiAccess($config)];
         // An optional installation-owned URL supplies a stable handoff without
         // trusting a request Host or making web setup an API prerequisite.
         // A scoped persisted intent can require recovery even when ok is false.

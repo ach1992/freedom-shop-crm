@@ -325,6 +325,9 @@ function growthApiOperationSchemas(): array {
     $mode=growthApiEnum(['segment','campaign','coupon','gift','topup','broadcast']);
     $intent=['operation_id'=>$opId,'draft'=>['type'=>'object','description'=>'Complete Native definition returned by prepare; retain identity/revision fields.'],
         'action'=>growthApiEnum(['save','apply','activate']),'saved_key'=>$opId,'saved_revision'=>$opId,
+        'copy_source'=>growthApiObject(['mode'=>growthApiEnum(['campaign','broadcast','dispatch']),'id'=>$id,
+            'fingerprint'=>$approval,'stage_map'=>growthApiList(growthApiObject(['source'=>$opId,'target'=>$opId],['source','target']))],
+            ['mode','id','fingerprint','stage_map'])+['description'=>'Exact prepared copy source binding. First operation saves a new working draft only.'],
         'sample'=>growthApiObject(['principal'=>$num],['principal'])+
             ['description'=>'Wallet benefit illustration only: gift principal=0, topup principal>0. For service quotes and simulations use commercial_quote.']];
     $schema=static fn($name,$fields,$required=[])=>growthApiObject(['operation'=>growthApiEnum([$name])]+$fields,['operation',...$required]);
@@ -370,9 +373,12 @@ function growthApiOperationSchemas(): array {
         'seed'=>$nonblank,'treatment_basis_points'=>$num+['maximum'=>10000],'measurement_end'=>$id],
         ['operation_id','proposal_id','campaign_id','seed','treatment_basis_points']);
     return [
-        'capabilities'=>$schema('capabilities',[]),
-        'prepare'=>$schema('prepare',['mode'=>$mode,'id'=>$id,'saved_key'=>$opId])+
-            ['description'=>'Supply mode and optional existing Native id, or saved_key for an open saved draft.'],
+        'capabilities'=>$schema('capabilities',['source'=>['type'=>'boolean','description'=>'True probes this instance’s actual Native source and storage. Omit for transport discovery only.']]),
+        'prepare'=>$schema('prepare',['mode'=>growthApiEnum([...$mode['enum'],'dispatch']),'id'=>$id,'saved_key'=>$opId,
+            'stage_only'=>['type'=>'boolean','description'=>'Edit linked stages on a persisted campaign without changing commercial terms.'],
+            'copy'=>['type'=>'boolean','description'=>'Prepare new authored draft from a campaign, standalone automation or dispatch; no write.'],
+            'stage_keys'=>growthApiList($opId)+['description'=>'Optional original campaign stage keys to include in a copy; omit for all.']])+
+            ['description'=>'Supply mode and optional existing Native id, or saved_key for an open saved draft. For copies, preserve returned copy_source and use action=save before any separate activation.'],
         'list'=>['oneOf'=>[
             $schema('list',['mode'=>growthApiEnum(['campaign','coupon','gift','topup']),'page'=>$id,
                 'search'=>$str,'archived'=>['type'=>'boolean']],['mode']),
@@ -407,10 +413,13 @@ function growthApiOperations(): array {
         'parameters'=>['command'=>['required'=>true,'schema'=>growthApiEnum(['campaign_operations'])],
             'instance'=>['required'=>true,'schema'=>['type'=>'string']]],
         'operations'=>growthApiOperationSchemas(),'operation_authorization'=>growthOperationAuthorization(),
-        'coordinate_requires_current_native_actor'=>true,'requires_native_process_except'=>['capabilities'],
+        'coordinate_requires_current_native_actor'=>true,'requires_native_process_except'=>['capabilities'],'capability_source_probe_requires_native_process'=>true,
         'registry_records'=>growthApiRegistrySchemas(),'selection_handle'=>growthApiSelectionHandleSchema(),
         'segment_selection_definition'=>growthApiObject(['kind'=>growthApiEnum(['crm_selection']),'selection'=>growthApiSelectionHandleSchema()],['kind','selection']),
         'workflow'=>[
+            'source_features'=>'Send campaign_operations operation=capabilities with source=true and the selected instance. Actual source support is separate from authorization; omit source for transport-only discovery.',
+            'campaign_stages'=>'Prepare a supported campaign to load ordered stages (key, revision, message, timing, conditions). A new stage has a fresh 32-hex key and null revision; use Native broadcast message with null schedule. Timing anchor is absolute/start/end; value is Unix seconds or signed offset; grace_seconds is the actual admission window. Stage conditions may reference earlier stage keys; use Native validation. stage_only preserves parent commercial terms.',
+            'copy'=>'Prepare with copy=true from campaign, standalone broadcast or dispatch. Optional stage_keys selects original stage keys. Use exact returned copy_source and draft with action=save; incomplete copy is a working draft only, not eligible to apply/activate until Native validation succeeds. Resume the actor-owned saved draft with its key/revision and prepare a separate review.',
             'discover'=>'Use the same Bearer for capabilities, customer, catalogue, decision evidence, Native list/detail/report and authorized coordination. Inspect access.capabilities, access.instances and access.coordinate_instances before acting. For smaller discovery use GET capabilities query={"index":true}, then query={"command":"campaign_operations","operation":"report"}.',
             'select'=>'Send select with customer_ids, customers query, decision_intelligence query or reservation arm. Result selection is the handle; put it in segment draft.definition using segment_selection_definition. Counts/digest are not eligibility.',
             'plan'=>'Registry preview: kind, record_id, change, record (upsert only), fresh operation_id. Use registry_records. Allocation uses approved proposal, campaign_id, seed and treatment_basis_points. Execute by changing action to execute and adding preview.approval after explicit authorization.',
