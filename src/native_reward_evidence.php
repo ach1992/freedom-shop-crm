@@ -26,7 +26,12 @@ function growthNativeRewardEmpty(string $support): array {
     return $out;
 }
 function growthNativeRewardQuery(): string {
-    return 'SELECT '.achbotServiceConversionColumns().",u.id owner_row,
+    // The Native lifecycle verifier also needs the refund ledger actor.
+    // Reuse its original lifecycle projection rather than infer identity
+    // from a resolution or treat an omitted actor as a zero-valued fact.
+    $lifecycle=achbotServiceOriginalLifecycleProjection();
+    return 'SELECT '.achbotServiceConversionColumns().','.$lifecycle['owner_row'].' owner_row,'.
+        $lifecycle['refund_actor']." refund_actor,
         r.id redemption_id,r.discount_id reward_rule_id,r.userid redemption_uid,r.state usage_state,
         r.award_key,r.award_state,r.award_active_key,r.service_reward_toman,r.wallet_entry_id,
         w.id reward_entry,w.source_kind reward_kind,w.source_ref reward_ref,w.userid reward_uid,
