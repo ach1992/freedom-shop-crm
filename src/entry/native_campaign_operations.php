@@ -587,6 +587,13 @@ try {
     require_once getcwd().'/src/Broadcast/WorkingDraft.php';
     require_once getcwd().'/src/Broadcast/Content.php';
     require_once getcwd().'/src/Broadcast/AdvertisingReports.php';
+    // Native campaigns can lazy-load their linked-stage owner while a
+    // plan prepares several intents in one process. Load that same owner
+    // for standalone operations too, so the existing source fingerprint
+    // does not depend on which earlier plan step ran in this process.
+    // Older compatible sources do not contain this optional owner.
+    $stageOwner=getcwd().'/src/Broadcast/CampaignStages.php';
+    if (is_file($stageOwner)) require_once $stageOwner;
     $q=$ctx['query'];
     // Like the registered pilot reader, establish the source installation
     // context for Native-owned retained delivery evidence. Keep the configured

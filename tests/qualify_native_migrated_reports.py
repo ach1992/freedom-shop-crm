@@ -4,6 +4,7 @@ Use the selected Native source's own historical writer, restore and migration
 tools, not a second codec or migration implementation. No live credentials,
 databases, provider calls or Telegram delivery are involved.
 """
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -178,13 +179,30 @@ def run(native):
             ddl(payment_ddl())
             migrate(tools[2],"apply",plans[tools[2]])
             ddl(retire_legacy())
+            def assert_schema(name,schema):
+                owned.sql_command(work,env,f"CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+                history.restore_database(work,env,name,schema)
+                tables=sql("SHOW TABLES",db).splitlines()
+                assert tables==sql("SHOW TABLES",name).splitlines()
+                for table in tables:
+                    assert owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,db))==owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,name)),(name,table)
+
+            # The historical storage plans stop at the pre-adjacent schema.
+            # If this selected Native release declares another migration,
+            # qualify its real predecessor and use its own fixture helper.
+            transition_file=current/"update/transition.json"
+            transition=json.loads(transition_file.read_text()) if transition_file.is_file() else {}
+            if transition.get("migration") is not None:
+                predecessor=transition["predecessor"]
+                predecessor_schema=subprocess.check_output(["git","-C",str(native),"show",predecessor+":database/current-schema.sql"])
+                assert hashlib.sha256(predecessor_schema).hexdigest()==transition["predecessor_schema_sha256"]
+                assert_schema("growth_adjacent_predecessor_fixture",predecessor_schema)
+                # The Native helper checks before/after, original financial
+                # bytes, unknown historic clocks and new award baselines.
+                owned.apply_current_adjacent_migration(work,env,db)
+                print("PASS Native adjacent migration and preserved historical evidence",predecessor,flush=True)
             # Actual current canonical schema, not merely report-compatible DDL.
-            owned.sql_command(work,env,"CREATE DATABASE growth_current_fixture CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-            history.restore_database(work,env,"growth_current_fixture",(current/"database/current-schema.sql").read_bytes())
-            tables=sql("SHOW TABLES",db).splitlines()
-            assert tables==sql("SHOW TABLES","growth_current_fixture").splitlines()
-            for table in tables:
-                assert owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,db))==owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,"growth_current_fixture")),table
+            assert_schema("growth_current_fixture",(current/"database/current-schema.sql").read_bytes())
             converted=history.dump_database(work,env,db)
             history.restore_database(work,env,db,converted)
             assert reports(current)==baseline,"historical report parity"

@@ -160,6 +160,17 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
     assert intent(p,promotion)["request"]["draft"]["config"]["segments"]==[sid]
     assert intent(p,dispatch)["request"]["draft"]["group"]=="seg_"+str(sid)
     assert intent(p,unbound)["request"]["record_id"]==alloc["campaign_id"]
+    # Preparing campaign and broadcast together must produce the same
+    # approval and Native source identity as independently previewing the
+    # exact resolved requests. Prior steps may load more Native owners.
+    before=source_digest(),peer_digest()
+    for q in (promotion,dispatch):
+        planned=intent(p,q)
+        single=ok(native(planned["request"]))["preview"]
+        fields=("native_token","native_sha256","policy_sha256","approval")
+        assert {k:planned["preview"][k] for k in fields}=={k:single[k] for k in fields},(q["operation_id"],fields)
+    assert (source_digest(),peer_digest())==before
+    print("PASS mixed-plan and standalone Native preview identity parity",flush=True)
     for q in (promotion,dispatch,unbound):
         i=intent(p,q);assert i["state"]=="ready",i
         execute(i,via_cli=q is dispatch)
