@@ -43,7 +43,7 @@ def qualify_catalog_submissions(web,cookie,csrf,api_request,scheduled,prepare,op
             for key,value in q.items():
                 f=fields[key]
                 typed["typed["+key+"]"]=value if f.get("type")=="string" and not f.get("nullable") and "enum" not in f else json.dumps(value)
-            body=web(route,dict(web_action="run_guided",csrf=csrf,method=method,instance="fixture",**typed,**params),cookie)[1]
+            body=web(route,dict(web_action="run_guided",form_complete="1",csrf=csrf,method=method,instance="fixture",**typed,**params),cookie)[1]
             try:r=result(body)
             except AssertionError as exc:raise AssertionError((command,subaction,method,unescape(body[:2500]))) from exc
             mode="guided"

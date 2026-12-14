@@ -49,8 +49,9 @@ Serve only the entry point over HTTPS, with the trusted web server setting PHP's
 HTTPS indication. Configure PHP session storage as private and writable by the
 application account. The web session checks current configured authority per
 request. Existing Bearer clients do not require Owner web setup. The panel uses
-the shared dispatcher for Inbox, History, operation/plan details, Capability
-Catalog, API Console and Settings. Imported JSON, CRM URL or supported cURL
+the shared dispatcher for Overview, Customers, Campaigns, Analytics,
+Opportunities, Inbox, History, operation/plan details, Capability Catalog,
+API Console and Settings. Imported JSON, CRM URL or supported cURL
 requests are parsed as data; imports do not execute, external headers and
 credentials are discarded. The cURL subset includes separate or attached `-X`, `-H`, `-u`,
 `--url` and inline JSON `--data`/`--json` arguments. Bare typed mutation
@@ -59,6 +60,20 @@ context. The Inbox and History preserve the current filters on return from
 a record; Plan progress counts confirmed receipts, not merely prepared steps. No shell command
 or external request is executed. A mutation preview in the console prepares a
 durable operation. Execute only the exact reviewed revision and approval.
+
+The workspace Overview reads retained source snapshots without refreshing them.
+Use the explicit refresh/review actions when needed. Customer links are scoped to
+the actual instance and customer ID. Tables and charts use the returned evidence,
+not estimated or invented totals; the report builder retains pagination and exact
+result continuity where the API supports it. All responses remain available as
+JSON. The common guided forms support nested fields, repeated requests, selection
+lists and ordinary Native audience predicates. Advanced request/Capability
+Catalog/Console retain the full JSON contract for complex recursive audiences,
+Native drafts and other opaque definitions or exact explicit values. A form
+reported as incomplete was not dispatched; recover the input or use the exact
+advanced request rather than retrying a partially submitted action. Theme and
+sidebar preferences are browser-local presentation settings only. No new
+application configuration, database schema, external assets or service is needed.
 
 The shared FPM qualification can also exercise an actual Chromium browser against
 a disposable loopback HTTPS fixture. On a development host with an existing Node,

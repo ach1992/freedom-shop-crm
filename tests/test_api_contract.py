@@ -137,7 +137,7 @@ class OperationContractTests(unittest.TestCase):
                 if(!str_contains($html,'Run guided request'))
                     $errors[]=[$route,'guided_form_missing'];
                 foreach((array)$actual['properties'] as $key=>$field)
-                    if(!str_contains($html,'name="typed['.growthOwnerEscape($key).']"'))
+                    if(!str_contains($html,'data-schema-path="typed['.growthOwnerEscape($key).']"'))
                         $errors[]=[$route,'field_missing',$key];
             }
         }
