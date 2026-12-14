@@ -6,6 +6,8 @@ private MariaDB sockets and synthetic data are used.
 """
 import io
 import json
+import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -92,6 +94,22 @@ def qualify(older,newer):
                     VALUES(82,'payment_credit','51',0,{owner},{UID},100,1000,1100,9001,FROM_UNIXTIME({now+1}));
                     UPDATE payment_attempts SET stage='done',wallet_invoice_sha256='{pin}',wallet_credit_entry_id=82,wallet_credit_basis='manual',wallet_funding_result='wallet_only' WHERE id=61;
                     UPDATE pays SET state='paid' WHERE id=51;""")
+            # The same public IDs on both sources: a pinned uncredited
+            # attempt and an unpinned attempt with unknown proof, in earlier
+            # disjoint windows. Keep the existing primary-customer oracle.
+            for pay,attempt,age in ((52,62,20),(53,63,10)):
+                uid=UID+pay
+                ts=now-age
+                fixture(f"INSERT INTO users(userid,name,username,wallet,date,first_start{uc}) VALUES({uid},'{PRIVATE}','{PRIVATE}',0,'{now-100000}','sent'{uv})")
+                ref=f"fixture-proof-{pay}"
+                fixture(f"INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state,payid) VALUES({pay},'{ref}',{uid},'INCREASE_WALLET',100,{ts},'pending','{ref}')")
+                pc,pv=optional_insert_fields(fixture,"payment_attempts",order_hash="'"+ref+"'")
+                fixture(f"INSERT INTO payment_attempts(id,pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,stage,created_at{pc}) VALUES({attempt},{pay},'nextpay','{ref}',100,'toman','https://fixture.invalid/receipt','pending',FROM_UNIXTIME({ts}){pv})")
+                if support and pay==52:
+                    pin=subprocess.run(["php","-r","require 'src/Finance/PaymentCredit.php';$db=new mysqli('localhost',$argv[2],'fixture-only',$argv[3],0,$argv[1]);$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=52','',[]);$a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE id=62','',[]);echo achbotCreditInvoiceFingerprint($p,$a);",
+                        socket,user,db],cwd=root,env=env,check=True,text=True,capture_output=True,timeout=20).stdout
+                    assert len(pin)==64 and all(c in "0123456789abcdef" for c in pin),pin
+                    fixture(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE id=62")
             # A fully funded Native original (not an inferred invoice success).
             req=dict(kind="RENEW",variant="managed",plan_id=7,price=100,quantity=1,server_id=2,
                 order_id=41,days=30,volume=2,remark=PRIVATE)
@@ -115,7 +133,11 @@ def qualify(older,newer):
         limited="fixture-mixed-older-only"
         configure_principal(cfg,limited,"older-only",("read",),{"older":{}})
         app=work/"app";app.mkdir()
-        shutil.copy2(ROOT/"api.php",app/"api.php")
+        password_hash=subprocess.check_output(["php","-r","echo password_hash($argv[1],PASSWORD_DEFAULT);","synthetic-owner-password"],text=True)
+        cfg["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,
+            capabilities=["read"],instances={key:{} for key in roots},public_url="https://fixture.local/owner.php")
+        for entry in ("api.php","owner.php"):
+            shutil.copy2(ROOT/entry,app/entry)
         shutil.copytree(ROOT/"src",app/"src")
         shutil.copytree(ROOT/"scripts",app/"scripts")
         (app/"config").mkdir(mode=0o700)
@@ -219,8 +241,95 @@ def qualify(older,newer):
                 restricted=request("analytics",method="POST",auth=limited,body=q)
                 assert restricted["ok"] and set(restricted["instances"])=={"older"},restricted
                 assert request("analytics","newer",method="POST",auth=limited,body=q,status=403)["error"]["code"]=="instance_not_authorized"
+            qualify_visible_proof(work,env,app,request,cli,now)
         assert snapshot()==before,"mixed Native reads modified source or CRM state"
     print("MIXED_N2_COMMERCIAL_PASS distinct exact Native identities, one FPM worker, CLI parity, independent consent/receipt/service proof, selected quote support, aggregate source isolation, empty coverage, authorization, no writes",flush=True)
+
+
+def qualify_visible_proof(work,env,app,api,cli,now):
+    """Actual source facts -> API / CLI -> shared primary report -> browser.
+    No fake result injection, new coverage counter or changed query semantics.
+    """
+    from qualify_owner_web import owner_fixture_web
+    from qualify_owner_customers import read_result
+    from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+    web=owner_fixture_web(work,env,app)
+    route=dict(view="analytics",command="analytics")
+    csrf=lambda body:re.search(r'name="csrf" value="([a-f0-9]{64})"',body).group(1)
+    headers,body=web(route)
+    cookie=headers["Set-Cookie"].split(";",1)[0]
+    headers,_=web(route,dict(web_action="login",csrf=csrf(body),username="fixture-owner",
+        password="synthetic-owner-password"),cookie,status=303)
+    cookie=headers["Set-Cookie"].split(";",1)[0]
+    token=csrf(web(route,cookie=cookie)[1])
+    common=dict(dataset="payment_attempts",start=now-21,end_exclusive=now+1)
+    flag="native_event_credited"
+    cases=[]
+    def case(name,q):
+        expected=api("analytics",method="POST",body=q)
+        command=cli("analytics",None,q)
+        assert expected["ok"] and command["ok"],(expected,command)
+        body=web(route,dict(csrf=token,web_action="run_request",command="analytics",method="GET",
+            instance="",query=json.dumps(q)),cookie)[1]
+        owner=read_result(body)
+        assert owner["ok"],owner
+        data={}
+        for key in ("older","newer"):
+            a=expected["instances"][key]["analytics"]
+            for result in (command,owner):
+                b=result["instances"][key]["analytics"]
+                for field in ("page","coverage","matched_observations","native_evidence_support","result_sha256","comparison"):
+                    assert a.get(field)==b.get(field),(name,key,field,a,b)
+            data[key]=a
+        # The renderer's support summary is in the primary report, before
+        # stats and outside all collapsed details. Assert both independently
+        # before exercising actual visibility in Chromium.
+        visible=re.sub(r"<details\\b[^>]*>.*?</details>","",body,flags=re.S)
+        assert "Native evidence: Unsupported" in visible and "Native evidence: Supported" in visible,visible[-2000:]
+        assert visible.count("Zero matches do not prove zero occurrences")==2
+        cases.append(dict(name=name,query=q,data=data))
+        return data
+    rows=dict(common,mode="rows",fields=["event_id",flag],limit=20)
+    all_rows=case("proof-rows",rows)
+    assert [r[flag] for r in all_rows["newer"]["page"]["rows"]]==[1,0,None],all_rows
+    assert [r[flag] for r in all_rows["older"]["page"]["rows"]]==[None,None,None],all_rows
+    grouped=dict(common,mode="aggregate",group_by=[flag],metrics=["records"])
+    all_groups=case("proof-groups",grouped)
+    assert {r["dimensions"][flag]:r["metrics"]["records"] for r in all_groups["newer"]["page"]["rows"]}=={1:1,0:1,None:1},all_groups
+    assert all_groups["older"]["page"]["rows"]==[dict(dimensions={flag:None},metrics={"records":3})]
+    for name,start,end,expected_count in (
+        ("positive",now-1,now+1,1),("known-negative",now-21,now-19,0),
+        ("unknown",now-11,now-9,0),("empty-window",now+100,now+101,0)):
+        q=dict(common,mode="aggregate",start=start,end_exclusive=end,group_by=[],
+            metrics=["records"],filters={flag:[1]})
+        result=case(name,q)
+        assert result["newer"]["page"]["rows"][0]["metrics"]["records"]==expected_count,result
+        assert result["older"]["page"]["rows"][0]["metrics"]["records"]==0,result
+        assert all(result[k]["coverage"]["retained_records_in_window"]==(0 if name=="empty-window" else 1) for k in result),result
+    empty=case("empty-rows",dict(rows,filters={flag:[]}))
+    assert all(empty[k]["page"]["total"]==0 for k in empty)
+    compare=case("comparison",dict(common,mode="aggregate",start=now-1,end_exclusive=now+1,
+        group_by=[],metrics=["records"],filters={flag:[1]},compare_to=dict(start=now-21,end_exclusive=now-19)))
+    assert compare["newer"]["comparison"]["previous_matched_observations"]==0
+    assert compare["newer"]["page"]["rows"][0]["metrics"]["records"]==1
+    assert compare["older"]["page"]["rows"][0]["metrics"]["records"]==0
+    # Explicit continuations remain identical to CLI / API, including support.
+    first=case("first-page",dict(rows,limit=1))
+    for key in ("older","newer"):
+        a=first[key]
+        q=dict(rows,limit=1,offset=a["page"]["next_offset"],expected_result_sha256=a["result_sha256"])
+        result=api("analytics",key,method="POST",body=q)
+        b=cli("analytics",key,q)
+        owner=read_result(web(route,dict(csrf=token,web_action="run_request",command="analytics",method="GET",
+            instance=key,query=json.dumps(q)),cookie)[1])
+        for r in (b,owner):
+            assert r["instances"][key]["analytics"]["page"]==result["instances"][key]["analytics"]["page"]
+            assert r["instances"][key]["analytics"]["result_sha256"]==a["result_sha256"]
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if runtime:
+        with owner_browser_bridge(work,env,app) as base:
+            run_browser_fixture(runtime,"owner_analytics_native_evidence_browser.cjs",base,json.dumps(cases))
+    print("OWNER_NATIVE_EVIDENCE_PASS actual supported/unsupported, positive/false/null, empty/zero, both modes, comparison and continuation parity",flush=True)
 
 
 if __name__=="__main__":

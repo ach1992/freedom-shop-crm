@@ -255,6 +255,54 @@ class OperationContractTests(unittest.TestCase):
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
         self.assertGreaterEqual(result["checks"],36)
 
+    def test_owner_analytics_native_evidence_visible(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $verify=static function(bool $ok,string $label) {
+            if (!$ok) throw new RuntimeException($label);
+        };
+        $base=['dataset'=>'payment_attempts','mode'=>'aggregate','window'=>['start'=>1,'end_exclusive'=>10],
+            'coverage'=>['retained_records_in_window'=>1,'record_date_coverage_complete'=>true],
+            'matched_observations'=>0,'page'=>['rows'=>[['dimensions'=>new stdClass(),'metrics'=>['records'=>0]]],
+                'offset'=>0,'returned'=>1,'total'=>1,'next_offset'=>null]];
+        $visible=static function(array $data): string {
+            $before=$data;
+            $html=growthOwnerAnalyticsReport(['view'=>'analytics','command'=>'analytics'],'csrf',null,'fixture',$data);
+            if ($before!==$data) throw new RuntimeException('presentation mutated report');
+            return preg_replace('~<details\\b[^>]*>.*?</details>~s','',$html);
+        };
+        $old=$visible($base+['native_evidence_support'=>'unsupported']);
+        $new=$visible($base+['native_evidence_support'=>'supported']);
+        $unknown=$visible($base+['native_evidence_support'=>null]);
+        foreach (['Unsupported'=>$old,'Supported'=>$new,'Unknown'=>$unknown] as $status=>$html) {
+            $verify(str_contains($html,'Native evidence: '.$status),'visible '.$status);
+            $verify(str_contains($html,'Zero matches do not prove zero occurrences'),'zero caveat');
+            $verify(str_contains($html,'Retained records in window before filters: '),'pre-filter coverage');
+            $verify(str_contains($html,'Retained records</th>'),'unchanged aggregate');
+            $verify(str_contains($html,'Matched observations</span><strong>0</strong>'),'exact zero');
+        }
+        $verify($old!==$new&&$new!==$unknown,'distinct support states');
+        $verify(!str_contains($visible($base),'Native evidence:'),'ordinary result unchanged');
+        $empty=$base+['native_evidence_support'=>'supported'];
+        $empty['coverage']['retained_records_in_window']=0;
+        $verify(str_contains($visible($empty),'No retained records in this window'),'empty source window');
+        $rows=$base+['native_evidence_support'=>'supported'];
+        $rows['mode']='rows';$rows['matched_observations']=3;
+        $rows['page']['rows']=[['native_event_credited'=>1],['native_event_credited'=>0],['native_event_credited'=>null]];
+        $rows['page']['returned']=$rows['page']['total']=3;
+        $html=$visible($rows);
+        $verify(str_contains($html,'Unknown / not available')&&str_contains($html,'>0</span>')&&str_contains($html,'>1</span>'),'positive false unknown');
+        $rows['page']['rows']=[];$rows['page']['returned']=$rows['page']['total']=0;$rows['matched_observations']=0;
+        $verify(str_contains($visible($rows),'No matching retained observations'),'empty rows');
+        $compare=$base+['native_evidence_support'=>'supported','comparison'=>[
+            'previous_coverage'=>['retained_records_in_window'=>2,'record_date_coverage_complete'=>true],
+            'previous_matched_observations'=>0]];
+        $verify(str_contains($visible($compare),'Comparison retained records before filters:'),'previous support context');
+        $compare['page']=null;
+        $verify(str_contains($visible($compare),'Native evidence: Supported')&&!str_contains($visible($compare),'Report results</h3>'),'drift retains support without page');
+        """
+        subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True)
+
     def test_owner_exact_primitive_list_representation(self):
         php=r"""
         require 'src/owner_web.php';
