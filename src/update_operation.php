@@ -71,19 +71,62 @@ function growthUpdateLock(string $root) {
     if (!flock($fp,LOCK_EX|LOCK_NB)) {fclose($fp);throw new RuntimeException('update_worker_active');}
     return $fp;
 }
-function growthUpdateOperationView(string $root): ?array {
+/** A detached launcher may return before the worker acquires its lock.
+ * A short handoff grace is not evidence that a worker is running. Once
+ * elapsed, explicit recovery remains possible; no automatic retry. */
+function growthUpdateLaunchPending(array $op): bool {
+    $launched=strtotime($op['launched_at']??'');
+    return !growthUpdateTerminal($op)&&($op['error']??null)===null&&isset($op['launch_id'])&&
+        ($op['worker_launch_id']??null)!==$op['launch_id']&&$launched!==false&&
+        time()>=$launched&&time()-$launched<10;
+}
+/** The operation lock also fences a detached attempt, not just the
+ * installation. A queued child may outlive its launcher or handoff grace.
+ * Never acknowledge a newer attempt or replay an already claimed attempt. */
+// Called only by the lock owner after checking the current operation and
+// allowed action. Queue identity and acknowledgment have one journal owner.
+function growthUpdateQueueLaunch(string $root,array &$op,string $action): string {
+    $launch=bin2hex(random_bytes(16));
+    $op['launch_id']=$launch;$op['launch_action']=$action;$op['launched_at']=gmdate('c');
+    growthUpdateSaveOperation($root,$op);
+    return $launch;
+}
+function growthUpdateAssertLaunch(array $op,string $action,?string $launch): void {
+    if ($launch===null) return; // Explicit foreground CLI request.
+    if (!preg_match('/^[a-f0-9]{32}$/D',$launch)||
+        ($op['launch_id']??null)!==$launch||($op['launch_action']??null)!==$action||
+        ($op['worker_launch_id']??null)===$launch)
+        throw new RuntimeException('update_worker_launch_superseded');
+}
+function growthUpdateWorkerStarted(string $root,array &$op,string $action,?string $launch): void {
+    growthUpdateAssertLaunch($op,$action,$launch);
+    if ($launch===null) {
+        // An explicit foreground run/recovery takes ownership while holding
+        // the same lock. Any older detached command remains superseded.
+        $launch=bin2hex(random_bytes(16));
+        $op['launch_id']=$launch;$op['launch_action']=$action;$op['launched_at']=gmdate('c');
+    }
+    $op['worker_started_at']=gmdate('c');$op['worker_launch_id']=$launch;
+    growthUpdateSaveOperation($root,$op);
+}
+function growthUpdateOperationView(string $root,?array &$op=null): ?array {
     $op=growthUpdateOperation($root);
     if ($op===null) return null;
     $fp=growthGateFile(growthGateDirectory($root),'update.lock');
-    try {$running=!flock($fp,LOCK_EX|LOCK_NB);}
-    finally {fclose($fp);}
-    return ['id'=>$op['id'],'phase'=>$op['phase'],'running'=>$running,
+    try {
+        $running=!flock($fp,LOCK_EX|LOCK_NB);
+        $op=growthUpdateOperation($root);
+    } finally {fclose($fp);}
+    if ($op===null) return null;
+    $starting=!$running&&growthUpdateLaunchPending($op);
+    return ['id'=>$op['id'],'phase'=>$op['phase'],'running'=>$running,'starting'=>$starting,
         'version'=>$op['selected']['version'],'release_id'=>$op['selected']['release_id'],
         'created_at'=>$op['created_at'],'updated_at'=>$op['updated_at'],'error'=>$op['error']??null,
-        'launched_at'=>$op['launched_at']??null,'worker_started_at'=>$op['worker_started_at']??null,
+        'launched_at'=>$op['launched_at']??null,
+        'worker_started_at'=>(!isset($op['launch_id'])||($op['worker_launch_id']??null)===$op['launch_id'])?($op['worker_started_at']??null):null,
         'cli_verified'=>$op['cli_verified']??null,'web_verified'=>$op['web_verified']??null,
         'maintenance_pending'=>growthGatePending(growthGateDirectory($root)),
-        'can_continue'=>!$running&&!growthUpdateTerminal($op)];
+        'can_continue'=>!$running&&!$starting&&!growthUpdateTerminal($op)];
 }
 /** HTTP deployment is independent of Bearer authentication, which is
  * also used by CLI. An absent/null declaration preserves the conservative
@@ -156,7 +199,7 @@ function growthUpdateTargetCall(string $root,string $target,string $configPath,s
     $php=growthGeneratorPhp();$stderr=tmpfile();
     if (!$stderr) throw new RuntimeException('update_target_diagnostics_unavailable');
     $descriptors=[0=>['pipe','r'],1=>['pipe','w'],2=>$stderr];
-    $env=['PATH'=>getenv('PATH')?:'/usr/bin:/bin'];
+    $env=growthUpdateProcessEnvironment();
     if ($mode==='migrate') {
         growthUpdateRequireDrain($root);
         $lease=$GLOBALS['growth_runtime_maintenance_lease']??null;
@@ -228,6 +271,10 @@ function growthUpdatePreflight(string $root,string $configPath,array &$op,string
     growthUpdateTargetCall($root,$dir.'/stage',$configPath,$dir.'/target.manifest.json',$after,'inspect');
     if (growthUpdateConfigDigest($configPath)!==$digest)
         throw new RuntimeException('update_config_changed_during_preflight');
+    // A required backup tool must be usable before we drain writers, not
+    // discovered missing after preparing a schema-changing activation.
+    if (growthUpdateMigrationLineage(growthUpdateBefore($op),$after)&&!isset($op['database_backup']))
+        growthUpdateExecutable(growthConfig($configPath),'backup');
     $op['preflight_config_sha256']=$digest;
     growthUpdateSaveOperation($root,$op);
 }
@@ -335,15 +382,16 @@ function growthUpdateCleanCompleted(string $root,array $op,string $dir): void {
         throw new RuntimeException('update_cleanup_identity_unverified');
     growthUpdateDispose($old);
 }
-function growthUpdateRun(string $root,string $configPath,string $id,?callable $fetch=null): array {
+function growthUpdateRun(string $root,string $configPath,string $id,?callable $fetch=null,?string $launch=null): array {
     if (PHP_SAPI!=='cli') throw new RuntimeException('update_worker_cli_required');
     $lock=growthUpdateLock($root);
     try {
         $op=growthUpdateOperation($root);
         if ($op===null||$op['id']!==$id) throw new RuntimeException('update_operation_not_found');
+        growthUpdateAssertLaunch($op,'worker',$launch);
         if (growthUpdateTerminal($op)) return $op;
         if (in_array($op['phase'],['rolling_back','rollback_activated'],true)) throw new RuntimeException('update_recovery_in_progress');
-        $op['worker_started_at']=gmdate('c');growthUpdateSaveOperation($root,$op);
+        growthUpdateWorkerStarted($root,$op,'worker',$launch);
         try {
             $dir=growthUpdateOperationDir($root,$id);
             $config=growthConfig($configPath);growthUpdateAssertTargetConfig($config,$op);
@@ -397,20 +445,31 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
         $op=growthUpdateOperation($root);
         if ($op===null||$op['id']!==$id) throw new RuntimeException('update_operation_not_found');
         if (growthUpdateTerminal($op)) return;
+        if (growthUpdateLaunchPending($op)) {
+            if (($op['launch_action']??'worker')===$action) return;
+            throw new RuntimeException('update_worker_start_pending');
+        }
         if ($action==='worker'&&in_array($op['phase'],['rolling_back','rollback_activated'],true))
             throw new RuntimeException('update_recovery_in_progress');
         if ($action==='rollback'&&!growthUpdateCanRollback($root,growthConfig($configPath),$op))
             throw new RuntimeException('update_rollback_compatibility_unconfirmed');
         $dir=growthUpdateOperationDir($root,$id);
-        $launch=bin2hex(random_bytes(16));
         $started=$op['worker_started_at']??null;$phase=$op['phase'];
-        $op['launch_id']=$launch;$op['launched_at']=gmdate('c');
-        growthUpdateSaveOperation($root,$op);
+        $launch=growthUpdateQueueLaunch($root,$op,$action);
     } finally {fclose($lock);}
     try {
         if (!function_exists('proc_open')||!function_exists('proc_close'))
             throw new RuntimeException('update_worker_process_unavailable');
         $php=growthGeneratorPhp();
+        $probe=tmpfile();
+        if (!$probe) throw new RuntimeException('update_tool_diagnostics_unavailable');
+        try {
+            $process=@proc_open([$php,'-r','exit(PHP_SAPI==="cli"?0:1);'],[0=>['pipe','r'],1=>$probe,2=>$probe],$probePipes,null,growthUpdateProcessEnvironment());
+            if (!is_resource($process)) throw new RuntimeException('update_worker_php_unavailable');
+            fclose($probePipes[0]);
+            if (proc_close($process)!==0) throw new RuntimeException('update_worker_php_unavailable');
+        } finally {fclose($probe);}
+        $detach=growthUpdateExecutable(growthConfig($configPath),'detach');
         $log=$dir.'/worker.log';
         if (growthUpdateFileAbsent($log)) {
             $mask=umask(0077);
@@ -422,9 +481,9 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
         $file=@fopen($log,'abe');
         if (!$file) throw new RuntimeException('update_worker_log_unavailable');
         try {
-            $proc=@proc_open(['setsid','--fork',$php,'-d','opcache.enable_cli=0',$root.'/scripts/update.php',
-                $configPath,$action,$id],[0=>['pipe','r'],1=>$file,2=>$file],$pipes,$root,
-                ['PATH'=>getenv('PATH')?:'/usr/bin:/bin']);
+            $proc=@proc_open([$detach,'--fork',$php,'-d','opcache.enable_cli=0',$root.'/scripts/update.php',
+                $configPath,$action,$id,$launch],[0=>['pipe','r'],1=>$file,2=>$file],$pipes,$root,
+                growthUpdateProcessEnvironment());
             if (!is_resource($proc)) throw new RuntimeException('update_worker_launch_failed');
             fclose($pipes[0]);
             if (proc_close($proc)!==0) throw new RuntimeException('update_worker_launch_failed');
@@ -438,7 +497,7 @@ function growthUpdateLaunch(string $root,string $configPath,string $id,string $a
             try {
                 $current=growthUpdateOperation($root);
                 if (($current['id']??null)===$id&&($current['launch_id']??null)===$launch&&
-                    ($current['worker_started_at']??null)===$started&&($current['phase']??null)===$phase)
+                    ($current['launch_action']??null)===$action&&($current['worker_launch_id']??null)!==$launch&&($current['worker_started_at']??null)===$started&&($current['phase']??null)===$phase)
                     growthUpdateSaveOperation($root,$current,null,growthError($e,'update_worker_launch'));
             } finally {fclose($lock);}
         } catch(Throwable) {} // Preserve the original actionable launch error.
@@ -475,17 +534,19 @@ function growthUpdateCanRollback(string $root,array $config,array $op): bool {
         return true;
     } catch(Throwable) {return false;}
 }
-function growthUpdateRollback(string $root,string $configPath,string $id): array {
+function growthUpdateRollback(string $root,string $configPath,string $id,?string $launch=null): array {
     if (PHP_SAPI!=='cli') throw new RuntimeException('update_worker_cli_required');
     $lock=growthUpdateLock($root);
     try {
         $op=growthUpdateOperation($root);
         if ($op===null||$op['id']!==$id) throw new RuntimeException('update_operation_not_found');
+        growthUpdateAssertLaunch($op,'rollback',$launch);
         if ($op['phase']==='rolled_back') return $op;
         $config=growthConfig($configPath);
         if (!growthUpdateCanRollback($root,$config,$op))
             throw new RuntimeException('update_rollback_compatibility_unconfirmed');
         $dir=growthUpdateOperationDir($root,$id);
+        growthUpdateWorkerStarted($root,$op,'rollback',$launch);
         if (growthUpdateUnapplied($root,$config,$op)) {
             $discard=function()use($root,$configPath,&$op) {
                 if (!growthUpdateUnapplied($root,growthConfig($configPath),$op))

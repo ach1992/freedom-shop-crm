@@ -3,6 +3,42 @@ declare(strict_types=1);
 
 require_once __DIR__.'/update_files.php';
 
+/** FPM can omit PATH and PHP's open_basedir can prevent inspecting
+ * executables outside the web root. Resolve using an actual shell-free
+ * version probe with the application's own authority. Only private
+ * installation configuration can select an explicit executable. */
+function growthUpdateProcessEnvironment(): array {
+    $dirs=explode(':',getenv('PATH')?:'');
+    $dirs=array_filter($dirs,static fn($dir)=>str_starts_with($dir,'/'));
+    return ['PATH'=>implode(':',array_unique([...$dirs,'/usr/local/sbin','/usr/local/bin','/usr/sbin','/usr/bin','/sbin','/bin']))];
+}
+function growthUpdateExecutable(array $config,string $tool): string {
+    $names=['detach'=>'setsid','backup'=>'mariadb-dump'];
+    $name=$names[$tool];
+    if (!function_exists('proc_open')||!function_exists('proc_close'))
+        throw new RuntimeException($tool==='backup'?'update_backup_process_unavailable':'update_worker_process_unavailable');
+    $tools=$config['update_executables']??[];
+    if (!is_array($tools)) throw new RuntimeException('update_executables_invalid');
+    $env=growthUpdateProcessEnvironment()+['LANG'=>'C'];
+    if (array_key_exists($name,$tools)) {
+        $path=$tools[$name];
+        if (!is_string($path)||!str_starts_with($path,'/')||str_contains($path,"\0"))
+            throw new RuntimeException('update_executables_invalid');
+        $candidates=[$path];
+    } else $candidates=array_map(static fn($dir)=>rtrim($dir,'/').'/'.$name,explode(':',$env['PATH']));
+    $diagnostic=tmpfile();
+    if (!$diagnostic) throw new RuntimeException('update_tool_diagnostics_unavailable');
+    try {
+        foreach ($candidates as $path) {
+            $proc=@proc_open([$path,'--version'],[0=>['pipe','r'],1=>$diagnostic,2=>$diagnostic],$pipes,null,$env);
+            if (!is_resource($proc)) continue;
+            fclose($pipes[0]);
+            if (proc_close($proc)===0) return $path;
+        }
+    } finally {fclose($diagnostic);}
+    throw new RuntimeException($tool==='backup'?'update_backup_tool_unavailable':'update_detach_tool_unavailable');
+}
+
 /** A private CRM-only logical recovery point before material migration.
  * The installed schema account is used, never an escalated or Native login.
  * No automatic database restoration is authorized by this helper. */
@@ -13,6 +49,7 @@ function growthUpdateDatabaseBackup(string $root,array $config,string $dir): arr
     growthUpdateRequireDrain($root);growthUpdatePrivateTree($dir);
     if (!function_exists('proc_open')||!function_exists('proc_close'))
         throw new RuntimeException('update_backup_process_unavailable');
+    $dump=growthUpdateExecutable($config,'backup');
     $db=growthConnect($config['analytics']);
     try {
         growthSchemaBaseline($db);
@@ -55,10 +92,10 @@ function growthUpdateDatabaseBackup(string $root,array $config,string $dir): arr
         if (!$out||!$err) throw new RuntimeException('update_backup_storage_unavailable');
         $lease=$GLOBALS['growth_runtime_maintenance_lease']??null;
         if (!is_resource($lease)) throw new RuntimeException('update_target_drain_required');
-        $proc=@proc_open(['mariadb-dump','--defaults-file='.$opts,'--single-transaction','--skip-lock-tables',
+        $proc=@proc_open([$dump,'--defaults-file='.$opts,'--single-transaction','--skip-lock-tables',
             '--skip-add-locks','--no-create-db','--hex-blob','--quick','--skip-dump-date','--',$schema],
             [0=>['pipe','r'],1=>$out,2=>$err,3=>$lease],$pipes,null,
-            ['PATH'=>getenv('PATH')?:'/usr/bin:/bin','LANG'=>'C']);
+            growthUpdateProcessEnvironment()+['LANG'=>'C']);
         if (!is_resource($proc)) throw new RuntimeException('update_backup_process_unavailable');
         fclose($pipes[0]);$exit=proc_close($proc);
         if ($exit!==0) throw new RuntimeException('update_backup_dump_failed');

@@ -1,8 +1,32 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const [modulePath,base,id] = process.argv.slice(2);
+const [modulePath,base,id,cohortFacts] = process.argv.slice(2);
 const { chromium } = require(modulePath);
+// Independently calculate maturity and repeats at the *applied* source
+// cutoff, from fixture rows rather than the returned cohort aggregates.
+function expectedFirstBuy(facts,cutoff,days) {
+  const result=new Map(), seconds=days*86400, eligible=[];
+  for(const account of facts){
+    const reg=/^[1-9][0-9]*$/.test(account.registered)?Number(account.registered):0;
+    if(account.staff||reg===0||reg>cutoff||account.unknown.some(t=>t<=cutoff))continue;
+    const events=account.events.slice().sort((a,b)=>a[0]-b[0]);
+    if(events.some(e=>e[0]<=0||e[0]>cutoff))continue;
+    const first=events.find(e=>e[1]==='buy');
+    if(!first||first[0]<reg||events[0][0]<first[0])continue;
+    const month=new Date(first[0]*1000).toISOString().slice(0,7);
+    const c=result.get(month)||{buyers:0,mature:0,repeats:0,net:0};
+    ++c.buyers;
+    if(cutoff-first[0]>=seconds){
+      ++c.mature;
+      if(events.some(e=>['buy','renew','auto'].includes(e[1])&&e[0]>first[0]&&e[0]-first[0]<seconds))++c.repeats;
+      c.net+=events.filter(e=>e[0]>=first[0]&&e[0]-first[0]<seconds).reduce((sum,e)=>sum+e[2],0);
+      eligible.push(account.id);
+    }
+    result.set(month,c);
+  }
+  return {months:Object.fromEntries([...result].sort()),eligible};
+}
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
@@ -51,7 +75,7 @@ const { chromium } = require(modulePath);
     await page.getByRole('heading',{name:'Attempt history'}).waitFor();
     await page.getByRole('link',{name:'Operations Inbox',exact:true}).click();
     await page.getByLabel('Search by title or reference').fill(id);
-    await page.getByLabel('Status').selectOption('crm_committed');
+    await page.getByLabel('Status',{exact:true}).selectOption('crm_committed');
     await page.getByRole('button',{name:'Filter'}).click();
     await page.getByRole('table').waitFor();
     assert.equal(await page.locator('tbody tr').count(),1);
@@ -60,7 +84,7 @@ const { chromium } = require(modulePath);
     await page.getByRole('link',{name:'Open',exact:true}).click();
     await page.getByRole('link',{name:'Back to records'}).click();
     assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
-    assert.equal(await page.getByLabel('Status').inputValue(),'crm_committed');
+    assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'crm_committed');
     const navLink = async name => {
       const link=page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name,exact:true});
       if (!await link.isVisible()) await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
@@ -130,7 +154,7 @@ const { chromium } = require(modulePath);
     await page.waitForFunction(() => document.querySelector('[data-nav-toggle]').getAttribute('aria-expanded')==='true');
     await navLink('Overview');
     await page.getByRole('heading',{name:'Overview',exact:true}).waitFor();
-    await page.getByRole('heading',{name:'Retained service net by route'}).waitFor();
+    await page.getByRole('heading',{name:'Retained service net by route',exact:true}).waitFor();
     assert.equal(await page.locator('.overview-kpi').count(),4);
     assert.equal(await page.locator('.result-panel').count(),0);
     assert.ok(await page.locator('.overview-number').first().innerText()!=='Not available');
@@ -142,11 +166,19 @@ const { chromium } = require(modulePath);
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     await toggle.click();
     const chooseTheme=async value=>{
-      await page.locator('.theme-options summary').click();
-      await page.getByLabel('Theme',{exact:true}).selectOption(value);
-      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-theme-select], .theme-options').count(),0);
+      if (value === 'system') {
+        const before=page.url();
+        await page.goto(base+'?view=settings&section=appearance');
+        await page.getByRole('radio',{name:'System',exact:true}).check();
+        await page.goto(before);
+      } else {
+        const active=await page.locator('html').evaluate(el=>el.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+        if (active!==value) await page.getByRole('button',{name:'Switch to '+value+' appearance'}).click();
+      }
     };
-    await chooseTheme('dark');
+    await page.getByRole('button',{name:'Switch to dark appearance'}).focus();
+    await page.keyboard.press('Enter');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
@@ -254,6 +286,14 @@ const { chromium } = require(modulePath);
     await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
     await page.getByRole('button',{name:'First page · fixture',exact:true}).waitFor();
     assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await report.getByRole('button',{name:'30 days',exact:true}).click();
+    assert.equal(await page.locator('[data-report-state]').isVisible(),true);
+    await report.getByRole('button',{name:'Run report',exact:true}).click();
+    const visibleReport=page.locator('.analytics-result .analytics-table:visible').last();
+    await visibleReport.waitFor();
+    assert.equal(await page.locator('[data-report-state]').isVisible(),false);
+    assert.match(await visibleReport.innerText(),/123,456/);
+    assert.doesNotMatch(await visibleReport.innerText(),/250,000/);
     await page.locator('.analytics-shape select[name="variant"]').selectOption('1');
     await page.getByRole('button',{name:'Configure',exact:true}).click();
     await report.locator('input[name="ws[start]"]').fill(day);
@@ -270,6 +310,41 @@ const { chromium } = require(modulePath);
       await page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:button,exact:true})}).locator('select[name="instance"]').selectOption('fixture');
       await page.getByRole('button',{name:button,exact:true}).click();
       await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      if(label==='intelligence') {
+        const guided=page.locator('[data-report-form]');
+        for(const days of [7,30,90]){
+          await guided.getByRole('button',{name:days+' days',exact:true}).click();
+          await page.locator('[data-report-state]').waitFor({state:'visible'});
+          await guided.getByRole('button',{name:'Run report',exact:true}).click();
+          await page.getByText('Applied follow-up: '+days+' days',{exact:true}).first().waitFor();
+          assert.equal(await page.locator('[data-report-state]').isVisible(),false);
+          const cards=page.locator('.analytics-result .overview-kpi').filter({has:page.getByRole('heading',{name:days+'-day observed rate',exact:true})});
+          const receipt=JSON.parse(await page.locator('.analytics-results details:has(> summary:text-is("Response JSON")) > pre').textContent());
+          assert.equal(receipt.ok,true);
+          assert.deepEqual(receipt.cohort_days,[days]);
+          assert.deepEqual(Object.keys(receipt.instances),['fixture']);
+          const source=receipt.instances.fixture;
+          const expected=expectedFirstBuy(JSON.parse(cohortFacts),source.source_cutoff,days);
+          const actual={};
+          for(const row of source.intelligence.first_buy_cohorts){
+            assert.equal(row.windows.length,1);
+            const w=row.windows[0];
+            assert.equal(w.days,days);
+            assert.equal(w.observed_repeat_rate,w.mature_buyers?w.observed_repeat_subscription/w.mature_buyers:null);
+            actual[row.month_utc]={buyers:row.observed_first_buy_accounts,mature:w.mature_buyers,repeats:w.observed_repeat_subscription,net:w.retained_positive_service_net_toman};
+          }
+          console.log('OWNER_COHORT_ORACLE '+JSON.stringify({days,cutoff:source.source_cutoff,expected,actual}));
+          assert.deepEqual(actual,expected.months);
+          assert.equal(source.intelligence.data_quality.eligible_observed_first_buy_accounts,
+            Object.values(expected.months).reduce((n,c)=>n+c.buyers,0));
+          const mature=expected.eligible.length,repeats=Object.values(expected.months).reduce((n,c)=>n+c.repeats,0);
+          const rate=mature?(Math.round(1000*repeats/mature)/10).toFixed(1)+'%':'Not available';
+          assert.equal(await cards.last().locator('.overview-number').innerText(),rate);
+          assert.equal(await cards.last().locator('small').innerText(),
+            repeats.toLocaleString('en-US')+' of '+mature.toLocaleString('en-US')+' mature eligible accounts');
+          if(!mature)assert.match(await cards.last().innerText(),/No mature eligible accounts; not a zero rate/);
+        }
+      }
       if(label==='allowance') {
         const region=page.locator('.analytics-result .analytics-table').first();
         assert.equal(await region.getAttribute('tabindex'),'0');
@@ -279,6 +354,23 @@ const { chromium } = require(modulePath);
       await checkLayout('workspace-analytics-'+label+'-mobile',390);
       await page.setViewportSize({width:1440,height:900});
     }
+    await navLink('Opportunities');
+    await page.getByRole('link',{name:'Decision intelligence',exact:true}).click();
+    const decision=page.locator('[data-report-form]');
+    assert.ok(await decision.locator('input:not([type=hidden]):visible,select:visible,textarea:visible').count()<12);
+    await decision.locator('select[name="instance"]').selectOption('fixture');
+    await decision.getByRole('button',{name:'30 days',exact:true}).click();
+    await decision.getByRole('button',{name:'View results',exact:true}).click();
+    await page.getByRole('heading',{name:'Applied observation scope',exact:true}).waitFor();
+    await checkLayout('decision-evidence-desktop',1440);
+    await checkLayout('decision-evidence-narrow',320);
+    await page.locator('details.workspace-request > summary').click();
+    await decision.getByRole('button',{name:'7 days',exact:true}).click();
+    await page.locator('[data-report-state]').waitFor({state:'visible'});
+    await decision.getByRole('button',{name:'View results',exact:true}).click();
+    await page.getByRole('heading',{name:'Applied observation scope',exact:true}).waitFor();
+    assert.equal(await page.locator('[data-report-state]').isVisible(),false);
+    await page.setViewportSize({width:1440,height:900});
     await navLink('Campaigns');
     await checkLayout('workspace-campaigns-desktop',1280);
     await page.locator('select[name="ws[mode]"]').selectOption('"segment"');

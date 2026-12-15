@@ -30,6 +30,15 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
         '<label>Search by title or reference<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
         ($plan?'':'<label>Type<input name="mode" value="'.growthOwnerEscape($route['mode']??'').'"></label>').
         '<label>Status'.growthOwnerSelect('state',$states,$state,'All','Status').'</label><button>Filter</button></form>';
+    if (!$plan&&!$history) {
+        $scope=array_replace(array_diff_key($route,array_flip(['state','after_operation_id','after_plan_id'])),['instance'=>$instance]);
+        $html.='<div class="record-tabs" aria-label="Quick status filters">';
+        foreach ([''=>'All records','review_required'=>'Review required','uncertain'=>'Uncertain outcome','failed'=>'Failed','ready'=>'Ready for review'] as $filter=>$label) {
+            $target=$scope+($filter===''?[]:['state'=>$filter]);
+            $html.='<a'.($state===$filter?' aria-current="page"':'').' href="'.growthOwnerEscape(growthOwnerHref($target)).'">'.growthOwnerEscape($label).'</a>';
+        }
+        $html.='</div>';
+    }
     $q=['action'=>$plan?'plan_list':'list'];
     $cursor=$plan?'after_plan_id':'after_operation_id';
     foreach (['search',$cursor] as $k) if (isset($route[$k])) $q[$k]=$route[$k];
@@ -49,7 +58,7 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
         $title=$row['title']??(($row['mode']??'').' '.($row['operation_action']??''));
         $state=$row['state']??'';
         $html.='<tr><td>'.growthOwnerLink($title,$target).'<small class="reference">'.growthOwnerEscape($id).'</small></td><td>'.
-            growthOwnerEscape($instance).'</td>'.($plan?'<td>'.growthOwnerPlanProgress($row['completed_steps'],$row['total_steps'],true).'</td>':'').'<td>'.growthOwnerStateBadge($state).'</td><td>'.
+            growthOwnerEscape($instance).'</td>'.($plan?'<td>'.growthOwnerPlanProgress($row['completed_steps'],$row['total_steps'],true).'</td>':'').'<td>'.growthOwnerStateBadge($state).growthOwnerInboxStateHint($state).'</td><td>'.
             growthOwnerEscape($row['intent_updated_at']??$row['updated_at']??$row['completed_at']??$row['created_at']).'</td><td>'.
             growthOwnerLink('Open',$target).'</td></tr>';
     }
@@ -57,6 +66,20 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
     $next=$result[$plan?'next_after_plan_id':'next_after_operation_id'];
     if ($next!==null) $html.='<p>'.growthOwnerLink('Next page',array_replace($route,[$cursor=>$next])).'</p>';
     return $html.'</section>';
+}
+/** These are reading hints, not an alternative action/authorization model.
+ * Exact available actions are read from the inspected durable record. */
+function growthOwnerInboxStateHint(string $state): string {
+    $hint=match($state) {
+        'uncertain'=>'Check reconciliation evidence',
+        'review_required'=>'Inspect the current revision',
+        'failed'=>'Inspect the error and allowed recovery',
+        'ready','prepared'=>'Inspect preview and available actions',
+        'in_progress','running','executing'=>'Inspect confirmed progress',
+        'completed','crm_committed','native_committed'=>'Inspect retained receipt',
+        default=>null
+    };
+    return $hint===null?'':'<small class="source-age">'.growthOwnerEscape($hint).'</small>';
 }
 /** Display only actual known material terms. Keep all typed inputs in
  * the exact record; do not infer before-values from a requested change. */

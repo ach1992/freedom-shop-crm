@@ -555,6 +555,13 @@ function growthOwnerExactTextField(string $name,string $label,array $value,strin
         growthOwnerEscape($value['_text']??'').'</textarea>'.
         ($compact?'':'<small class="help">Plain text uses LF line breaks. For exact CR/CRLF or control characters, use Advanced JSON.</small>').'</label>';
 }
+function growthOwnerFormSection(array $schema,array $keys,array $values): string {
+    $fields=array_intersect_key((array)$schema['properties'],array_fill_keys($keys,true));
+    if (!$fields) return '';
+    // Preserve registry field ordering and the original required semantics.
+    return growthOwnerFormFields(array_replace($schema,['properties'=>(object)$fields,
+        'required'=>array_values(array_intersect($schema['required']??[],array_keys($fields)))]),'ws',$values);
+}
 function growthOwnerFormFields(array $schema,string $prefix,array $values=[],bool $requiredParent=true): string {
     $html='<div class="field-grid">';
     foreach ((array)($schema['properties']??[]) as $key=>$field) {

@@ -235,7 +235,8 @@ class OperationContractTests(unittest.TestCase):
         }
         $line=growthOwnerAnalyticsLine('Observed','day',[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]],'UTC','test');
         $verify(substr_count($line,'class="analytics-point"')===3&&substr_count($line,'class="analytics-series"')===1,'sparse line');
-        $verify(growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test')==='','no unknown interpolation');
+        $unknown=growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test');
+        $verify(substr_count($unknown,'class="analytics-point"')===1&&!str_contains($unknown,'class="analytics-series"')&&str_contains($unknown,'Unknown / not available'),'no unknown interpolation');
         $verify(growthOwnerAnalyticsBars('Known zero',[['x',0],['y',0]],'test')==='','no decorative all-zero bars');
         $verify(growthOwnerAnalyticsAxisLabel(250000.0)==='250K'&&growthOwnerAnalyticsAxisLabel(1250000.0)==='1.25M','readable axis labels');
         foreach ([1,1797206400,1797206401,PHP_INT_MAX] as $epoch) {
@@ -247,6 +248,46 @@ class OperationContractTests(unittest.TestCase):
         $verify(str_contains($bars,'&lt;tag&gt;')&&!str_contains($bars,'<tag>')&&str_contains($bars,'9,223,372,036,854,775,808'),'wide exact and escaping');
         $verify(growthOwnerAnalyticsMetricProjection('distinct_known_accounts',['observed'=>0,'exact'=>null])===0,'observed zero');
         $verify(growthOwnerAnalyticsMetricProjection('gap_net_pearson',-0.2)===null,'no invalid scalar chart');
+        $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>1,'finite_quantity_unknown_events'=>1,'finite_total'=>0])===null,'unknown finite quantity is not zero');
+        $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>2,'finite_quantity_unknown_events'=>1,'finite_total'=>42])===42,'known partial subtotal');
+        $verify(growthOwnerAnalyticsQuantityReadable('purchased_volume_bytes',1610612736)==='1.50 GiB','fractional GiB');
+        $verify(growthOwnerAnalyticsQuantityReadable('effective_duration_seconds',129600)==='1.50 days','fractional days');
+        $verify(growthOwnerAnalyticsQuantityReadable('bonus_volume_bytes',1)==='<0.01 GiB','positive small not rounded to zero');
+        $verify(growthOwnerAnalyticsQuantityReadable('stored_duration_seconds',0)==='0.00 days','known zero');
+        $verify(growthOwnerAnalyticsQuantityReadable('stored_volume_bytes',null)===null,'unknown stored quantity');
+        $verify(growthOwnerAnalyticsAllowanceReadable('purchased_volume_bytes',['finite_events'=>1,'finite_quantity_unknown_events'=>1,'finite_total'=>0])===null,'all finite quantity unknown');
+        $verify(growthOwnerAnalyticsAllowanceReadable('purchased_volume_bytes',['finite_events'=>1,'finite_total'=>3221225472,'unknown_events'=>1,'exact_finite_total'=>null])==='3.00 GiB (partial subtotal)','partial readable subtotal');
+        $verify(growthOwnerAnalyticsAllowanceReadable('effective_volume_bytes',['finite_events'=>0,'finite_total'=>0,'unlimited_events'=>1,'exact_finite_total'=>0])==='0.00 GiB','only finite subtotal; unlimited remains a separate count');
+        $verify(growthOwnerAnalyticsAllowanceReadable('bonus_duration_seconds',['finite_events'=>0,'finite_total'=>0,'nonapplicable_events'=>1,'exact_finite_total'=>0])==='0.00 days','nonapplicable finite subtotal separate');
+        $quantityChart=growthOwnerAnalyticsAllowanceCharts(['purchased_volume_bytes'=>[30=>['current'=>1610612736,'previous'=>null]]]);
+        $verify(str_contains($quantityChart,'(GiB)')&&str_contains($quantityChart,'Current window (bytes)')&&str_contains($quantityChart,'1,610,612,736')&&str_contains($quantityChart,'Unknown / not available'),'converted chart axes exact raw values');
+        $cat=growthOwnerAnalyticsCatalogueUnits([['stored_volume_bytes'=>1610612736,'stored_duration_seconds'=>129600]])[0];
+        $verify($cat['volume_gib']==='1.50 GiB'&&$cat['duration_days']==='1.50 days'&&$cat['stored_volume_bytes']===1610612736,'same conversion, exact catalogue preserved');
+        $multi=growthOwnerChartTrend('Two sources','day',[
+            ['label'=>'A','points'=>[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]]],
+            ['label'=>'B','points'=>[['2026-01-01',-7],['2026-01-02',null],['2026-01-03',5]]]
+        ],'UTC','Separate sources');
+        $verify(substr_count($multi,'class="analytics-point')===5&&substr_count($multi,'class="analytics-series')===1&&str_contains($multi,'−7')&&str_contains($multi,'Exact trend values'),'signed and sparse multisource trend');
+        $columns=growthOwnerChartColumns('Columns',['Current','Previous'],[['A',[12,-5]],['B',[0,null]]],'test');
+        $verify(substr_count($columns,'class="chart-column ')===2&&substr_count($columns,'class="chart-column-zero')===1&&str_contains($columns,'Unknown / not available'),'signed grouped columns and unknown');
+        $donut=growthOwnerChartComposition('Shares',[['a',3],['b',1]],'test');
+        $verify(str_contains($donut,'75.0%')&&str_contains($donut,'25.0%')&&substr_count($donut,'class="chart-donut-part')===2,'exclusive shares');
+        $verify(str_contains(growthOwnerChartComposition('Shares',[['a',3],['b',1]],'test',true),'class="chart-stack"'),'rectangular shares');
+        $verify(growthOwnerChartComposition('Invalid',[['a',1],['b',null]],'test')===''&&growthOwnerChartComposition('Invalid',[['a',1],['a',2]],'test')===''&&growthOwnerChartComposition('Zero',[['a',0],['b',0]],'test')==='','invalid compositions omitted');
+        $page=['offset'=>0,'next_offset'=>null,'returned'=>2,'total'=>2,'rows'=>[[],[]]];
+        $d=['dataset'=>'purchase_events','page'=>$page,'coverage'=>['financial_date_coverage_complete'=>true]];
+        $verify(growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'exclusive route net');
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'distinct_known_accounts'),'overlap not a composition');
+        $d['page']['next_offset']=2;
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'paged composition prohibited');
+        $d['page']=$page;$d['coverage']['financial_date_coverage_complete']=false;
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'unknown coverage composition prohibited');
+        $window=['start'=>1767225600,'end_exclusive'=>1767398400];
+        $prior=['start'=>1767052800,'end_exclusive'=>1767225600];
+        $actualRows=[['dimensions'=>['day'=>'2025-12-31'],'metrics'=>['net_toman'=>0],'previous_metrics'=>['net_toman'=>7]],
+            ['dimensions'=>['day'=>'2026-01-01'],'metrics'=>['net_toman'=>12],'previous_metrics'=>['net_toman'=>0]]];
+        $series=growthOwnerAnalyticsSeries($actualRows,['window'=>$window,'timezone'=>'UTC','comparison'=>['previous_window'=>$prior,'overlapping_windows'=>false]],'net_toman','day');
+        $verify(count($series)===2&&$series[0]['points']===[['2025-12-31',7]]&&$series[1]['points']===[['2026-01-01',12]],'comparison no invented outside-window zeros');
         $verify(str_contains(growthOwnerAnalyticsCoverage(['financial_date_coverage_complete'=>false],'purchase_events'),'incomplete'),'coverage');
         $r=['command'=>'analytics','method'=>'GET','instance'=>'fixture','params'=>['query'=>'{"dataset":"purchase_events","mode":"rows","start":1,"end_exclusive":2,"offset":1,"expected_result_sha256":"old"}']];
         $html=growthOwnerAnalyticsRestart(['view'=>'analytics','command'=>'analytics'],'csrf',$r,'fixture');
@@ -255,6 +296,55 @@ class OperationContractTests(unittest.TestCase):
         """
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
         self.assertGreaterEqual(result["checks"],36)
+
+    def test_shared_chart_small_axis_ticks(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $checks=0;
+        $verify=static function(bool $ok,string $label)use(&$checks) {
+            if (!$ok) throw new RuntimeException($label);
+            ++$checks;
+        };
+        $axis=static function(string $html): array {
+            preg_match_all('~<text class="analytics-axis-label"[^>]*x="84"[^>]*>([^<]*)</text>~',$html,$m);
+            return $m[1];
+        };
+        // Exercise both raw unit conversions around the former 0.001/0.005
+        // formatting boundaries, including a one-unit observation.
+        $cases=[
+            'purchased_volume_bytes'=>[1,1073741,1073742,4194304,5368709,5368710,10737418,107374182,1610612736],
+            'purchased_duration_seconds'=>[1,86,87,337,431,432,433,864,8640,129600]
+        ];
+        foreach ($cases as $metric=>$values) foreach ($values as $raw) {
+            $chart=growthOwnerAnalyticsAllowanceCharts([$metric=>[30=>['current'=>$raw,'previous'=>0]]]);
+            $labels=$axis($chart);
+            $verify(count($labels)===3&&count(array_unique($labels))===3&&$labels[0]==='0'&&
+                (float)$labels[1]>0&&(float)$labels[2]>(float)$labels[1],$metric.' distinct positive ticks '.$raw);
+            $verify(str_contains($chart,'<td>'.growthOwnerFormatNumber($raw).'</td>')&&
+                substr_count($chart,'class="chart-column ')===1&&str_contains($chart,'height="126.000"'),$metric.' exact raw table and geometry '.$raw);
+        }
+        $volume=growthOwnerAnalyticsAllowanceCharts(['purchased_volume_bytes'=>[30=>['current'=>4194304,'previous'=>0]]]);
+        $verify($axis($volume)===['0','0.00195','0.00391'],'4 MiB converted axis');
+        $duration=growthOwnerAnalyticsAllowanceCharts(['purchased_duration_seconds'=>[30=>['current'=>337,'previous'=>0]]]);
+        $verify($axis($duration)===['0','0.00195','0.0039'],'337 seconds converted axis');
+        foreach (['purchased_volume_bytes'=>1610612736,'purchased_duration_seconds'=>129600] as $metric=>$raw) {
+            $chart=growthOwnerAnalyticsAllowanceCharts([$metric=>[30=>['current'=>$raw,'previous'=>0]]]);
+            $verify($axis($chart)===['0','0.75','1.5'],'ordinary fractional quantity '.$metric);
+        }
+        $zero=growthOwnerChartColumns('Zero',['Current','Previous'],[['A',[0,0]]],'test');
+        $verify($axis($zero)===['0','0.5','1']&&!str_contains($zero,'class="chart-column ')&&
+            substr_count($zero,'class="chart-column-zero ')===2,'known zero remains a zero marker');
+        $signed=['−0.004','0','0.0005','0.005'];
+        $columns=growthOwnerChartColumns('Signed',['Current','Previous'],[['A',[-0.004,0.005]]],'test');
+        $line=growthOwnerChartTrend('Signed','day',[['label'=>'A','points'=>[['2026-01-01',-0.004],['2026-01-02',0.005]]]],'UTC','test');
+        $verify($axis($columns)===$signed&&$axis($line)===$signed,'shared signed column and trend ticks');
+        $verify(str_contains($line,'Exact trend values')&&substr_count($line,'class="analytics-point"')===2,'trend evidence retained');
+        $verify(growthOwnerAnalyticsAxisLabel(1/1073741824)==='9.31e-10'&&
+            growthOwnerAnalyticsAxisLabel(-250000.0)==='−250K'&&growthOwnerAnalyticsAxisLabel(1250000.0)==='1.25M','compact tiny and ordinary signed labels');
+        echo growthJson(['checks'=>$checks]);
+        """
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
+        self.assertEqual(result["checks"],46)
 
     def test_owner_analytics_native_evidence_visible(self):
         php=r"""

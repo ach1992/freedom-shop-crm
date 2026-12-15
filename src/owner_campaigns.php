@@ -159,7 +159,7 @@ function growthOwnerCampaignFacts(array $row,array $fields): string {
     $html='<dl class="facts campaign-facts">';
     foreach ($fields as $key=>$label) {
         $value=$row[$key]??null;
-        $shown=in_array($key,['as_of','start','end','next_due_at','occurrence_at','observed_at','observed'],true)?growthOwnerCampaignTime($value):
+        $shown=in_array($key,['as_of','start','end','end_exclusive','admission_end_exclusive','observation_end_exclusive','next_due_at','occurrence_at','observed_at','observed'],true)?growthOwnerCampaignTime($value):
             (is_array($value)||is_object($value)?growthOwnerFacts($value):growthOwnerDisplayValue($value,$key));
         $html.='<dt>'.growthOwnerEscape($label).'</dt><dd>'.$shown.'</dd>';
     }
@@ -619,8 +619,9 @@ function growthOwnerCampaignArmComparison(array $row,array $out): string {
     $delta=$comparison['observed_difference_pp']??$out['incremental_rate_pp']??null;
     $html.='</div><p class="chart-note muted">Rate scale: 0–100%. An unavailable rate is not plotted as zero.</p></section><section class="campaign-panel"><h2>Evidence and interpretation</h2>'.
         growthOwnerCampaignFacts(['difference'=>$delta,'status'=>$out['status']??$row['status']??null,'window'=>$out['window_days']??$row['observation_days']??null,
+            'start'=>$out['start']??null,'admission_end_exclusive'=>$out['admission_end_exclusive']??null,'observation_end_exclusive'=>$out['observation_end_exclusive']??null,
             'observed'=>$out['observed_at']??$row['observed_at']??null,'admission'=>$out['admission_window_elapsed']??$comparison['admission_window_mature']??null],
-            ['difference'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','observed'=>'Observed at','admission'=>'Admission window elapsed']).
+            ['difference'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','start'=>'Registered start (UTC)','admission_end_exclusive'=>'Admission end (exclusive)','observation_end_exclusive'=>'Observation end (exclusive)','observed'=>'Observed at','admission'=>'Admission window elapsed']).
         '<p class="chart-note muted">Original arms are not automatically causal proof. Compare like endpoints and windows; exposure and long-horizon retained value are separate evidence.</p>'.
         growthOwnerCampaignExtra('Intervals and comparison evidence',$comparison,['arms','observed_difference_pp','primary_endpoint']).'</section></div>';
     if (isset($out['service_reward_support'])) {
@@ -800,6 +801,7 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
         $form='<div class="actions">'.growthOwnerCampaignCall($csrf,$instance,['operation'=>'capabilities','source'=>true],'Inspect Native authoring support').'</div>'.$form;
     if ($result===null) return $heading.$form;
     $html=$heading.$form.'<div class="campaign-result">';
+    if (in_array($command,['outcomes','experiment_review','campaign_journey'],true)) $html.='<p data-report-state class="notice" role="status" hidden>These results belong to the last applied observation request.</p>';
     if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some evidence is unavailable.',true);
     $html.='<section class="campaign-panel campaign-result-heading"><h2>'.growthOwnerEscape(growthOwnerWorkspaces()['campaigns'][2][$command]).' evidence</h2>';
     if (is_string($instance)) $html.='<p class="muted">Source: '.growthOwnerEscape($instance).(isset($result['source_cutoff'])?' · Cutoff: '.growthOwnerCampaignTime($result['source_cutoff']):'').'</p>';

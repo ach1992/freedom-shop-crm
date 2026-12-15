@@ -85,13 +85,70 @@ def run_browser_fixture(runtime,filename,base,*args):
     return result.stdout
 
 
-def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal):
+def owner_cohort_fixture_facts(sql):
+    """Independent oracle inputs from the owned fixture's raw source rows.
+
+    No CRM report, compiled journey query, rendered values, or cohort
+    accumulator is used. The small fixture includes legacy terminal sales
+    and original Native checkout/renewal receipts. Validate the latter
+    against their own debit/refund identities before treating them as sales.
+    Pass only the dated observations and account facts needed for the
+    browser's independent horizon calculation.
+    """
+    from collections import defaultdict
+    def rows(table,columns):
+        return [json.loads(line) for line in sql(f"SELECT JSON_ARRAY({columns}) FROM {table}").splitlines()]
+    users={uid:(str(reg),admin,agent) for uid,reg,admin,agent in rows("users","userid,date,isAdmin,is_agent")}
+    operations={r[0]:r for r in rows("service_operations",
+        "id,userid,user_row_id,CAST(command_kind AS CHAR),CAST(command_ref AS CHAR),kind,stage,price_toman,debit_entry_id,refund_entry_id,FLOOR(UNIX_TIMESTAMP(created_at))")}
+    ledger={r[0]:r[1:] for r in rows("wallet_entries",
+        "id,userid,user_row_id,CAST(source_kind AS CHAR),CAST(source_ref AS CHAR),leg,delta_toman")}
+    paid_states={"paid","approved","auto_cart_approved","paid_with_wallet"}
+    events=defaultdict(list);unknown=defaultdict(list)
+    def route(kind):
+        kind=(kind or "").upper()
+        return {"BUY_SUB":"buy","RENEW_ACCOUNT":"renew"}.get(kind,
+            "volume" if kind.startswith("INCREASE_VOLUME_") else "time" if kind.startswith("INCREASE_DAY_") else None)
+    def record(uid,at,kind,amount):
+        if amount>0:events[uid].append([int(at or 0),kind,int(amount)])
+    def bound(op,at,kind):
+        oid,uid,row,command,ref,_,_,price,debit,refund,_=op
+        expected=(uid,row,"service_debit",str(oid),0,-price)
+        debit_ok=(price==0 and debit is None) or tuple(ledger.get(debit,()))==expected
+        refunded=ledger.get(refund)
+        refund_ok=refund is None or (refunded is not None and
+            tuple(refunded[:5])==(uid,row,"service_refund",str(oid),0) and 0<refunded[5]<=price)
+        if not (debit_ok and refund_ok):
+            unknown[uid].append(int(at or 0))
+            return
+        record(uid,at,kind,price-(refunded[5] if refund is not None else 0))
+    for pid,uid,typ,amount,at,state,link in rows("pays","id,user_id,type,price,request_date,state,checkout_operation_id"):
+        kind=route(typ)
+        if kind is None or state.lower() not in paid_states:continue
+        if link is None:
+            record(uid,at,kind,amount)
+            continue
+        op=operations.get(link)
+        if op is not None and (op[1],op[3],op[4],op[5],op[6])==(
+            uid,"checkout",str(pid),{"buy":"BUY","renew":"RENEW","volume":"ADD_VOLUME","time":"ADD_TIME"}[kind],"completed"):
+            bound(op,at,kind)
+    for op in operations.values():
+        if (op[3],op[5],op[6])==("automatic_renewal","RENEW","completed"):
+            bound(op,op[10],"auto")
+    # Accounts without any positive sale cannot enter a first-BUY cohort.
+    # Do not include the unrelated large no-purchase scale fixture in argv.
+    return [{"id":uid,"registered":reg,"staff":bool(admin or agent==1),
+             "events":events[uid],"unknown":unknown[uid]}
+            for uid,(reg,admin,agent) in sorted(users.items()) if uid in events]
+
+
+def qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal,sql):
     runtime=os.environ.get("CRM_BROWSER_RUNTIME")
     if not runtime:
         return
     with owner_browser_bridge(work,env,app) as base:
         intent=prepare(proposal())
-        run_browser_fixture(runtime,"owner_browser.cjs",base,intent["operation_id"])
+        run_browser_fixture(runtime,"owner_browser.cjs",base,intent["operation_id"],json.dumps(owner_cohort_fixture_facts(sql),separators=(",",":")))
         state=inspect(intent)
         assert state["state"]=="crm_committed" and state["executed_by"]["transport"]=="web",state
         assert len(state["attempts"])==1,state
@@ -322,11 +379,13 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         token=csrf(web(route,cookie=cookie)[1])
         qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)),populated=True)
         qualify_campaign_views(web,cookie,token,request,native_result)
-        from qualify_owner_analytics import qualify_analytics_views,qualify_analytics_exact_filters
+        from qualify_owner_analytics import qualify_analytics_views,qualify_analytics_exact_filters,qualify_visual_reports,qualify_decision_workspaces
         qualify_analytics_views(web,cookie,token,request)
+        qualify_decision_workspaces(web,cookie,token,request)
         qualify_analytics_exact_filters(work,env,app,request,web,cookie,token,sql)
-        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal,sql)
         qualify_customer_browser(work,env,app,populated=True)
         assert before==(source_digest(),peer_digest())
+        qualify_visual_reports(work,env,app,web,cookie,token,request,sql,cfg,lambda value:config.write_text(json.dumps(value)))
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
         print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)

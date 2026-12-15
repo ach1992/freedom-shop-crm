@@ -13,6 +13,7 @@ require_once __DIR__.'/owner_overview.php';
 require_once __DIR__.'/owner_customers.php';
 require_once __DIR__.'/owner_campaigns.php';
 require_once __DIR__.'/owner_analytics.php';
+require_once __DIR__.'/owner_charts.php';
 require_once __DIR__.'/owner_operations.php';
 require_once __DIR__.'/owner_settings.php';
 
@@ -42,6 +43,8 @@ function growthOwnerRoute(array $q): array {
     foreach (['instance','operation_id','plan_id','customer_id','section','search','mode','state','kind','after_operation_id','after_plan_id','command','subaction','method','variant','return_view','return_search','return_mode','return_state','return_kind','return_after_operation_id','return_after_plan_id'] as $key)
         if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
     if ($view==='analytics'&&is_string($q['preset']??null)&&isset(growthOwnerAnalyticsPresets()[$q['preset']])) $out['preset']=$q['preset'];
+    if ($view==='overview'&&is_string($q['trend_days']??null)&&$q['trend_days']!=='') $out['trend_days']=$q['trend_days'];
+
     if ($view==='customers'&&is_string($q['customer_limit']??null)&&$q['customer_limit']!=='') $out['customer_limit']=$q['customer_limit'];
     if ($view==='customers'&&isset($q['return_context']))
         $out['return_context']=is_string($q['return_context'])&&preg_match('/^[a-f0-9]{64}$/D',$q['return_context'])?$q['return_context']:'invalid';
@@ -393,7 +396,7 @@ function growthOwnerRender(string $content,?array $principal,string $csrf,array 
             '<div class="header-content"><div class="header-start"><button type="button" class="icon-button nav-toggle" aria-label="Toggle sidebar" title="Toggle sidebar" aria-controls="owner-navigation" aria-expanded="true" data-nav-toggle hidden>'.growthOwnerIcon('menu').'</button>'.
             growthOwnerBreadcrumb($route).'</div><div class="account">'.
             '<div class="theme-switch" data-theme-controls hidden><button type="button" class="icon-button" data-theme-toggle aria-label="Switch appearance" title="Switch appearance"><span data-theme-icon="light">'.growthOwnerIcon('moon').'</span><span data-theme-icon="dark" hidden>'.growthOwnerIcon('sun').'</span></button>'.
-            '<details class="theme-options"><summary class="icon-button" aria-label="Appearance options" title="Appearance options">'.growthOwnerIcon('chevron-down').'</summary><label class="theme-control">Theme<select data-theme-select aria-label="Theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></details></div>'.
+            '</div>'.
             '<a class="icon-button account-button" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'settings','section'=>'account'])).'" aria-label="Account settings" title="'.growthOwnerEscape('Account settings · '.$principal['name']).'">'.growthOwnerIcon('account').'</a>'.
             growthOwnerPostStart($route,$csrf,'logout').'<button class="icon-button" aria-label="Sign out" title="Sign out">'.growthOwnerIcon('logout').'</button></form></div></div></header>'.
             growthOwnerNavigation($route).'<div class="nav-overlay" data-nav-overlay hidden></div>'.

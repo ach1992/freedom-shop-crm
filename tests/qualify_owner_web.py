@@ -400,7 +400,7 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         web(dict(view="settings"),dict(web_action="logout",csrf=token),cookie,status=303)
         assert "Sign in" in web(route,cookie=cookie)[1]
         from qualify_owner_browser import qualify_owner_browser
-        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
+        qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal,sql)
         from qualify_owner_customers import qualify_customer_browser
         qualify_customer_browser(work,env,app)
         assert before==(source_digest(),peer_digest())

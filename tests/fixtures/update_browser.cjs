@@ -47,12 +47,8 @@ const { chromium } = require(modulePath);
     await context.close();
     context=await browser.newContext(options);
     page=await signIn(context);
-    const deadline=Date.now()+30000;
-    while (!(await page.getByText('Update verified',{exact:true}).count())) {
-      assert.ok(Date.now()<deadline,'update not verified after browser reopen');
-      await page.waitForTimeout(150);
-      await page.goto(settings);
-    }
+    // Real authenticated status GETs, not an explicit manual refresh loop.
+    await page.getByText('Update verified',{exact:true}).waitFor({timeout:30000});
     assert.equal(await page.getByRole('button',{name:'Continue update',exact:true}).count(),0);
     await page.getByText('HTTP serving runtime verified.',{exact:true}).waitFor();
     await layout(page,'update-verified-mobile',390);

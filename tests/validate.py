@@ -108,6 +108,7 @@ DOMAINS = {
     "src/owner_campaigns.php": COORD | {"unit:api_contract"},
     "src/owner_operations.php": COORD | {"unit:api_contract"},
     "src/owner_analytics.php": COORD | {"unit:api_contract"},
+    "src/owner_charts.php": COORD | {"unit:api_contract"},
     "src/owner_settings.php": COORD | {"unit:api_contract"},
     "src/owner_continuation.php": COORD | {"unit:api_contract"},
     "src/owner_forms.php": COORD | {"unit:api_contract"},
@@ -123,6 +124,7 @@ DOMAINS = {
     "tests/fixtures/owner_draft_browser.cjs": COORD,
     "tests/fixtures/owner_campaign_search_browser.cjs": COORD,
     "tests/fixtures/owner_analytics_filters_browser.cjs": COORD,
+    "tests/fixtures/owner_visual_charts_browser.cjs": COORD,
     "scripts/maintenance.php": ALL,
     "src/durable_intents.php": ALL,
     "src/durable_plans.php": ALL,
@@ -132,7 +134,8 @@ DOMAINS = {
     **{p: UPDATE for p in (
         "scripts/bootstrap.php", "scripts/update.php", "src/update_bootstrap.php",
         "src/update_operation.php", "src/update_package.php", "src/update_releases.php",
-        "src/update_state.php", "src/update_target.php", "src/update_files.php")},
+        "src/update_state.php", "src/update_target.php", "src/update_files.php",
+        "src/update_recovery.php", "src/update_owner_recovery.php")},
     **{p: COORD for p in (
         "tests/qualify_update_adoption.py", "tests/qualify_legacy_bootstrap.py",
         "tests/qualify_update_operation.py", "tests/fixtures/update_browser.cjs")},
