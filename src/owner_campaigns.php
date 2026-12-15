@@ -469,6 +469,27 @@ function growthOwnerCampaignAudience(array $scope): string {
         growthOwnerCampaignExtra('Group dependencies and scope evidence',$scope,['purpose','as_of','membership_frozen','launch_authorized',...array_keys($groups)]).
         '<p class="chart-note muted">Preview does not save a group, allocate arms, activate a rule or send messages.</p></section></div>';
 }
+// A successful selection result is an exact source-bound input, not a
+// permission grant or send list. Import it through the existing no-effect
+// request import path; a subsequent explicit run performs normal validation.
+function growthOwnerSelectionReuse(array $result,string $csrf): string {
+    $handle=(array)($result['selection']??[]);
+    if ($csrf===''||($result['ok']??false)!==true||!is_string($handle['instance']??null)||
+        !isset($handle['source_id'],$handle['selection'],$handle['membership_sha256'])) return '';
+    $html='<section class="campaign-panel"><h3>Reuse selection</h3><p class="muted">Import the exact source-bound handle into a new read request. No report runs until you submit it; changed membership is revalidated.</p><div class="actions">';
+    foreach (['commercial_quote'=>'Use selection in quote','audience_preview'=>'Use selection in audience preview'] as $command=>$label) {
+        foreach (growthApiCommercialSchemas()[$command]['oneOf'] as $index=>$schema)
+            if (isset(((array)$schema['properties'])['selection'])) {
+                $instance=$handle['instance'];
+                $route=['view'=>'campaigns','command'=>$command,'variant'=>(string)$index,'instance'=>$instance];
+                $import=growthJson(['command'=>$command,'method'=>'GET','instance'=>$instance,'query'=>['selection'=>$handle]]);
+                $html.=growthOwnerPostStart($route,$csrf,'import_request').growthOwnerHidden(['import'=>$import]).
+                    '<button class="secondary">'.growthOwnerEscape($label).'</button></form>';
+                break;
+            }
+    }
+    return $html.'</div></section>';
+}
 function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,array $result): string {
     $quote=(array)($result['quote']??[]);$ordinary=(array)($quote['ordinary_prices']??[]);$prospective=(array)($quote['prospective_prices']??[]);
     $comparison=(array)($quote['price_comparison']??[]);$paired=$quote['comparable_requests']??null;
@@ -550,16 +571,31 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
     }
     if (is_array(((array)($quote['page']??[]))['rows']??null)) {
         $page=(array)$quote['page'];
-        $html.='<section class="campaign-panel"><h2>Quote records</h2>'.growthOwnerCampaignQuoteRows($page).growthOwnerWorkspacePagination($route,$csrf,$request,$page,$result['instance']??null,$quote['result_sha256']??null).'</section>';
+        $dimensions=(array)($quote['distribution_dimensions']??[]);
+        $html.='<section class="campaign-panel"><h2>'.($dimensions?'Quote distribution':'Quote records').'</h2>'.growthOwnerCampaignQuoteRows($page,$dimensions).growthOwnerWorkspacePagination($route,$csrf,$request,$page,$result['instance']??null,$quote['result_sha256']??null).'</section>';
     }
     return $html;
 }
-function growthOwnerCampaignQuoteRows(array $page): string {
-    $html='<p class="muted">Returned '.growthOwnerEscape($page['returned']??count($page['rows'])).'</p>';
+function growthOwnerCampaignQuoteRows(array $page,array $dimensions=[]): string {
+    $html='<p class="muted">Returned '.growthOwnerEscape($page['returned']??count($page['rows'])).($dimensions?' groups':' requests').
+        (isset($page['total'])?' of '.growthOwnerEscape($page['total']):'').'</p>';
+    // The selected dimensions are ordered by the registered request, not
+    // arbitrary scalar discovery in a nested object. Preserve nulls, arrays,
+    // booleans, exact record evidence and the original page/digest contract.
+    if ($dimensions||($page['rows']&&array_key_exists('dimensions',(array)$page['rows'][0]))) {
+        if (!$dimensions) $dimensions=array_keys((array)((array)$page['rows'][0])['dimensions']);
+        $columns=[];
+        foreach ($dimensions as $key) $columns[$key]=growthOwnerDataLabel($key);
+        $columns['requests']='Requests';
+        $rows=[];
+        foreach ($page['rows'] as $entry) {
+            $r=(array)$entry;$row=(array)($r['dimensions']??[]);
+            $rows[]=$row+['requests'=>$r['requests']??null];
+        }
+        return $html.'<p class="muted">Request frequency by selected dimensions; groups are not unique customers. Unknown values are not zero.</p><p class="muted">Grouped by: '.growthOwnerEscape(implode(', ',array_values(array_diff_key($columns,['requests'=>true])))).'</p>'.
+            growthOwnerAnalyticsRecordTable($rows,$columns,'No quote groups in this scope.',$page['rows']);
+    }
     if (!$page['rows']) return $html.'<p class="muted">No quote records in this scope.</p>';
-    // Distribution rows are already grouped by the registered query.
-    if (array_key_exists('dimensions',(array)$page['rows'][0]))
-        return $html.growthOwnerReadable($page['rows']);
     $html.='<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Native quote records"><table><thead><tr><th scope="col">Customer</th><th scope="col">Route</th><th scope="col">Ordinary price (Toman)</th><th scope="col">Prospective price (Toman)</th><th scope="col">Evidence</th></tr></thead><tbody>';
     foreach ($page['rows'] as $entry) {
         $r=(array)$entry;$a=(array)($r['ordinary']??[]);$b=(array)($r['prospective']??[]);
@@ -672,6 +708,40 @@ function growthOwnerCampaignJourney(array $journey): string {
     return $html.'<p class="chart-note muted">Per-send totals are not unique people. Acknowledgement is not reading; attribution is not fixed-arm impact.</p>'.
         growthOwnerCampaignExtra('Aggregate and coverage evidence',$aggregate,['registered_occurrences','reported_occurrences','measurable_occurrences']).'</section>';
 }
+// Compare returned observations without pooling independent assignments.
+function growthOwnerCampaignComparisonOverview(array $rows,string $command): string {
+    $journey=$command==='campaign_journey';
+    $html='<section class="campaign-panel"><h2>'.($journey?'Journey overview':'Observation overview').'</h2><p class="muted">Each row is one registered campaign and source. Assigned arms and observation windows are independent. Unknown values are not zero.</p>'.
+        '<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Campaign observation summary"><table><thead><tr><th scope="col">Campaign / source</th><th scope="col">Observation scope</th>'.
+        ($journey?'<th scope="col">Registered occurrences</th><th scope="col">Reported occurrences</th><th scope="col">Measurable occurrences</th>':'<th scope="col">Treatment · observed / assigned</th><th scope="col">Control · observed / assigned</th><th scope="col">Difference (pp)</th>').
+        '<th scope="col">Evidence</th></tr></thead><tbody>';
+    foreach (array_values($rows) as $i=>$item) {
+        $r=(array)$item;$o=(array)($r['outcome']??[]);$m=(array)($r['measurement']??$r['context']??[]);
+        $comparison=(array)($r['comparison']??$r['primary']??[]);
+        $endpoint=$o['primary_endpoint']??$comparison['primary_endpoint']??$m['primary_endpoint']??null;
+        $field=match($endpoint){'unique_positive_completed_buy'=>'unique_positive_buy','unique_positive_completed_buy_or_renew'=>'unique_positive_completed',default=>null};
+        $html.='<tr><th scope="row">'.growthOwnerEscape($r['campaign_id']??'Unknown').'<small class="reference">'.growthOwnerEscape($r['instance']??'Unknown source').'</small></th><td>'.
+            ($endpoint===null?growthOwnerDisplayValue(null):growthOwnerEscape(growthOwnerDataLabel($endpoint))).'<small class="source-age">Start: '.growthOwnerCampaignTime($o['start']??$m['start']??null).'</small>'.
+            '<small class="source-age">Observation days: '.growthOwnerFormatNumber($o['window_days']??$r['observation_days']??null).' · Admission days: '.growthOwnerFormatNumber($m['admission_days']??null).'</small>'.
+            '<small class="source-age">'.growthOwnerDisplayValue($o['status']??$r['status']??$r['measurement_status']??null,'status').'</small></td>';
+        if ($journey) {
+            $j=(array)($o['journey']??[]);$a=(array)($j['aggregate']??[]);
+            foreach (['registered_occurrences','reported_occurrences','measurable_occurrences'] as $key) $html.='<td>'.growthOwnerFormatNumber($a[$key]??null).'</td>';
+        } else {
+            $arms=(array)($comparison['arms']??$o['arms']??[]);
+            foreach (['treatment','control'] as $arm) {
+                $a=(array)($arms[$arm]??[]);$k=$a['observed_primary']??($field!==null?($a[$field]??null):null);
+                $html.='<td><strong>'.growthOwnerCampaignRate($a['rate']??null).'</strong><small class="source-age">'.
+                    growthOwnerFormatNumber($k).' / '.growthOwnerFormatNumber($a['assigned']??null).'</small></td>';
+            }
+            $html.='<td>'.growthOwnerDisplayValue($comparison['observed_difference_pp']??$o['incremental_rate_pp']??null,'difference').'</td>';
+        }
+        $html.='<td>'.(isset($r['error'])?'<small class="muted">Report error</small>':'').
+            (empty($comparison['warnings'])?'':'<small class="source-age">Review comparison warnings</small>').
+            '<a href="#campaign-observation-'.$i.'" data-open-report>Inspect evidence</a></td></tr>';
+    }
+    return $html.'</tbody></table></div><p class="muted">Compare only like endpoints, source scope and windows. These observations do not establish causality or a combined campaign result.</p></section>';
+}
 function growthOwnerCampaignMeasurements(string $csrf,string $command,array $result): string {
     $rows=$result['campaigns']??[];
     $html='<p class="muted">'.(($result['complete']??false)?'Returned registry/report scope is complete.':'Some registered evidence is incomplete or unavailable.').' Independent source observations; do not pool campaigns.</p>';
@@ -690,9 +760,13 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
         return $html.'</tbody></table></div><p class="chart-note muted">Measurement registration is an explicit CRM registry operation, separate from Native campaign activation.</p>'.
             '<p>'.growthOwnerLink('Open registry tools',['view'=>'campaigns','command'=>'campaign_operations','subaction'=>'registry']).'</p>';
     }
-    foreach ($rows as $item) {
+    $html.=growthOwnerCampaignComparisonOverview($rows,$command);
+    $multiple=count($rows)>1;
+    foreach (array_values($rows) as $i=>$item) {
         $r=(array)$item;$out=(array)($r['outcome']??[]);$m=(array)($r['measurement']??$r['context']??[]);
-        $html.='<article class="campaign-report"><div class="panel-heading"><div><h2>'.growthOwnerEscape($r['campaign_id']??'Registered campaign').'</h2><p class="muted">'.growthOwnerEscape($r['instance']??'Unknown source').' · '.growthOwnerEscape(growthOwnerLabel((string)($r['measurement_status']??'unknown'))).'</p></div></div>';
+        $id='campaign-observation-'.$i;
+        $html.=$multiple?'<details class="campaign-report" id="'.$id.'"><summary>'.growthOwnerEscape($r['campaign_id']??'Registered campaign').' · '.growthOwnerEscape($r['instance']??'Unknown source').'</summary>':'<article class="campaign-report" id="'.$id.'">';
+        $html.='<div class="panel-heading"><div><h2>'.growthOwnerEscape($r['campaign_id']??'Registered campaign').'</h2><p class="muted">'.growthOwnerEscape($r['instance']??'Unknown source').' · '.growthOwnerEscape(growthOwnerLabel((string)($r['measurement_status']??'unknown'))).'</p></div></div>';
         if (isset($r['error'])) $html.=growthOwnerNotice(growthOwnerError($r),true);
         if ($command==='campaign_journey') {
             $j=(array)($out['journey']??[]);
@@ -714,7 +788,7 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
         $long=(array)($r['long_value']??$out['long_horizon']??[]);
         if ($long) $html.=growthOwnerCampaignLongValue($long);
         $html.=growthOwnerCampaignFacts($m,['binding'=>'Measurement binding','start'=>'Registered start','admission_days'=>'Admission days','rule_id'=>'Native rule ID','broadcast_id'=>'Original dispatch ID']).
-            growthOwnerDetails('Additional exact measurement evidence',array_diff_key($r,['campaign_id'=>true,'instance'=>true,'measurement_status'=>true])).'</article>';
+            growthOwnerDetails('Additional exact measurement evidence',array_diff_key($r,['campaign_id'=>true,'instance'=>true,'measurement_status'=>true])).($multiple?'</details>':'</article>');
     }
     return $html;
 }

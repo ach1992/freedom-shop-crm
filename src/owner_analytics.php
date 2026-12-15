@@ -64,7 +64,7 @@ function growthOwnerAnalyticsSelectionSummary(array $values,string $key): string
     }
     return $labels?implode(', ',$labels):'No explicit selection';
 }
-function growthOwnerAnalyticsConfiguration(array $config,array $principal,array $route,string $csrf,?array $request,array $submitted): string {
+function growthOwnerAnalyticsConfiguration(array $config,array $principal,array $route,string $csrf,?array $request,array $submitted,bool $collapsed=false): string {
     $command=growthOwnerWorkspaceCommand($route);
     [$descriptor,$schema,$method,$route,$variants]=growthOwnerWorkspaceSchema($route,$command);
     $title=match($command){'analytics'=>'Report configuration','intelligence'=>'Cohort configuration',
@@ -84,7 +84,7 @@ function growthOwnerAnalyticsConfiguration(array $config,array $principal,array 
             foreach (['start','end_exclusive'] as $key) if (is_int($q->compare_to->$key??null))
                 $values['compare_to'][$key]=growthOwnerAnalyticsDateInput($q->compare_to->$key);
     }
-    $html='<details id="analytics-config" class="panel workspace-request analytics-config" open><summary><span>'.growthOwnerEscape($title).'</span><small>Read only</small></summary>';
+    $html='<details id="analytics-config" class="panel workspace-request analytics-config"'.($collapsed?'':' open').'><summary><span>'.growthOwnerEscape($title).'</span><small>'.($collapsed?'Edit request · Read only':'Read only').'</small></summary>';
     if ($command==='analytics') {
         $preset=$route['preset']??null;
         if ($request===null&&!$submitted) {
@@ -162,15 +162,15 @@ function growthOwnerAnalyticsTableCells(mixed $v,string $key=''): string {
     }
     return growthOwnerDisplayValue($v,$key);
 }
-function growthOwnerAnalyticsRecordTable(array $rows,array $columns,string $empty='No records returned in this scope.'): string {
+function growthOwnerAnalyticsRecordTable(array $rows,array $columns,string $empty='No records returned in this scope.',?array $exactRows=null): string {
     if (!$rows) return '<p class="muted analytics-empty">'.growthOwnerEscape($empty).'</p>';
     $html='<div class="table-wrap analytics-table" role="region" aria-label="Exact analytical data" tabindex="0"><table><thead><tr>';
     foreach ($columns as $key=>$label) $html.='<th scope="col">'.growthOwnerEscape($label).'</th>';
     $html.='<th scope="col">Details</th></tr></thead><tbody>';
-    foreach ($rows as $row) {
+    foreach ($rows as $index=>$row) {
         $row=(array)$row;$html.='<tr>';
         foreach ($columns as $key=>$label) $html.='<td>'.growthOwnerAnalyticsTableCells($row[$key]??null,$key).'</td>';
-        $html.='<td>'.growthOwnerDetails('Exact record',$row).'</td></tr>';
+        $html.='<td>'.growthOwnerDetails('Exact record',$exactRows[$index]??$row).'</td></tr>';
     }
     return $html.'</tbody></table></div>';
 }
@@ -179,7 +179,7 @@ function growthOwnerAnalyticsMetricLabel(string $metric): string {
         'net_toman'=>'Retained service net (Toman)','positive_events'=>'Positive events','records'=>'Retained records',
         'distinct_known_accounts'=>'Distinct known accounts','retained_units'=>'Known retained units',
         'mean_gap_seconds'=>'Mean gap (seconds)','gap_net_pearson'=>'Gap / net correlation',
-        default=>growthOwnerLabel($metric)
+        default=>growthOwnerDataLabel($metric)
     };
 }
 // Shared quantitative presentation for Analytics consumers. Values and
@@ -378,7 +378,7 @@ function growthOwnerAnalyticsTable(array $rows): ?string {
         foreach ((array)$row['metrics'] as $key=>$v) $metrics[$key]=true;
     }
     $html='<div class="table-wrap analytics-table" role="region" aria-label="Exact analytical data" tabindex="0"><table><thead><tr>';
-    foreach (array_keys($dimensions) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerLabel($key)).'</th>';
+    foreach (array_keys($dimensions) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerDataLabel($key)).'</th>';
     foreach (array_keys($metrics) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerAnalyticsMetricLabel($key)).'</th>';
     $html.='<th scope="col">Details</th></tr></thead><tbody>';
     foreach ($rows as $row) {
@@ -397,7 +397,7 @@ function growthOwnerAnalyticsTable(array $rows): ?string {
 }
 function growthOwnerAnalyticsColumns(array $rows): array {
     $columns=[];
-    foreach ($rows as $row) foreach ((array)$row as $key=>$value) $columns[$key]=growthOwnerLabel((string)$key);
+    foreach ($rows as $row) foreach ((array)$row as $key=>$value) $columns[$key]=growthOwnerDataLabel((string)$key);
     return $columns;
 }
 function growthOwnerAnalyticsWindow(array $w): string {
@@ -472,13 +472,27 @@ function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,st
     $html.=growthOwnerWorkspacePagination($route,$csrf,$request,$page,$instance,$data['result_sha256']??null);
     return $html.growthOwnerDetails('Result identity & execution',array_diff_key($data,['page'=>true,'coverage'=>true,'comparison'=>true]));
 }
-function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): string {
+// Keep exact report tables in the DOM without giving a long secondary
+// table the same visual priority as every decision summary.
+function growthOwnerReportEvidence(string $label,string $html): string {
+    return '<details class="report-evidence"><summary>'.growthOwnerEscape($label).'</summary>'.$html.'</details>';
+}
+function growthOwnerReportSectionLinks(string $prefix,array $sections): string {
+    $html='<nav class="report-section-links" aria-label="Report sections">';
+    foreach ($sections as $key=>$label)
+        $html.='<a href="#'.growthOwnerEscape($prefix.$key).'">'.growthOwnerEscape($label).'</a>';
+    return $html.'</nav>';
+}
+function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null,string $instance=''): string {
+    $prefix='intelligence-'.hash('sha256',$instance).'-';
+    $sections=['registration_cohorts'=>'Registration cohorts','first_buy_cohorts'=>'First observed BUY cohorts',
+        'monthly_sales'=>'Monthly sales','service_operation_stages'=>'Service stages','payment_attempt_stages'=>'Payment stages'];
     $q=(array)($data['data_quality']??[]);
     $html='<p class="analytics-coverage"><strong>Current account and evidence coverage</strong> · These counts are not filtered by cohort follow-up days.</p><div class="overview-kpis analytics-kpis">';
     foreach (['customer_accounts'=>'Customer accounts','registered_accounts'=>'Known registration','history_review_accounts'=>'History review','eligible_observed_first_buy_accounts'=>'Eligible observed first BUY'] as $key=>$label)
         $html.=growthOwnerMetricCard($label,null,growthOwnerAnalyticsExact($q[$key]??null),null,'Current source-scoped retained evidence');
     $html.='</div><p class="muted">Registration and purchase stages are separately observed, not a nested conversion funnel. Unknown histories are not nonconversion.</p>'.
-        growthOwnerDetails('Data quality evidence',$q);
+        growthOwnerDetails('Data quality evidence',$q).growthOwnerReportSectionLinks($prefix,$sections);
     foreach (['registration_cohorts'=>'Registration cohorts','first_buy_cohorts'=>'First observed BUY cohorts'] as $key=>$label) {
         $signup=$key==='registration_cohorts';
         $days=$horizons??($signup?GROWTH_SIGNUP_HORIZONS:GROWTH_REPEAT_HORIZONS);
@@ -497,7 +511,7 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): st
                 $totals[$d]['observed']=growthPurchaseAddExact($totals[$d]['observed'],$w[$observed]);
             }
         }
-        $html.='<h3>'.growthOwnerEscape($label).'</h3><p class="analytics-coverage"><strong>Applied follow-up: '.growthOwnerEscape(implode(', ',$days)).' days</strong> · '.
+        $html.='<section class="report-section" id="'.growthOwnerEscape($prefix.$key).'"><h3>'.growthOwnerEscape($label).'</h3><p class="analytics-coverage"><strong>Applied follow-up: '.growthOwnerEscape(implode(', ',$days)).' days</strong> · '.
             ($signup?'From registration to first observed positive purchase.':'From first observed purchase to repeat subscription.').'</p><div class="overview-kpis analytics-kpis">';
         foreach ($days as $d) {
             $t=$totals[$d]??null;
@@ -507,8 +521,10 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): st
             $html.=growthOwnerMetricCard($d.'-day observed rate',null,$rate,$caption,
                 $t!==null&&$t['eligible']==0?'No mature eligible accounts; not a zero rate.':'Only eligible cohorts with sufficient elapsed follow-up.');
         }
-        $html.='</div>'.growthOwnerChartColumns($label.' · observed rate (%)',['Observed rate (%)'],$rateRows,'Same cohort endpoint; eligible denominator may vary by horizon. No mature denominator is unknown.').growthOwnerAnalyticsLine($label.' · accounts by cohort month','month',$points,'UTC','Observed cohort sizes, independent of the chosen follow-up horizon.').
-            growthOwnerAnalyticsRecordTable($flat,growthOwnerAnalyticsColumns($flat),'No retained cohort windows returned.');
+        $html.='</div><div class="analytics-visuals">'.(count($rateRows)>1?growthOwnerChartColumns($label.' · observed rate (%)',['Observed rate (%)'],$rateRows,
+            'Same cohort endpoint; eligible denominator may vary by horizon. No mature denominator is unknown.',1,null,true):'').
+            growthOwnerAnalyticsLine($label.' · accounts by cohort month','month',$points,'UTC','Observed cohort sizes, independent of the chosen follow-up horizon.').'</div>'.
+            growthOwnerReportEvidence('Exact cohort windows · '.count($flat).' rows',growthOwnerAnalyticsRecordTable($flat,growthOwnerAnalyticsColumns($flat),'No retained cohort windows returned.')).'</section>';
     }
     $rows=(array)($data['monthly_sales']??[]);$monthly=[];
     foreach ($rows as $r) {
@@ -517,8 +533,9 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): st
         $route=(string)($r['route']??'Unknown');$monthly[$route]??=['label'=>growthOwnerLabel($route),'points'=>[]];
         $monthly[$route]['points'][]=[$period,$r['retained_positive_net']??null];
     }
-    $html.=growthOwnerChartTrend('Monthly retained service net by route (Toman)','month',array_values($monthly),'UTC','All retained dated months; independent of the cohort follow-up selection.').'<h3>Monthly retained service sales</h3><p class="muted">All retained months, independent of cohort follow-up days. UTC month and route; undated and future buckets are not chronological observations. Distinct owner IDs cannot be added across rows.</p>'.
-        growthOwnerAnalyticsRecordTable($rows,['period'=>'Period','route'=>'Route','operations'=>'Positive events','retained_positive_net'=>'Retained net (Toman)','distinct_owner_ids'=>'Distinct owner IDs']);
+    $html.='<section class="report-section" id="'.growthOwnerEscape($prefix.'monthly_sales').'"><h3>Monthly retained service sales</h3><p class="muted">All retained months, independent of cohort follow-up days. UTC month and route; undated and future buckets are not chronological observations. Distinct owner IDs cannot be added across rows.</p>'.
+        growthOwnerChartTrend('Monthly retained service net by route (Toman)','month',array_values($monthly),'UTC','All retained dated months; independent of the cohort follow-up selection.').
+        growthOwnerReportEvidence('Exact monthly sales · '.count($rows).' rows',growthOwnerAnalyticsRecordTable($rows,['period'=>'Period','route'=>'Route','operations'=>'Positive events','retained_positive_net'=>'Retained net (Toman)','distinct_owner_ids'=>'Distinct owner IDs'])).'</section>';
     foreach (['service_operation_stages'=>['Service operation stages','operations'],'payment_attempt_stages'=>['Payment attempt stages','attempts']] as $key=>[$label,$count]) {
         $rows=(array)($data[$key]??[]);$totals=[];
         foreach ($rows as $r) {
@@ -526,8 +543,9 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): st
             $stage=(string)($r['stage']??'Unknown');$totals[$stage]=growthPurchaseAddExact($totals[$stage]??0,$r[$count]);
         }
         $points=[];foreach ($totals as $stage=>$n) $points[]=[growthOwnerLabel($stage),$n];
-        $html.='<h3>'.growthOwnerEscape($label).'</h3>'.growthOwnerAnalyticsBars($label.' · retained count',$points,'All retained records, independent of cohort follow-up days. Current retained stage, not a transition or conversion rate.').
-            growthOwnerAnalyticsRecordTable($rows,growthOwnerAnalyticsColumns($rows));
+        $html.='<section class="report-section" id="'.growthOwnerEscape($prefix.$key).'"><h3>'.growthOwnerEscape($label).'</h3>'.
+            growthOwnerAnalyticsBars($label.' · retained count',$points,'All retained records, independent of cohort follow-up days. Current retained stage, not a transition or conversion rate.').
+            growthOwnerReportEvidence('Exact stage evidence · '.count($rows).' rows',growthOwnerAnalyticsRecordTable($rows,growthOwnerAnalyticsColumns($rows))).'</section>';
     }
     return $html;
 }
@@ -587,10 +605,10 @@ function growthOwnerAnalyticsAllowance(array $source,array $route,string $csrf,?
     }
     $html='<h3>Purchased allowance</h3><p class="muted">Known recorded original, effective and bonus allowance, not consumed traffic. Windows may overlap; do not add them. Unlimited, unknown and nonapplicable events remain separate from finite values. Readable GiB/days are approximate finite subtotals, not total allowance.</p>'.
         '<div class="allowance-windows">'.$summary.'</div>'.
-        growthOwnerAnalyticsAllowanceCharts($unitsByMetric).
-        '<h3>Exact allowance by window</h3>'.growthOwnerAnalyticsRecordTable($rows,['window_days'=>'Days','window'=>'Window','measure'=>'Measure','readable_finite_subtotal'=>'Readable finite subtotal (~GiB / days)','exact_finite_total'=>'Exact finite total (bytes / seconds)',
+        '<div class="analytics-visuals">'.growthOwnerAnalyticsAllowanceCharts($unitsByMetric).'</div>'.
+        '<h3>Exact allowance by window</h3>'.growthOwnerReportEvidence('Show exact allowance table · '.count($rows).' rows',growthOwnerAnalyticsRecordTable($rows,['window_days'=>'Days','window'=>'Window','measure'=>'Measure','readable_finite_subtotal'=>'Readable finite subtotal (~GiB / days)','exact_finite_total'=>'Exact finite total (bytes / seconds)',
             'finite_total'=>'Known finite subtotal (bytes / seconds)','finite_events'=>'Finite events','unknown_events'=>'Unknown','unlimited_events'=>'Unlimited',
-            'nonapplicable_events'=>'Nonapplicable','none_events'=>'None','finite_quantity_unknown_events'=>'Unknown quantity','date_coverage'=>'Date coverage']);
+            'nonapplicable_events'=>'Nonapplicable','none_events'=>'None','finite_quantity_unknown_events'=>'Unknown quantity','date_coverage'=>'Date coverage']));
     foreach ((array)($source['periods']??[]) as $period) {
         $p=(array)$period;
         $html.='<details class="analytics-options"><summary>'.growthOwnerEscape($p['days']??'?').' days · windows, route and economic evidence</summary>'.
@@ -633,7 +651,7 @@ function growthOwnerAnalyticsResults(array $route,string $csrf,?array $request,?
             if ($command==='analytics'&&(((array)$s['error'])['code']??null)==='analytics_result_changed') $html.=growthOwnerAnalyticsRestart($route,$csrf,$request,$instance);
         }
         if ($command==='analytics'&&isset($s['analytics'])) $html.=growthOwnerAnalyticsReport($route,$csrf,$request,$instance,(array)$s['analytics']);
-        elseif ($command==='intelligence'&&isset($s['intelligence'])) $html.=growthOwnerAnalyticsIntelligence((array)$s['intelligence'],$result['cohort_days']??null);
+        elseif ($command==='intelligence'&&isset($s['intelligence'])) $html.=growthOwnerAnalyticsIntelligence((array)$s['intelligence'],$result['cohort_days']??null,$instance);
         elseif ($command==='purchased_volume'&&isset($s['periods'])) $html.=growthOwnerAnalyticsAllowance($s,$route,$csrf,$request,$instance);
         elseif ($command==='catalogue'&&isset($s['page'])) $html.=growthOwnerAnalyticsCatalogue($route,$csrf,$request,$instance,$s);
         $html.=growthOwnerDetails('Source identity',array_intersect_key($s,array_flip(['instance','name','source_cutoff','source','source_id','schema','inventory','found','identity_known','customer_id']))).'</section>';
@@ -652,7 +670,10 @@ function growthOwnerAnalyticsWorkspace(array $config,array $principal,array $rou
     }
     $html='<div class="page-heading"><div><h1>Analytics</h1><p class="muted">Explore retained evidence with explicit source scope, time window and units.</p></div></div>'.
         growthOwnerWorkspaceTabs($route,'Analytics',growthOwnerWorkspaces()['analytics'][2]);
-    $form=growthOwnerAnalyticsConfiguration($config,$principal,$route,$csrf,$request,$submitted);
+    $loaded=($result['ok']??false)===true;
+    $form=growthOwnerAnalyticsConfiguration($config,$principal,$route,$csrf,$request,$submitted,$loaded);
     $results=growthOwnerAnalyticsResults($route,$csrf,$request,$result);
-    return $html.'<div class="analytics-layout">'.($result===null?$form.'<div class="analytics-main">'.$results.'</div>':'<div class="analytics-main">'.$results.'</div>'.$form).'</div>';
+    $scope=$request===null?'':growthOwnerAppliedQuery($request,['dataset','mode','start','end_exclusive','timezone','days','customer_id','group_by','metrics','fields','filters','ranges','compare_to','active','limit','offset']);
+    return $html.'<div class="analytics-layout'.($result===null?'':' has-results').'">'.$form.
+        '<div class="analytics-main">'.$scope.$results.'</div></div>';
 }

@@ -28,11 +28,30 @@ function growthOwnerConsoleFormState(array $post): array {
 function growthOwnerEscape(mixed $s): string {return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function growthOwnerLabel(string $s): string {
     return match($s) {
+        'WINDOW_ELAPSED_CURRENT_STATE'=>'Window elapsed; current retained state',
+        'WINDOW_OPEN'=>'Observation window open','NOT_STARTED'=>'Not started',
         'crm_committed'=>'CRM committed','native_committed'=>'Native committed','review_required'=>'Review required',
         'input_required'=>'Input required','dependency_pending'=>'Dependency pending','in_progress'=>'In progress',
         'execute'=>'Execute reviewed operation','retry'=>'Retry reviewed operation','preview'=>'Refresh preview',
         'reconcile'=>'Reconcile outcome','cancel'=>'Cancel unapplied operation','plan_continue'=>'Continue plan',
         default=>ucfirst(str_replace('_',' ',$s))
+    };
+}
+// Presentation metadata only. Canonical field names, input units and exact JSON
+// remain unchanged. Use a shared label for the same evidence across reports.
+function growthOwnerDataLabel(string $key): string {
+    return match($key) {
+        'net_toman'=>'Retained service net (Toman)',
+        'request_at'=>'Request time (UTC)','customer_id'=>'Customer ID',
+        'offer_outcome'=>'Prospective offer outcome',
+        'incremental_saving_toman'=>'Paired price saving (Toman)',
+        'incremental_maximum_reward_toman'=>'Paired maximum reward difference (Toman)',
+        'positive_events'=>'Positive events',
+        'unique_positive_completed_buy'=>'Accounts with positive completed purchase',
+        'unique_positive_completed_buy_or_renew'=>'Accounts with positive completed purchase or renewal',
+        default=>preg_match('/^(.*)_(toman|bytes|seconds|bps|pp)$/D',$key,$m)?
+            growthOwnerLabel($m[1]).' ('.(match($m[2]){'toman'=>'Toman','bps'=>'basis points','pp'=>'percentage points',default=>$m[2]}).')':
+            (str_ends_with($key,'_id')?growthOwnerLabel(substr($key,0,-3)).' ID':growthOwnerLabel($key))
     };
 }
 function growthOwnerRoute(array $q): array {
@@ -83,6 +102,7 @@ function growthOwnerPostStart(array $route,string $csrf,string $action): string 
 }
 function growthOwnerNotice(string $message,bool $error=false): string {
     if ($message==='owner_continuation_unavailable') $message.=' — the previous search context is not available in this login session. Apply filters again or open the customer directly.';
+    if ($message==='invalid_json') $message.=' — check the JSON syntax, including quotes, commas and brackets, then import or run the corrected request.';
     if ($message==='owner_request_incomplete') $message.=' — the form was not fully received. Reload and use the advanced JSON request for large definitions.';
     return '<p class="notice'.($error?' error':'').'" role="'.($error?'alert':'status').'">'.growthOwnerEscape($message).'</p>';
 }
@@ -159,6 +179,10 @@ function growthOwnerConsoleForm(array $config,array $principal,array $route,stri
 }
 function growthOwnerVariantLabel(array $schema,int $index): string {
     if (is_string($schema['title']??null)) return $schema['title'];
+    $fields=(array)($schema['properties']??[]);
+    if (isset($fields['requests'],$fields['view'])) return 'Specific customer requests';
+    if (isset($fields['definition'],$fields['request'])) return 'Audience definition and quote template';
+    if (isset($fields['selection'],$fields['request'])) return 'Reuse an analytical selection and quote template';
     $parts=[];
     foreach ((array)($schema['properties']??[]) as $key=>$property)
         if (count($property['enum']??[])===1) $parts[]=growthOwnerLabel($key).': '.growthOwnerLabel((string)$property['enum'][0]);
@@ -225,15 +249,25 @@ function growthOwnerCatalog(array $config,array $principal,array $route,string $
     $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>'catalog']).'<label>Search commands<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
         '<label>Required capability'.growthOwnerSelect('kind',['read','maintain','coordinate'],$filter,'All capabilities').'</label><button>Search</button></form>';
     $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Commands</h2><div class="table-wrap" tabindex="0" role="region" aria-label="Registered commands"><table><thead><tr><th scope="col">Command</th><th scope="col">Methods</th><th scope="col">Capability</th></tr></thead><tbody>';
-    foreach ($commands as $name=>$d) {
+    $groups=[];$remaining=$commands;
+    foreach (growthOwnerWorkspaces() as [$label,$description,$tasks]) {
+        $groups[$label]=array_intersect_key($remaining,$tasks);
+        $remaining=array_diff_key($remaining,$tasks);
+    }
+    if ($remaining) $groups['Operations and system']=$remaining;
+    foreach ($groups as $label=>$group) {
+        $groupRows='';
+        foreach ($group as $name=>$d) {
         $caps=isset($d['authorization'])?[$d['authorization']]:[];
         foreach ($d['operation_authorization']??[] as $rule)
             $caps=array_merge($caps,[$rule['default']],array_values($rule['overrides']??[]));
         $caps=array_values(array_unique($caps));
         if ($search!==''&&!str_contains(strtolower($name.' '.$d['description']),$search)) continue;
         if ($filter!==''&&!in_array($filter,$caps,true)) continue;
-        $html.='<tr><th scope="row">'.growthOwnerLink($name,array_filter(['view'=>'catalog','command'=>$name,'search'=>$route['search']??null,'kind'=>$filter?:null,'instance'=>$route['instance']??null],static fn($v)=>$v!==null)).'</th>'.
+        $groupRows.='<tr><th scope="row">'.growthOwnerLink($name,array_filter(['view'=>'catalog','command'=>$name,'search'=>$route['search']??null,'kind'=>$filter?:null,'instance'=>$route['instance']??null],static fn($v)=>$v!==null)).'</th>'.
             '<td>'.growthOwnerEscape(implode(' / ',[$d['method'],...($d['alternate_methods']??[])])).'</td><td>'.growthOwnerEscape($caps?implode(' / ',$caps):'Authenticated').'</td></tr>';
+        }
+        if ($groupRows!=='') $html.='<tr class="catalog-group"><th colspan="3">'.growthOwnerEscape($label).'</th></tr>'.$groupRows;
     }
     $html.='</tbody></table></div></section><section class="campaign-panel"><h2>Selected command</h2>';
     if ($selected===null||!isset($commands[$selected])) return $html.'<p class="muted">Choose a command to inspect its exact method, scope, schema and operation requirements.</p></section></div>';
@@ -276,9 +310,9 @@ function growthOwnerConsolePage(array $config,array $principal,array $route,stri
         ($outcome===null?'<p class="muted">No request result in this view.</p>':'<div data-copy-response><div class="actions console-response-actions"><button hidden class="secondary" type="button" data-copy-json>Copy JSON</button>'.
             '<a class="button-link secondary-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'console'])).'">Clear response</a></div>'.
             '<p class="help">You can also select the exact response JSON and copy it manually.</p><p class="help" role="status" data-copy-status></p>'.
-            growthOwnerResult($outcome).'</div>').'</section></div>';
+            growthOwnerResult($outcome,$csrf).'</div>').'</section></div>';
 }
-function growthOwnerResult(?array $result): string {
+function growthOwnerResult(?array $result,string $csrf=''): string {
     if ($result===null) return '';
     $html='<section><h2>Result</h2>'.growthOwnerNotice(($result['ok']??false)?'Request processed. Inspect the returned state.':growthOwnerError($result),!($result['ok']??false));
     $instance=$result['instance']??null;
@@ -289,7 +323,7 @@ function growthOwnerResult(?array $result): string {
         if (isset($plan['plan_id'])) $html.='<p>'.growthOwnerLink('Open plan',growthOwnerRef($instance,$plan['plan_id'],true)).'</p>';
     }
     if (isset($result['source_contracts'])) $html.=growthOwnerCampaignSourceContracts((array)$result['source_contracts']);
-    return $html.growthOwnerDetails('Response JSON',$result,true).'</section>';
+    return $html.growthOwnerSelectionReuse($result,$csrf).growthOwnerDetails('Response JSON',$result,true).'</section>';
 }
 function growthOwnerUpdateAction(string $root,array $config,array $principal,array $post,bool $maintenance=false): ?array {
     $action=$post['web_action']??null;
@@ -362,7 +396,8 @@ function growthOwnerNavGroups(): array {
 }
 function growthOwnerNavActive(array $route): string {
     return match($route['view']) {
-        'operation'=>'inbox','plan'=>'plans',
+        'operation'=>($route['return_view']??null)==='history'?'history':'inbox',
+        'plan'=>($route['return_view']??null)==='history'?'history':'plans',
         'inbox'=>($route['kind']??'')==='plans'?'plans':'inbox',
         default=>$route['view']
     };

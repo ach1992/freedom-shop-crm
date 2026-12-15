@@ -131,7 +131,8 @@ def qualify_decision_workspaces(web,cookie,token,api):
         assert heading in body and "Source cutoff" in body
         if command=="opportunities":
             assert source["opportunity_signals"]==other["opportunity_signals"]
-            assert body.count('>Winback review</button>')<=1
+            assert '>Winback review</button>' in body
+            assert 'not the exact membership of the discovery count' in body
     print("OWNER_DECISION_WORKSPACES_PASS known independent time-window net, applied boundaries, typed API parity, planning and grouped task reviews",flush=True)
 
 

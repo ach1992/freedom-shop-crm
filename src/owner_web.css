@@ -556,7 +556,7 @@ textarea.plain-text { font-family: inherit; }
 
 .analytics-results-heading { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.6rem; }
 .analytics-results-heading h2 { margin:0; }
-.analytics-adjust { display:none; }
+.analytics-adjust { display:inline-block; font-size:.86rem; }
 .analytics-report-heading h3 { margin-top:.65rem; }
 .analytics-report-heading p,.analytics-coverage { margin-block:.35rem; font-size:.85rem; }
 .analytics-report-stats { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1.25rem; padding:.6rem 0; border-block-end:1px solid var(--line); }
@@ -694,3 +694,23 @@ textarea.plain-text { font-family: inherit; }
 .analytics-presets a { background:var(--surface-2); padding:.45rem .6rem; border-radius:6px; }
 .overview-trend { margin-block:1rem; }
 .overview-trend .overview-scope { margin-block:.75rem; }
+
+/* Loaded reports use the full content width; editing stays a native disclosure. */
+.analytics-layout.has-results { display:flex; flex-direction:column; }
+.analytics-layout.has-results>.analytics-config,.analytics-layout.has-results>.analytics-main { width:100%; }
+.analytics-layout.has-results .analytics-config .field-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); }
+.analytics-layout.has-results .analytics-config .choice-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); }
+.applied-query { margin:.65rem 0; min-inline-size:0; }
+.applied-query ul { display:flex; flex-wrap:wrap; gap:.35rem; list-style:none; margin:.35rem 0 0; padding:0; }
+.applied-query li { padding:.3rem .55rem; font-size:.83rem; border:1px solid var(--line); border-radius:6px; background:var(--surface-2); overflow-wrap:anywhere; min-inline-size:0; max-inline-size:100%; }
+.report-section-links { display:flex; flex-wrap:wrap; gap:.4rem .8rem; padding:.6rem 0; border-block-end:1px solid var(--line); }
+.report-section-links a { padding:.35rem 0; }
+.report-section { background:transparent; box-shadow:none; border:0; border-block-start:1px solid var(--line); border-radius:0; margin-block:1rem; padding:.75rem 0; scroll-margin-top:5rem; min-inline-size:0; }
+.report-evidence { margin-block:.7rem; padding:.65rem; border:1px solid var(--line); border-radius:8px; }
+.report-evidence>summary { font-weight:600; }
+.chart-legend svg { display:block; width:1rem; height:1rem; flex:none; }
+.table-wrap:focus-visible,.report-section-links a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+.catalog-group th { background:var(--surface-2); font-size:.83rem; }
+.campaign-report[id] { scroll-margin-top:5rem; }
+.campaign-report>summary { font-weight:600; cursor:pointer; }

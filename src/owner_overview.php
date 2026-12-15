@@ -247,13 +247,13 @@ function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $se
     ];
     foreach ($definitions as [$label,$icon,$keys,$caption])
         $html.=growthOwnerOverviewKpi($label,$icon,growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,$keys)),$expected,$caption);
-    $html.='</div>'.$trend;
+    $html.='</div>';
     $coverage=[];
     foreach (['unknown_event_date_accounts'=>'Accounts with unknown event dates','unknown_native_sale_events'=>'Unknown Native sale events','unresolved_accounts'=>'Accounts with unresolved markers'] as $key=>$label) {
         [$value,$known]=growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,[$key]));
         $coverage[]='<li><span>'.growthOwnerEscape($label).'</span><strong>'.growthOwnerFormatNumber($value).'</strong><small class="muted">'.growthOwnerEscape($known.' of '.$expected.' sources').'</small></li>';
     }
-    $html.='<div class="workspace-split">'.growthOwnerOverviewSales($rows,$selected).growthOwnerOverviewSignals($segments,$segmentError,$expected,$selected).'</div>';
+    $html.='<div class="workspace-split">'.growthOwnerOverviewSales($rows,$selected).growthOwnerOverviewSignals($segments,$segmentError,$expected,$selected).'</div>'.$trend;
     $html.='<div class="workspace-split overview-secondary"><section class="overview-panel"><div class="panel-heading"><div><h2>Instance health</h2><p class="muted">Latest retained snapshot · not a live provider check</p></div>'.
         growthOwnerLink('Details',array_filter(['view'=>'overview','command'=>'status','instance'=>$selected],static fn($v)=>$v!==null)).'</div>'.
         growthOwnerOverviewHealth($rows,'lifecycle').'</section><section class="overview-panel"><h2>Evidence coverage</h2><p class="muted">Recorded exceptions, not a guarantee of financial completeness.</p><ul class="coverage-list">'.

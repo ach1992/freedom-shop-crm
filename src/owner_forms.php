@@ -475,6 +475,7 @@ function growthOwnerStagePlainContent(string $text): array {
 }
 function growthOwnerFormValue(array $schema,mixed $value): mixed {
     if ($schema['owner_retained']??false) return ['_exact_json'=>growthJson($value)];
+    if ($schema==growthApiSelectionHandleSchema()) return growthJson($value);
     if (($schema['owner_nullable_number']??false)&&($value===null||is_int($value))) return ['_nullable_number'=>$value===null?'':(string)$value];
     if ($schema['owner_stage_content']??false) {
         $c=(array)$value;$text=$c['text']??null;
@@ -570,6 +571,16 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         $value=$values[$key]??null;
         $label=$field['owner_label']??growthOwnerLabel((string)$key);
         $path=' data-schema-path="'.growthOwnerEscape($name).'"';
+        // The returned handle is a single exact value, not four independent
+        // human decisions. Older structured submissions remain accepted.
+        $original=$field;unset($original['owner_label']);
+        if ($original==growthApiSelectionHandleSchema()&&(!is_array($value)||isset($value['_exact_json']))) {
+            $json=is_array($value)?$value['_exact_json']:$value;
+            $html.='<label class="field wide"'.$path.'><span>Exact selection handle'.($required?' *':'').'</span>'.
+                '<textarea name="'.growthOwnerEscape($name).'" rows="4"'.($required?' required':'').'>'.growthOwnerEscape($json??'').'</textarea>'.
+                '<small class="help">Paste or reuse the entire returned selection handle. The source and membership digest are revalidated when the request runs.</small></label>';
+            continue;
+        }
         if (growthOwnerFormNativeDraft($field)&&is_array($value)&&isset($value['_native_base'])) {
             $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
             continue;
@@ -669,7 +680,7 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         if (isset($field['enum'])||$type==='boolean'&&!$isComplex) {
             $options=$field['enum']??[true,false];
             if ($value===null&&$required&&count($options)===1) $value=growthJson($options[0]);
-            $html.='<select name="'.$escaped.'"'.($required?' required':'').'><option value="">'.($required?'Choose':'Not supplied').'</option>';
+            $html.='<select name="'.$escaped.'"'.($required?' required':'').'><option value="">'.($required?'Choose':growthOwnerEscape($field['owner_omit_label']??'Not supplied')).'</option>';
             if ($value!==null&&$value!==''&&!in_array($value,array_map('growthJson',$options),true))
                 $html.='<option value="'.growthOwnerEscape($value).'" selected>Invalid value: '.growthOwnerEscape($value).'</option>';
             foreach ($options as $option) {

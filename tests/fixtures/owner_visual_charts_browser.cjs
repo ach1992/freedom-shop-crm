@@ -111,6 +111,7 @@ const {chromium}=require(runtime);
       const units=receipt.instances[instance].periods.find(p=>p.days===30).current.total.units;
       assert.equal(units.purchased_volume_bytes.finite_total,3221225472);
       assert.equal(units.purchased_volume_bytes.exact_finite_total,partial?null:3221225472);
+      await page.locator('summary').filter({hasText:'Show exact allowance table'}).first().click();
       const table=page.locator('.analytics-result .analytics-table').first();
       const row=metric=>table.getByRole('row').filter({has:page.getByRole('cell',{name:'30',exact:true})})
         .filter({has:page.getByRole('cell',{name:'current',exact:true})})
