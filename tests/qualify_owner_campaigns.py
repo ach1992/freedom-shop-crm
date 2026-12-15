@@ -2,6 +2,8 @@
 import json
 import subprocess
 import re
+import time
+from copy import deepcopy
 from html import unescape
 from qualify_owner_customers import read_result
 
@@ -167,11 +169,57 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
         assert "Campaign: existing-pilot</li>" in body
         if command!="measurements": assert "Days: 1</li>" in body
         assert r["campaigns"][0]["measurement_status"]==("registered" if command=="measurements" else "reported"),(command,r)
+        if command=="measurements":
+            registered=r["campaigns"][0]
+        elif command=="experiment_review":
+            detail=r["campaigns"][0]["outcome"]
     combined,body=read("experiment_review",days="1",campaign="existing-pilot",query='{"view":"learning"}')
     assert combined["view"]=="learning" and combined["campaigns"][0]["campaign_id"]=="existing-pilot"
     assert "Campaign: existing-pilot</li>" in body and "Days: 1</li>" in body and "View: learning</li>" in body
+    # Exercise genuinely different snapshots of an open observation window.
+    # The fixture's immutable assignment and Native source have no writers
+    # between these reads; the exclusive cutoff alone may advance.
+    time.sleep(1.1)
     expected=api("experiment_review","fixture",extra_query={"days":"1","campaign":"existing-pilot","query":'{"view":"learning"}'})
-    assert combined["campaigns"][0]["primary"]==expected["campaigns"][0]["primary"]
+    measurement=registered["measurement"]
+    context={k:v for k,v in measurement.items() if k not in ("campaign_id","instance","db")}
+    assert context["scope_server_ids"]==[2] and context["admission_days"]==1
+    assert context["primary_endpoint"]=="unique_positive_completed_buy_or_renew"
+    assert (context["binding"],context["rule_id"],context["broadcast_id"])==("manual",native_result["campaign"],native_result["broadcast"])
+    assert registered["assigned"]=={"treatment":2,"control":2}
+    assert re.fullmatch(r"[a-f0-9]{64}",detail["assignment_sha256"])
+    start=context["start"]
+    horizon_end=start+86400
+    admission_end=start+context["admission_days"]*86400
+    def checked_primary(result):
+        assert result["ok"] and result["view"]=="learning" and result["observation_days"]==1,result
+        assert len(result["campaigns"])==1,result
+        row=result["campaigns"][0]
+        assert row["campaign_id"]=="existing-pilot" and row["instance"]=="fixture",row
+        assert row["context"]==context and row["assigned"]==registered["assigned"],row
+        assert row["protected"]==registered["protected"] and row["measurement_status"]=="reported",row
+        assert row["assignment_sha256"]==detail["assignment_sha256"] and row["observation_days"]==1,row
+        cutoff=row["observed_at"]
+        assert type(cutoff) is int and start<=cutoff<horizon_end and row["status"]=="WINDOW_OPEN",row
+        primary=deepcopy(row["primary"])
+        for arm in ("treatment","control"):
+            assert primary["arms"][arm]["assigned"]==registered["assigned"][arm],(arm,primary)
+            follow=primary["arms"][arm]["post_admission_followup"]
+            end=min(cutoff,horizon_end)
+            assert follow["window_start"]==admission_end and follow["window_end_exclusive"]==end,(arm,cutoff,follow)
+            assert follow["observed"] is (end>admission_end),(arm,cutoff,follow)
+            # Remove only the independently verified, time-varying boundary;
+            # every other primary field (including all monetary/coverage facts)
+            # must still agree exactly.
+            del follow["window_end_exclusive"]
+        return cutoff,primary
+    left,left_primary=checked_primary(combined)
+    right,right_primary=checked_primary(expected)
+    assert left<right,(left,right)
+    assert left_primary==right_primary,(left_primary,right_primary)
+    assert combined["complete"]==expected["complete"]
+    print("OWNER_CAMPAIGN_OPEN_WINDOW_PARITY_PASS",json.dumps(dict(observed_at=[left,right],start=start,
+        horizon_end=horizon_end,assignment_sha256=detail["assignment_sha256"])),flush=True)
     print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, combined transport/query scope, scoped return, actual fixed-arm and journey evidence",flush=True)
 
 
