@@ -13,6 +13,7 @@ require_once __DIR__.'/owner_overview.php';
 require_once __DIR__.'/owner_customers.php';
 require_once __DIR__.'/owner_campaigns.php';
 require_once __DIR__.'/owner_analytics.php';
+require_once __DIR__.'/owner_charts.php';
 require_once __DIR__.'/owner_operations.php';
 require_once __DIR__.'/owner_settings.php';
 
@@ -42,6 +43,8 @@ function growthOwnerRoute(array $q): array {
     foreach (['instance','operation_id','plan_id','customer_id','section','search','mode','state','kind','after_operation_id','after_plan_id','command','subaction','method','variant','return_view','return_search','return_mode','return_state','return_kind','return_after_operation_id','return_after_plan_id'] as $key)
         if (is_string($q[$key]??null)&&$q[$key]!=='') $out[$key]=$q[$key];
     if ($view==='analytics'&&is_string($q['preset']??null)&&isset(growthOwnerAnalyticsPresets()[$q['preset']])) $out['preset']=$q['preset'];
+    if ($view==='overview'&&is_string($q['trend_days']??null)&&$q['trend_days']!=='') $out['trend_days']=$q['trend_days'];
+
     if ($view==='customers'&&is_string($q['customer_limit']??null)&&$q['customer_limit']!=='') $out['customer_limit']=$q['customer_limit'];
     if ($view==='customers'&&isset($q['return_context']))
         $out['return_context']=is_string($q['return_context'])&&preg_match('/^[a-f0-9]{64}$/D',$q['return_context'])?$q['return_context']:'invalid';

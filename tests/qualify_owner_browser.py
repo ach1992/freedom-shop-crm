@@ -322,11 +322,12 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         token=csrf(web(route,cookie=cookie)[1])
         qualify_customer_views(web,cookie,token,request,cfg,lambda value:config.write_text(json.dumps(value)),populated=True)
         qualify_campaign_views(web,cookie,token,request,native_result)
-        from qualify_owner_analytics import qualify_analytics_views,qualify_analytics_exact_filters
+        from qualify_owner_analytics import qualify_analytics_views,qualify_analytics_exact_filters,qualify_visual_reports
         qualify_analytics_views(web,cookie,token,request)
         qualify_analytics_exact_filters(work,env,app,request,web,cookie,token,sql)
         qualify_owner_browser(work,env,app,operation,prepare,inspect,proposal)
         qualify_customer_browser(work,env,app,populated=True)
         assert before==(source_digest(),peer_digest())
+        qualify_visual_reports(work,env,app,web,cookie,token,request,sql,cfg,lambda value:config.write_text(json.dumps(value)))
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
         print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)

@@ -142,6 +142,20 @@ function growthOwnerOverviewSales(array $rows,?string $selected): string {
     $html='<section class="overview-panel sales-panel"><div class="panel-heading"><div><h2>Retained service net by route</h2><p class="muted">Last 30 days per source cutoff · Toman</p></div>'.
         growthOwnerLink('Explore reports',array_filter(['view'=>'analytics','instance'=>$selected],static fn($v)=>$v!==null)).'</div>';
     if (!$rows) return $html.'<p class="muted">No retained evidence to compare.</p></section>';
+    $series=[];$groups=[];
+    foreach ($routes as $key=>$label) $groups[$key]=[$label,[]];
+    // Only put sources sharing the same snapshot cutoff on a common
+    // categorical comparison. Other cutoffs retain the per-source exact bars.
+    $cutoff=null;$aligned=true;
+    foreach ($rows as $id=>$row) {
+        if (($row['snapshot_semantics_current']??null)!==true) continue;
+        $end=$row['source_cutoff']??null;
+        if (!is_int($end)||($cutoff!==null&&$end!==$cutoff)) {$aligned=false;break;}
+        $cutoff=$end;$series[]=($row['name']??$id).' ('.$id.')';
+        foreach ($routes as $key=>$label) $groups[$key][1][]=growthOwnerOverviewNumber(growthOwnerOverviewTotals($row)[$key]??null);
+    }
+    if ($aligned&&$series) $html.=growthOwnerChartColumns('Retained service net by route · Toman',$series,array_values($groups),
+        'Comparable retained 30-day snapshot values; common cutoff '.gmdate('Y-m-d H:i:s',$cutoff).' UTC.');
     $html.='<p class="chart-scale muted">'.($known===0?'No comparable returned values.':($max===0?'All comparable returned values are zero.':'Common scale: 0 to '.growthOwnerFormatNumber($max).' Toman for comparable returned values.')).'</p>';
     foreach ($routes as $key=>$label) {
         $html.='<div class="route-group"><h3>'.growthOwnerEscape($label).'</h3>';
@@ -183,7 +197,47 @@ function growthOwnerOverviewSignals(?array $result,?string $failure,int $expecte
     foreach ($rows as $key=>$row) $html.='<li>'.growthOwnerOverviewSourceName($key,$row).' · '.growthOwnerOverviewTime($row['source_cutoff']??null).' · '.growthOwnerOverviewFreshness($row).'</li>';
     return $html.'</ul>'.growthOwnerDetails('Audience response JSON',$result).'</details></section>';
 }
-function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $segmentError,int $expected,?string $selected): string {
+function growthOwnerOverviewTrend(array $config,array $principal,array $route,?string $selected): string {
+    $raw=$route['trend_days']??null;
+    $html='<section class="overview-panel overview-trend"><div class="panel-heading"><div><h2>Daily retained service net</h2><p class="muted">Live retained evidence · selected complete UTC days · separate from the stored snapshots above.</p></div>'.
+        growthOwnerLink('Open report builder',array_filter(['view'=>'analytics','preset'=>'daily_net','instance'=>$selected],static fn($v)=>$v!==null)).'</div>';
+    $html.='<form method="get" action="owner.php" class="overview-scope" data-pending-form>'.
+        growthOwnerHidden(array_filter(['view'=>'overview','command'=>'lifecycle','instance'=>$selected],static fn($v)=>$v!==null)).
+        '<label>Complete UTC days<select name="trend_days">';
+    foreach ([7,30,60,90] as $d) $html.='<option value="'.$d.'"'.((string)$d===($raw??'30')?' selected':'').'>'.$d.' days</option>';
+    $html.='</select></label><button class="secondary">Load trend</button><span data-pending-status role="status" hidden>Loading source observations…</span></form>';
+    if ($raw===null) return $html.'<p class="muted">Load a dated trend to compare authorized sources without refreshing or changing stored snapshots.</p></section>';
+    if (!in_array($raw,['7','30','60','90'],true)) return $html.growthOwnerNotice('Choose an offered trend window, or use the report builder for custom dates.',true).'</section>';
+    $days=(int)$raw;$end=(new DateTimeImmutable('today',new DateTimeZone('UTC')))->getTimestamp();
+    $q=['dataset'=>'purchase_events','mode'=>'aggregate','start'=>$end-$days*86400,'end_exclusive'=>$end,'timezone'=>'UTC',
+        'group_by'=>['day'],'metrics'=>['net_toman','positive_events'],'limit'=>$days];
+    try {
+        $r=growthOwnerConsoleRequest(['command'=>'analytics','instance'=>$selected,'query'=>growthJson($q)]);
+        $result=growthOwnerConsoleRun($config,$principal,$r)['body'];
+        $html.=growthOwnerOverviewResultNotice($result);
+        $html.='<p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow(['start'=>$q['start'],'end_exclusive'=>$end])).'</p>';
+        $trend=growthOwnerAnalyticsSourceTrend($result);
+        if ($trend!=='') $html.=$trend;
+        foreach ((array)($result['instances']??[]) as $key=>$source) {
+            $s=(array)$source;$html.='<section class="overview-source-block"><h3>'.growthOwnerOverviewSourceName($key,$s).'</h3>'.
+                '<p class="muted">Source cutoff: '.growthOwnerOverviewTime($s['source_cutoff']??null).'</p>';
+            if (isset($s['error'])) {$html.=growthOwnerNotice(growthOwnerError($s),true).'</section>';continue;}
+            $a=(array)($s['analytics']??[]);$page=(array)($a['page']??[]);$rows=$page['rows']??[];
+            $html.=growthOwnerAnalyticsCoverageSummary((array)($a['coverage']??[]));
+            if (!$rows) $html.='<p class="muted">No observed dated purchases in this returned window.</p>';
+            else {
+                // The same semantic result owns the exact rows. Do not
+                // claim an overall source total from a truncated page.
+                if ($trend==='') $html.=growthOwnerAnalyticsCharts($rows,$a);
+                $html.=growthOwnerAnalyticsTable($rows)??'';
+            }
+            $html.='</section>';
+        }
+        $html.=growthOwnerDetails('Trend request and response',['request'=>$q,'response'=>$result]);
+    } catch(Throwable $e) {$html.=growthOwnerNotice($e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_trend')['code'],true);}
+    return $html.'</section>';
+}
+function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $segmentError,int $expected,?string $selected,string $trend=''): string {
     $rows=growthOwnerOverviewRows($result);$html=growthOwnerOverviewSourceSummary($rows).'<div class="overview-kpis">';
     $definitions=[
         ['Recorded accounts','customers',['users'],'Source-scoped account records, not unique people.'],
@@ -193,7 +247,7 @@ function growthOwnerOverviewBusiness(?array $result,?array $segments,?string $se
     ];
     foreach ($definitions as [$label,$icon,$keys,$caption])
         $html.=growthOwnerOverviewKpi($label,$icon,growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,$keys)),$expected,$caption);
-    $html.='</div>';
+    $html.='</div>'.$trend;
     $coverage=[];
     foreach (['unknown_event_date_accounts'=>'Accounts with unknown event dates','unknown_native_sale_events'=>'Unknown Native sale events','unresolved_accounts'=>'Accounts with unresolved markers'] as $key=>$label) {
         [$value,$known]=growthOwnerOverviewAggregate($rows,static fn($row)=>growthOwnerOverviewMetric($row,[$key]));
@@ -280,7 +334,7 @@ function growthOwnerOverview(array $config,array $principal,array $route,string 
         [$outcome,$failure]=growthOwnerOverviewRead($config,$principal,$command,$selected);
     $html='<div class="page-heading overview-heading"><div><h1>Overview</h1><p class="muted">Business health, retained sales evidence and next actions.</p></div>';
     if (!$maintenance) {
-        $html.='<div class="overview-heading-actions"><form method="get" action="owner.php" class="overview-scope" data-pending-form>'.growthOwnerHidden(['view'=>'overview','command'=>$command]).
+        $html.='<div class="overview-heading-actions"><form method="get" action="owner.php" class="overview-scope" data-pending-form>'.growthOwnerHidden(['view'=>'overview','command'=>$command]+($command==='lifecycle'&&isset($route['trend_days'])?['trend_days'=>$route['trend_days']]:[])).
             '<label>Instance scope'.growthOwnerInstanceSelect($config,$principal,$selected,true,'Instance scope').'</label><button class="secondary">Apply scope</button><span class="overview-pending" data-pending-status role="status" hidden>Loading selected source evidence…</span></form>'.
             '<a class="button-link secondary-link" href="'.growthOwnerEscape(growthOwnerHref(array_filter(['view'=>'overview','command'=>'refresh','instance'=>$selected],static fn($v)=>$v!==null))).'">'.growthOwnerIcon('refresh').' Refresh snapshots</a></div>';
     }
@@ -291,7 +345,7 @@ function growthOwnerOverview(array $config,array $principal,array $route,string 
     if ($command==='lifecycle') {
         $segments=null;$segmentFailure=null;
         if ($rows) [$segments,$segmentFailure]=growthOwnerOverviewRead($config,$principal,'segments',$selected);
-        $html.=growthOwnerOverviewBusiness($outcome,$segments,$segmentFailure,$expected,$selected);
+        $html.=growthOwnerOverviewBusiness($outcome,$segments,$segmentFailure,$expected,$selected,growthOwnerOverviewTrend($config,$principal,$route,$selected));
     } elseif ($command==='segments') {
         $html.=growthOwnerOverviewAudience($rows);
         $html.='<section class="overview-panel"><h2>Preview source status</h2>'.growthOwnerOverviewHealth($rows,$command,true).'</section>';

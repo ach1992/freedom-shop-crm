@@ -104,6 +104,90 @@ def qualify_analytics_views(web,cookie,token,api):
     print("OWNER_ANALYTICS_NATIVE_PASS 12 dataset/mode reads, continuation, drift, comparison and three evidence workspaces",flush=True)
 
 
+def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
+    """Known independent Native observations on both sides of date boundaries.
+    Use the authenticated actual UI, not a replacement renderer or fake API.
+    Restore fixture data and authorization before the ordinary regression."""
+    import copy
+    import os
+    import re
+    from html import unescape
+    from qualify_growth_api import configure_principal,TOKEN
+    from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+    main=cfg["instances"]["fixture"]["source"]["database"]
+    peer=cfg["instances"]["peer"]["source"]["database"]
+    end=int(time.time())//86400*86400
+    stamp=end-3*86400+3600
+    keys=("owner-visual-main-addon","owner-visual-peer-buy")
+    # Add exactly one known distinct route in the existing main source and
+    # a peer observation with the SAME customer ID; do not deduplicate.
+    def seed(schema,key,kind,value):
+        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state,volume,day,payid,description) VALUES('{key}',1001,'{kind}',7,2,{value},{stamp},'approved',3,0,'fixture','fixture')",schema)
+    expanded=copy.deepcopy(cfg)
+    expanded["owner_web"]["instances"]["peer"]={}
+    configure_principal(expanded,TOKEN,"preparer",("read","maintain","coordinate"),expanded["owner_web"]["instances"])
+    q=dict(dataset="purchase_events",mode="aggregate",start=end-30*86400,end_exclusive=end,timezone="UTC",group_by=["day"],metrics=["net_toman","positive_events"],limit=30)
+    route=dict(view="analytics",command="analytics")
+    form=dict(csrf=token,command="analytics",method="GET",web_action="run_request")
+    def read(query,instance=None):
+        fields=dict(form,query=json.dumps(query))
+        if instance:fields["instance"]=instance
+        body=web(route,fields,cookie)[1]
+        got=read_result(body)
+        expected=api("analytics",instance,extra_query={"query":json.dumps(query)})
+        assert got["ok"] and expected["ok"],(got,expected)
+        for name,source in got["instances"].items():
+            a=source["analytics"];b=expected["instances"][name]["analytics"]
+            assert a["page"]==b["page"] and a["result_sha256"]==b["result_sha256"],(name,a,b)
+        return got,body
+    try:
+        seed(main,keys[0],"INCREASE_VOLUME_1",76544)
+        seed(peer,keys[1],"BUY_SUB",51000)
+        save(expanded)
+        got,body=read(q)
+        assert set(got["instances"])=={"fixture","peer"},got
+        sums={k:sum(r["metrics"]["net_toman"] for r in v["analytics"]["page"]["rows"]) for k,v in got["instances"].items()}
+        assert sums=={"fixture":200000,"peer":51000},sums
+        assert "Retained service net by source (Toman)" in body and "51,000" in body and "76,544" in body
+        routes=dict(q,group_by=["route"])
+        got,body=read(routes,"fixture")
+        values={r["dimensions"]["route"]:r["metrics"]["net_toman"] for r in got["instances"]["fixture"]["analytics"]["page"]["rows"]}
+        assert values=={"buy":123456,"volume":76544},values
+        assert 'class="chart-donut"' in body and "61.7%" in body and "38.3%" in body,body[-2500:]
+        got,body=read(dict(routes,limit=1),"fixture")
+        assert 'class="chart-donut"' not in body and "Returned page only" in body
+        grouped=dict(q,group_by=["day","route"])
+        got,body=read(grouped,"fixture")
+        assert 'class="analytics-point chart-series-0"' in body and 'class="analytics-point chart-series-1"' in body
+        prev=dict(q,start=end-60*86400,end_exclusive=end-30*86400)
+        got,body=read(dict(q,compare_to=dict(start=prev["start"],end_exclusive=prev["end_exclusive"])),"fixture")
+        assert "Actual calendar dates in each window" in body and 'class="analytics-point chart-series-1"' in body
+        # Exact GET route uses the same authorized Native dispatcher. Only
+        # explicit trend requests execute the extra analytical read.
+        initial=web(dict(view="overview"),cookie=cookie)[1]
+        assert "Load trend" in initial and "<summary>Trend request and response</summary>" not in initial
+        overview=web(dict(view="overview",trend_days="30"),cookie=cookie)[1]
+        m=re.search(r'<summary>Trend request and response</summary><pre>(.*?)</pre>',overview,re.S)
+        assert m,overview[-2500:]
+        receipt=json.loads(unescape(m.group(1)))
+        assert receipt["request"]==q,receipt
+        for name,source in receipt["response"]["instances"].items():
+            assert sum(r["metrics"]["net_toman"] for r in source["analytics"]["page"]["rows"])==sums[name]
+        assert "Retained service net by source (Toman)" in overview
+        if os.environ.get("CRM_BROWSER_RUNTIME"):
+            with owner_browser_bridge(work,env,app) as base:
+                run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,json.dumps(q))
+        print("OWNER_VISUAL_REPORTS_PASS actual two-source daily observations, exact known net, route shares, paging suppression, grouped time series, comparison and explicit Overview GET",flush=True)
+    finally:
+        save(cfg)
+        sql(f"DELETE FROM pays WHERE hash_id='{keys[0]}'",main)
+        sql(f"DELETE FROM pays WHERE hash_id='{keys[1]}'",peer)
+    # Auto-increment metadata may advance on disposable inserts. The
+    # source data is restored; caller establishes its ordinary read digest
+    # after this isolated seeded qualification.
+    assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{keys[0]}'",main).strip()=="0"
+    assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{keys[1]}'",peer).strip()=="0"
+
 def qualify_analytics_exact_filters(work,env,app,api,web,cookie,token,sql):
     """Full authenticated browser round trips and real source-digest drift.
 

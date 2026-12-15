@@ -235,7 +235,8 @@ class OperationContractTests(unittest.TestCase):
         }
         $line=growthOwnerAnalyticsLine('Observed','day',[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]],'UTC','test');
         $verify(substr_count($line,'class="analytics-point"')===3&&substr_count($line,'class="analytics-series"')===1,'sparse line');
-        $verify(growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test')==='','no unknown interpolation');
+        $unknown=growthOwnerAnalyticsLine('Unknown','day',[['2026-01-01',null],['2026-01-02',12]],'UTC','test');
+        $verify(substr_count($unknown,'class="analytics-point"')===1&&!str_contains($unknown,'class="analytics-series"')&&str_contains($unknown,'Unknown / not available'),'no unknown interpolation');
         $verify(growthOwnerAnalyticsBars('Known zero',[['x',0],['y',0]],'test')==='','no decorative all-zero bars');
         $verify(growthOwnerAnalyticsAxisLabel(250000.0)==='250K'&&growthOwnerAnalyticsAxisLabel(1250000.0)==='1.25M','readable axis labels');
         foreach ([1,1797206400,1797206401,PHP_INT_MAX] as $epoch) {
@@ -247,6 +248,33 @@ class OperationContractTests(unittest.TestCase):
         $verify(str_contains($bars,'&lt;tag&gt;')&&!str_contains($bars,'<tag>')&&str_contains($bars,'9,223,372,036,854,775,808'),'wide exact and escaping');
         $verify(growthOwnerAnalyticsMetricProjection('distinct_known_accounts',['observed'=>0,'exact'=>null])===0,'observed zero');
         $verify(growthOwnerAnalyticsMetricProjection('gap_net_pearson',-0.2)===null,'no invalid scalar chart');
+        $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>1,'finite_quantity_unknown_events'=>1,'finite_total'=>0])===null,'unknown finite quantity is not zero');
+        $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>2,'finite_quantity_unknown_events'=>1,'finite_total'=>42])===42,'known partial subtotal');
+        $multi=growthOwnerChartTrend('Two sources','day',[
+            ['label'=>'A','points'=>[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]]],
+            ['label'=>'B','points'=>[['2026-01-01',-7],['2026-01-02',null],['2026-01-03',5]]]
+        ],'UTC','Separate sources');
+        $verify(substr_count($multi,'class="analytics-point')===5&&substr_count($multi,'class="analytics-series')===1&&str_contains($multi,'−7')&&str_contains($multi,'Exact trend values'),'signed and sparse multisource trend');
+        $columns=growthOwnerChartColumns('Columns',['Current','Previous'],[['A',[12,-5]],['B',[0,null]]],'test');
+        $verify(substr_count($columns,'class="chart-column ')===2&&substr_count($columns,'class="chart-column-zero')===1&&str_contains($columns,'Unknown / not available'),'signed grouped columns and unknown');
+        $donut=growthOwnerChartComposition('Shares',[['a',3],['b',1]],'test');
+        $verify(str_contains($donut,'75.0%')&&str_contains($donut,'25.0%')&&substr_count($donut,'class="chart-donut-part')===2,'exclusive shares');
+        $verify(str_contains(growthOwnerChartComposition('Shares',[['a',3],['b',1]],'test',true),'class="chart-stack"'),'rectangular shares');
+        $verify(growthOwnerChartComposition('Invalid',[['a',1],['b',null]],'test')===''&&growthOwnerChartComposition('Invalid',[['a',1],['a',2]],'test')===''&&growthOwnerChartComposition('Zero',[['a',0],['b',0]],'test')==='','invalid compositions omitted');
+        $page=['offset'=>0,'next_offset'=>null,'returned'=>2,'total'=>2,'rows'=>[[],[]]];
+        $d=['dataset'=>'purchase_events','page'=>$page,'coverage'=>['financial_date_coverage_complete'=>true]];
+        $verify(growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'exclusive route net');
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'distinct_known_accounts'),'overlap not a composition');
+        $d['page']['next_offset']=2;
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'paged composition prohibited');
+        $d['page']=$page;$d['coverage']['financial_date_coverage_complete']=false;
+        $verify(!growthOwnerAnalyticsCompositionAllowed($d,['route'=>'buy'],'net_toman'),'unknown coverage composition prohibited');
+        $window=['start'=>1767225600,'end_exclusive'=>1767398400];
+        $prior=['start'=>1767052800,'end_exclusive'=>1767225600];
+        $actualRows=[['dimensions'=>['day'=>'2025-12-31'],'metrics'=>['net_toman'=>0],'previous_metrics'=>['net_toman'=>7]],
+            ['dimensions'=>['day'=>'2026-01-01'],'metrics'=>['net_toman'=>12],'previous_metrics'=>['net_toman'=>0]]];
+        $series=growthOwnerAnalyticsSeries($actualRows,['window'=>$window,'timezone'=>'UTC','comparison'=>['previous_window'=>$prior,'overlapping_windows'=>false]],'net_toman','day');
+        $verify(count($series)===2&&$series[0]['points']===[['2025-12-31',7]]&&$series[1]['points']===[['2026-01-01',12]],'comparison no invented outside-window zeros');
         $verify(str_contains(growthOwnerAnalyticsCoverage(['financial_date_coverage_complete'=>false],'purchase_events'),'incomplete'),'coverage');
         $r=['command'=>'analytics','method'=>'GET','instance'=>'fixture','params'=>['query'=>'{"dataset":"purchase_events","mode":"rows","start":1,"end_exclusive":2,"offset":1,"expected_result_sha256":"old"}']];
         $html=growthOwnerAnalyticsRestart(['view'=>'analytics','command'=>'analytics'],'csrf',$r,'fixture');

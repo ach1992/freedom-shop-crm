@@ -106,7 +106,16 @@ read occurs before Run report. Dataset/mode choices and optional presets use
 the registered semantic query contract; date fields accept UTC dates or exact
 epochs, while timezone controls calendar grouping. Result charts distinguish
 observed sparse periods, compatible metrics and current/previous windows;
-charts of paged groups are marked as page-only. Exact values, unknown and
+charts of paged groups are marked as page-only. Overview retains its snapshot KPIs and provides an explicit
+dated trend read (no extra analytical scan on ordinary entry). Source
+series are shown together only for comparable calendar windows, metrics and
+complete returned pages; source identities and cutoffs remain separate.
+Report builder uses chronological trends, same-unit grouped columns or
+horizontal bars, and exclusive additive route/stage compositions only when
+the returned partition and date evidence support them. Missing buckets
+break lines; unknown values are not drawn as zero. Exact chart tables
+and the original report response remain available. Catalogue display
+adds approximate GiB/days alongside exact stored bytes/seconds. Exact values, unknown and
 unlimited evidence, per-source coverage, projected-result identity and raw
 JSON remain available. Continuation carries the originating request and result
 digest; a detected change requires a fresh report rather than combining pages
