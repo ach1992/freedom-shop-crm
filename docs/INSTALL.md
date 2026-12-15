@@ -56,8 +56,10 @@ requests are parsed as data; imports do not execute, external headers and
 credentials are discarded. The cURL subset includes separate or attached `-X`, `-H`, `-u`,
 `--url` and inline JSON `--data`/`--json` arguments. Bare typed mutation
 requests and query objects may be imported with explicit command/method/instance
-context. The Inbox and History preserve the current filters on return from
-a record; Plan progress counts confirmed receipts, not merely prepared steps. No shell command
+context. The Inbox and History preserve the current filters and active navigation on return from
+a record; scoped page summaries count only returned record states, not the full journal.
+Use the quick review filters for actionable records and History for recorded outcomes.
+Plan progress counts confirmed receipts, not merely prepared steps. No shell command
 or external request is executed. A mutation preview in the console prepares a
 durable operation. Execute only the exact reviewed revision and approval.
 Console responses expose Copy JSON and Clear response before the payload,
@@ -73,7 +75,9 @@ windows can differ. Audience preview counts may overlap and do not establish
 consent or delivery eligibility. The sidebar can collapse on wide screens and
 opens as a drawer on narrow screens; appearance supports light, dark and system.
 Customers loads source-scoped lists through Apply filters, with exact numeric ID
-lookup, combined filters, per-source counts and paging. Returned lists precede
+lookup, combined filters, per-source counts and paging. The applied-request summary
+distinguishes omitted, explicit empty and false filters; multiple selected values
+are counted, with exact values preserved in the editable request. Returned lists precede
 the filters on narrow screens; Edit filters and View records link directly
 between the two sections. Customer 360 keeps the
 selected instance and numeric identity explicit; Back to customers restores the
@@ -102,18 +106,30 @@ result continuity where the API supports it. All responses remain available as
 JSON. Analytics provides source-scoped Report builder, Customer intelligence,
 Purchased allowance and Native catalogue workspaces. Report builder starts
 with editable UTC boundaries for the last seven complete days; no source
-read occurs before Run report. Dataset/mode choices and optional presets use
+read occurs before Run report. Loaded reports use the full content width, with a
+compact applied-request summary and editable configuration disclosure. Customer
+intelligence uses section links and collapsible exact cohort/stage tables; purchased
+allowance retains its exact unit table behind an explicit disclosure. Dataset/mode choices and optional presets use
 the registered semantic query contract; date fields accept UTC dates or exact
 epochs, while timezone controls calendar grouping. Result charts distinguish
 observed sparse periods, compatible metrics and current/previous windows;
-charts of paged groups are marked as page-only. Decision intelligence groups optional filters, ranking and economic assumptions in disclosures; results show the actual current/previous rolling windows and distinguish matched accounts from source population. Opportunity review actions are grouped by decision predicate, not interpreted as exact discovery membership. Planning shows profile and proposal evidence with conflict coverage; Inbox quick status filters retain the existing exact journal query and All records. Campaign observation days remain relative to registered start, not a rolling window. Overview retains its snapshot KPIs and provides an explicit
+charts of paged groups are marked as page-only. Decision intelligence groups optional filters, ranking and economic assumptions in disclosures; results show the actual current/previous rolling windows and distinguish matched accounts from source population. Each actionable opportunity signal offers its corresponding decision review directly,
+with pending feedback; the review predicate is not interpreted as exact discovery membership.
+The result identifies applied inputs, and the Summary view avoids returning ranked
+account rows when only aggregate evidence is needed. Planning shows profile and proposal evidence with conflict coverage; Inbox quick status filters retain the existing exact journal query and All records. Campaign observation days remain relative to registered start, not a rolling window.
+Outcomes, journey and experiment reports summarize each returned campaign/source
+separately before detailed evidence; endpoints, assigned denominators and windows
+must be comparable before interpreting differences. Multi-campaign details can
+be expanded individually. Overview retains its snapshot KPIs and provides an explicit
 dated trend read (no extra analytical scan on ordinary entry). Source
 series are shown together only for comparable calendar windows, metrics and
 complete returned pages; source identities and cutoffs remain separate.
 Report builder uses chronological trends, same-unit grouped columns or
 horizontal bars, and exclusive additive route/stage compositions only when
 the returned partition and date evidence support them. Missing buckets
-break lines; unknown values are not drawn as zero. Exact chart tables
+break lines; unknown values are not drawn as zero. Series use distinct marker
+shapes as well as color/line patterns, and absolute cohort rates use a bounded
+percentage scale when a comparison is useful. Exact chart tables
 and the original report response remain available. Purchased allowance and catalogue display
 add approximate GiB/days alongside exact bytes/seconds. Allowance charts use converted axes and retain raw exact tables, including separate original/effective/bonus and coverage counters. Exact values, unknown and
 unlimited evidence, per-source coverage, projected-result identity and raw
@@ -138,7 +154,14 @@ JavaScript. Audience definitions display their authored condition tree,
 not a second evaluator. Audience preview, commercial quote, Native reports,
 registered measurements, fixed-arm outcomes, journey occurrences and experiment
 review present distinct observed evidence with explicit scope, units,
-unknown values and exact response JSON. Quoted prices are not realized
+unknown values and exact response JSON. Commercial Quote groups required route
+inputs before optional assumptions, distribution and paging settings. Distribution
+results show the requested dimensions in their registered order with units and
+request counts. A returned selection handle can be imported into Audience Preview
+or Commercial Quote without executing a read, then submitted with the requested
+purpose or completed quote template; the source and membership digest are
+revalidated by the existing dispatcher. This is not a frozen send list or
+launch authorization. Quoted prices are not realized
 transactions, acknowledgements are not reads, and fixed-arm rates are not
 automatic causal proof. The returned draft identity and retained terms
 flow into a grouped prefilled editor with ordinary scalar fields, audience controls
@@ -156,7 +179,9 @@ selectors. Preview creates the existing durable
 review intent; it does not save or apply the Native draft. Open its operation
 record for exact reviewed execution or recovery. Advanced request/Capability
 Catalog/Console retain the full JSON contract for complex recursive audiences,
-Native drafts and other opaque definitions or exact explicit values. A form
+Native drafts and other opaque definitions or exact explicit values. The Capability
+Catalog groups all registered commands by workspace task, without altering
+capabilities or read/write semantics. A form
 reported as incomplete was not dispatched; recover the input or use the exact
 advanced request rather than retrying a partially submitted action. Theme and
 sidebar preferences are browser-local presentation settings only. No new

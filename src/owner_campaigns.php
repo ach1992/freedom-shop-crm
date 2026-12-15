@@ -880,6 +880,12 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
     $html.='<section class="campaign-panel campaign-result-heading"><h2>'.growthOwnerEscape(growthOwnerWorkspaces()['campaigns'][2][$command]).' evidence</h2>';
     if (is_string($instance)) $html.='<p class="muted">Source: '.growthOwnerEscape($instance).(isset($result['source_cutoff'])?' · Cutoff: '.growthOwnerCampaignTime($result['source_cutoff']):'').'</p>';
     $html.='</section>';
+    if ($result['ok']??false)
+        $html.=growthOwnerAppliedQuery($request,match($command) {
+            'commercial_quote'=>['requests','definition','selection','request','scenario','view','group_by','preflight','economics','limit','offset'],
+            'audience_preview'=>['definition','selection','purpose'],
+            default=>['campaign','days']
+        });
     if ($command==='audience_preview'&&isset($result['scope'])) $html.=growthOwnerCampaignAudience((array)$result['scope']);
     elseif ($command==='commercial_quote'&&isset($result['quote'])) $html.=growthOwnerCampaignQuote($route,$csrf,$request,$result);
     elseif (in_array($command,['measurements','outcomes','campaign_journey','experiment_review'],true)) $html.=growthOwnerCampaignMeasurements($csrf,$command,$result);

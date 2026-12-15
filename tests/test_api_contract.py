@@ -236,6 +236,8 @@ class OperationContractTests(unittest.TestCase):
         echo growthJson(['round'=>growthJson($round)===growthJson($q),'old'=>growthJson($old)===growthJson($q),
             'form'=>growthOwnerFormFields($schema,'ws',$values),'reuse'=>growthOwnerSelectionReuse(['ok'=>true,'selection'=>$h],'csrf'),
             'quote'=>$quote,'empty'=>$empty,'chart'=>$chart,'percent'=>$percent,
+            'applied'=>growthOwnerAppliedQuery(['params'=>['query'=>growthJson(['days'=>30,'signals'=>['renewal_review'],'filters'=>(object)['locally_valid'=>false,'day'=>range(1,256),'empty'=>[]],'selection'=>$h])]],['days','signals','filters','selection']),
+            'observation'=>growthOwnerAppliedQuery(['params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days']),
             'nav'=>[growthOwnerNavActive(['view'=>'operation','return_view'=>'history']),
                 growthOwnerNavActive(['view'=>'plan','return_view'=>'history']),growthOwnerNavActive(['view'=>'operation'])]]);
         """
@@ -256,6 +258,15 @@ class OperationContractTests(unittest.TestCase):
         self.assertIn('<rect class="analytics-point chart-series-1"',r["chart"])
         self.assertIn(">100</text>",r["percent"])
         self.assertEqual(r["nav"],["history","history","inbox"])
+        self.assertIn("Days: 30",r["applied"])
+        self.assertIn("Signals: Renewal review",r["applied"])
+        self.assertIn("Locally valid: No",r["applied"])
+        self.assertIn("Day: 256 entries",r["applied"])
+        self.assertIn("Empty: Empty list",r["applied"])
+        self.assertIn("Selection: Specified",r["applied"])
+        self.assertNotIn("a"*64,r["applied"])
+        self.assertIn("Campaign: fixture-campaign",r["observation"])
+        self.assertIn("Days: 7",r["observation"])
 
     def test_owner_analytics_contract_and_evidence(self):
         php=r"""

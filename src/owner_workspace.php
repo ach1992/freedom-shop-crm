@@ -248,23 +248,42 @@ function growthOwnerWorkspace(array $config,array $principal,array $route,string
 function growthOwnerAppliedQuery(?array $request,array $keys): string {
     if ($request===null) return '';
     $q=growthOwnerAnalyticsQuery($request);
+    // Observation reports use ordinary registered transport parameters
+    // rather than a JSON query. Do not reinterpret an invalid JSON input.
+    if ($q===null&&!isset($request['body'])&&!isset($request['params']['query']))
+        $q=(object)array_intersect_key($request['params']??[],['days'=>true,'campaign'=>true]);
     $parts=[];
     foreach ($keys as $key) {
         if (!is_object($q)||!property_exists($q,$key)) continue;
         $value=$q->$key;
         if ($key==='filters'&&is_object($value)) {
+            if (!get_object_vars($value)) $parts[]='Filters: explicit empty object';
             foreach (get_object_vars($value) as $field=>$v)
-                $parts[]=growthOwnerDataLabel($field).': '.growthOwnerQueryValue($v,$field);
+                $parts[]=growthOwnerDataLabel($field).': '.growthOwnerQueryValue($v,$field,true);
         } else $parts[]=growthOwnerDataLabel($key).': '.growthOwnerQueryValue($value,$key);
     }
-    return $parts?'<div class="applied-query"><span class="muted">Applied request</span><ul>'.
+    return $parts?'<div class="applied-query"><span class="muted">Applied request · edit request for exact inputs</span><ul>'.
         implode('',array_map(static fn($part)=>'<li>'.growthOwnerEscape($part).'</li>',$parts)).'</ul></div>':'';
 }
-function growthOwnerQueryValue(mixed $value,string $key=''): string {
+function growthOwnerQueryValue(mixed $value,string $key='',bool $filter=false): string {
     if ($value===null) return 'Explicit null';
     if (is_bool($value)) return $value?'Yes':'No';
     if (is_int($value)&&$value>0&&in_array($key,['start','end_exclusive'],true)) return gmdate('Y-m-d H:i:s',$value).' UTC';
-    if (is_array($value)&&array_is_list($value)) return $value?implode(', ',array_map(static fn($v)=>growthOwnerQueryValue($v),$value)):'Empty list';
+    if ($key==='compare_to'&&is_object($value)&&isset($value->start,$value->end_exclusive))
+        return growthOwnerQueryValue($value->start,'start').' to '.growthOwnerQueryValue($value->end_exclusive,'end_exclusive').' (exclusive)';
+    if ($key==='scenario'&&is_object($value)&&is_string($value->mode??null)) return growthOwnerLabel($value->mode);
+    if (is_array($value)&&array_is_list($value)) {
+        if (!$value) return 'Empty list';
+        // Enumerated report dimensions and selected signals remain readable.
+        // Arbitrary input populations use their exact count; the existing
+        // editor/advanced JSON retains all entries without a usage limit.
+        if ($key==='requests'||($filter&&count($value)>1)||array_filter($value,static fn($v)=>is_array($v)||is_object($v)))
+            return count($value).(count($value)===1?' entry':' entries');
+        $labels=in_array($key,['group_by','metrics','fields','signals','priority','context'],true);
+        return implode(', ',array_map(static fn($v)=>$labels&&is_string($v)?growthOwnerDataLabel($v):growthOwnerQueryValue($v),$value));
+    }
+    if (is_object($value)) return get_object_vars($value)?'Specified':'Explicit empty object';
+    if ($value==='') return 'Explicit empty string';
     return is_scalar($value)?(string)$value:growthJson($value);
 }
 function growthOwnerDisplayValue(mixed $value,string $key=''): string {
@@ -488,7 +507,11 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
     $html='<section class="result-panel"><div class="panel-heading"><h2>Results</h2></div>'.
         growthOwnerNotice(($result['ok']??false)?'Request processed. Inspect the returned evidence and state.':growthOwnerError($result),!($result['ok']??false));
     $command=$request['command']??$result['command']??null;
-    if ($route['view']==='opportunities') $html.='<p data-report-state class="notice" role="status" hidden>These results belong to the last applied request.</p>';
+    if ($route['view']==='opportunities') {
+        $html.='<p data-report-state class="notice" role="status" hidden>These results belong to the last applied request.</p>';
+        if ($command==='decision_intelligence'&&($result['ok']??false))
+            $html.=growthOwnerAppliedQuery($request,['customer_id','days','view','signals','filters','context','campaign','end_exclusive','priority','limit','offset','terms','costs']);
+    }
     $rest=$result;
     $instance=$result['instance']??null;
     if (isset($result['instances'])) {

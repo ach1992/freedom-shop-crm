@@ -105,6 +105,7 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     assert all(h+"</th>" in body for h in headers),headers
     assert [body.index(h+"</th>") for h in headers]==sorted(body.index(h+"</th>") for h in headers)
     assert "Exact record" in body and "Unknown / not available" in body
+    assert "Applied request" in body and "View: distribution</li>" in body and "Requests: 1 entry</li>" in body
 
     # Read-only selection reuse: the import route must not run a report.
     selection=dict(operation="select",selection=dict(kind="customer_ids",customer_ids=[1001]))
@@ -130,7 +131,32 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     assert 0 < left["as_of"] <= right["as_of"],(left["as_of"],right["as_of"])
     assert {k:v for k,v in left.items() if k!="as_of"}=={k:v for k,v in right.items() if k!="as_of"},(left,right)
     assert observed["selection"]["membership_sha256"]==handle["membership_sha256"]
-    print("OWNER_QUOTE_SELECTION_PRESENTATION_PASS exact group columns and read-only source-bound selection import and execution",flush=True)
+    # The same selection can be imported into the quote template, completed
+    # in the guided form, and submitted with the original exact handle.
+    quote_import=next(v for v in imports if v["command"]=="commercial_quote")
+    assert quote_import["query"]["selection"]==handle and quote_import["instance"]=="fixture"
+    quote_route=dict(view="campaigns",command="commercial_quote",variant="2",instance="fixture")
+    form=web(quote_route,{"csrf":token,"web_action":"import_request","import":json.dumps(quote_import)},cookie)[1]
+    assert '<summary>Response JSON</summary>' not in form
+    field=re.search(r'<textarea name="ws\[selection\]"[^>]*>(.*?)</textarea>',form,re.S)
+    assert field and json.loads(unescape(field.group(1)))==handle
+    assert 'name="ws[request][variant]"' in form
+    quote_fields={"csrf":token,"web_action":"run_workspace","form_complete":"1","instance":"fixture",
+                  "ws[selection]":json.dumps(handle),"ws[request][variant]":"0",
+                  "ws[request][choices][0][route]":'"standard"',"ws[request][choices][0][plan_id]":"7",
+                  "ws[view]":'"distribution"',"ws[group_by][]":'"offer_outcome"'}
+    body=web(quote_route,quote_fields,cookie)[1]
+    quoted=read_result(body)
+    expected=api("commercial_quote","fixture",extra_query={"query":json.dumps(dict(selection=handle,request=dict(route="standard",plan_id=7),view="distribution",group_by=["offer_outcome"]))})
+    assert quoted["ok"] and expected["ok"],(quoted,expected)
+    assert quoted["quote"]["page"]["rows"]==expected["quote"]["page"]["rows"]
+    assert quoted["quote"]["page"]["rows_sha256"]==expected["quote"]["page"]["rows_sha256"]
+    assert quoted["selection"]["membership_sha256"]==handle["membership_sha256"]
+    assert "Selection: Specified</li>" in body and "Prospective offer outcome</th>" in body
+    stale=dict(handle,membership_sha256="0"*64)
+    refused=read_result(web(quote_route,dict(quote_fields,**{"ws[selection]":json.dumps(stale)}),cookie)[1])
+    assert not refused["ok"] and refused["error"]["code"]=="selection_membership_changed",refused
+    print("OWNER_QUOTE_SELECTION_PRESENTATION_PASS exact group columns, read-only selection imports, both guided consumers and stale digest rejection",flush=True)
     for command,heading in (("measurements","Registered measurements"),("outcomes","Fixed-arm comparison"),
                             ("campaign_journey","Actual registered occurrences"),("experiment_review","Fixed-arm comparison")):
         params={"campaign":"existing-pilot"}
@@ -138,5 +164,7 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
         r,body=read(command,**params)
         assert r["campaigns"] and heading in body,(command,r,body[-1600:])
         assert r["campaigns"][0]["campaign_id"]=="existing-pilot"
+        assert "Campaign: existing-pilot</li>" in body
+        if command!="measurements": assert "Days: 1</li>" in body
         assert r["campaigns"][0]["measurement_status"]==("registered" if command=="measurements" else "reported"),(command,r)
     print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, scoped return, actual fixed-arm and journey evidence",flush=True)
