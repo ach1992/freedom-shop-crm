@@ -104,6 +104,37 @@ def qualify_analytics_views(web,cookie,token,api):
     print("OWNER_ANALYTICS_NATIVE_PASS 12 dataset/mode reads, continuation, drift, comparison and three evidence workspaces",flush=True)
 
 
+def qualify_decision_workspaces(web,cookie,token,api):
+    end=int(time.time())-1
+    route=dict(view="opportunities",command="decision_intelligence")
+    guided=dict(csrf=token,instance="fixture",web_action="run_workspace",form_complete="1")
+    for days,net in ((7,0),(30,123456),(60,373456)):
+        query=dict(days=days,end_exclusive=end,view="ranked")
+        body=web(route,dict(guided,**{"ws[days]":str(days),"ws[end_exclusive]":str(end),"ws[view]":'"ranked"'}),cookie)[1]
+        got=read_result(body)
+        expected=api("decision_intelligence","fixture",extra_query={"query":json.dumps(query)})
+        assert got["ok"] and expected["ok"],(got,expected)
+        assert got["query"]==expected["query"]
+        source=got["instances"]["fixture"];data=source["decision"]
+        assert data["population"]==expected["instances"]["fixture"]["decision"]["population"]
+        assert data["population"]["current_observed_net_toman"]==net,data["population"]
+        assert source["periods"][0]["current"]["start"]==end-days*86400
+        assert "Applied observation scope" in body and "Previous:" in body
+        assert f'Current observed net (Toman)</h2>' in body and f'class="overview-number">{net:,}</strong>' in body
+    for command,heading in (("planning","Registered proposals and conflicts"),("opportunities","Review by task")):
+        body=web(dict(route,command=command),guided,cookie)[1]
+        result=read_result(body);expected=api(command,"fixture")
+        assert result["ok"] and expected["ok"],(command,result,expected)
+        source=result["instances"]["fixture"];other=expected["instances"]["fixture"]
+        for key in ("inventory","profiles","proposals"):
+            assert source[key]==other[key],(command,key,source[key],other[key])
+        assert heading in body and "Source cutoff" in body
+        if command=="opportunities":
+            assert source["opportunity_signals"]==other["opportunity_signals"]
+            assert body.count('>Winback review</button>')<=1
+    print("OWNER_DECISION_WORKSPACES_PASS known independent time-window net, applied boundaries, typed API parity, planning and grouped task reviews",flush=True)
+
+
 def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
     """Known independent Native observations on both sides of date boundaries.
     Use the authenticated actual UI, not a replacement renderer or fake API.

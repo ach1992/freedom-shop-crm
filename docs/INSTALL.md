@@ -106,7 +106,7 @@ read occurs before Run report. Dataset/mode choices and optional presets use
 the registered semantic query contract; date fields accept UTC dates or exact
 epochs, while timezone controls calendar grouping. Result charts distinguish
 observed sparse periods, compatible metrics and current/previous windows;
-charts of paged groups are marked as page-only. Overview retains its snapshot KPIs and provides an explicit
+charts of paged groups are marked as page-only. Decision intelligence groups optional filters, ranking and economic assumptions in disclosures; results show the actual current/previous rolling windows and distinguish matched accounts from source population. Opportunity review actions are grouped by decision predicate, not interpreted as exact discovery membership. Planning shows profile and proposal evidence with conflict coverage; Inbox quick status filters retain the existing exact journal query and All records. Campaign observation days remain relative to registered start, not a rolling window. Overview retains its snapshot KPIs and provides an explicit
 dated trend read (no extra analytical scan on ordinary entry). Source
 series are shown together only for comparable calendar windows, metrics and
 complete returned pages; source identities and cutoffs remain separate.

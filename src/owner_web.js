@@ -141,7 +141,7 @@
       const state = document.querySelector('[data-report-state]');
       const message = form.querySelector('[data-report-change]');
       const start = form.elements.namedItem('ws[start]'), end = form.elements.namedItem('ws[end_exclusive]');
-      const horizon = form.elements.namedItem('days');
+      const horizon = form.elements.namedItem('days') || form.elements.namedItem('ws[days]');
       const original = () => JSON.stringify([...new FormData(form)]);
       let baseline = original();
       const sync = () => {

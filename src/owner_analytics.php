@@ -52,13 +52,6 @@ function growthOwnerAnalyticsDateInput(mixed $value): string {
     if (!preg_match('/^\d{4}-\d{2}-\d{2} /D',$text)) return (string)$value;
     return str_ends_with($text,' 00:00:00')?substr($text,0,10):$text;
 }
-function growthOwnerAnalyticsSchemaPart(array $schema,array $keys,array $values): string {
-    $fields=array_intersect_key((array)$schema['properties'],array_fill_keys($keys,true));
-    if (!$fields) return '';
-    // Preserve registry field ordering and the original required semantics.
-    return growthOwnerFormFields(array_replace($schema,['properties'=>(object)$fields,
-        'required'=>array_values(array_intersect($schema['required']??[],array_keys($fields)))]),'ws',$values);
-}
 function growthOwnerAnalyticsSelectionSummary(array $values,string $key): string {
     $v=$values[$key]??null;
     if (!is_array($v)) return 'API default / exact request';
@@ -127,7 +120,7 @@ function growthOwnerAnalyticsConfiguration(array $config,array $principal,array 
     }
     if ($command==='analytics') {
         $p=$schema['properties'];$html.=growthOwnerHidden(['ws[dataset]'=>growthJson($p->dataset['enum'][0]),'ws[mode]'=>growthJson($p->mode['enum'][0])]);
-        $html.=growthOwnerAnalyticsSchemaPart($schema,['start','end_exclusive','timezone','sequence_basis'],$values);
+        $html.=growthOwnerFormSection($schema,['start','end_exclusive','timezone','sequence_basis'],$values);
         $end=(new DateTimeImmutable('today',new DateTimeZone('UTC')))->getTimestamp();
         $html.='<div class="report-presets" data-report-presets hidden>';
         foreach ([7,30,90] as $days) $html.='<button type="button" class="secondary" data-report-start="'.gmdate('Y-m-d',$end-$days*86400).
@@ -135,17 +128,17 @@ function growthOwnerAnalyticsConfiguration(array $config,array $principal,array 
         $html.='</div><p class="help">Presets select complete UTC days, ending at today 00:00 UTC (exclusive). Dates are UTC / exact epoch boundaries; timezone controls calendar grouping.</p>';
         foreach (['group_by','metrics','fields'] as $key) if (isset($p->$key))
             $html.='<details class="analytics-options"><summary>'.growthOwnerEscape(growthOwnerLabel($key)).'<small>'.growthOwnerEscape(growthOwnerAnalyticsSelectionSummary($values,$key)).'</small></summary>'.
-                growthOwnerAnalyticsSchemaPart($schema,[$key],$values).'</details>';
-        $html.='<details class="analytics-options"><summary>Filters &amp; comparison</summary>'.growthOwnerAnalyticsSchemaPart($schema,['filters','ranges','compare_to'],$values).'</details>'.
+                growthOwnerFormSection($schema,[$key],$values).'</details>';
+        $html.='<details class="analytics-options"><summary>Filters &amp; comparison</summary>'.growthOwnerFormSection($schema,['filters','ranges','compare_to'],$values).'</details>'.
             '<details class="analytics-options"><summary>Advanced paging &amp; query echo</summary><p class="help">To run a different report, omit the previous result digest and offset, or open a new configuration.</p>'.
-            growthOwnerAnalyticsSchemaPart($schema,['limit','offset','page_bytes','expected_result_sha256','query_echo'],$values).'</details>';
+            growthOwnerFormSection($schema,['limit','offset','page_bytes','expected_result_sha256','query_echo'],$values).'</details>';
     } elseif ($schema!==null) {
         $primary=$command==='purchased_volume'?['customer_id','days','end_exclusive']:['plan_id','server_id','category_id','active'];
-        $html.=growthOwnerAnalyticsSchemaPart($schema,$primary,$values);
+        $html.=growthOwnerFormSection($schema,$primary,$values);
         if ($command==='purchased_volume') $html.='<p class="help">Days are rolling lookback lengths. Each current period has its own equally long previous period; overlapping lengths are not additive. A blank end uses the actual source cutoff.</p>';
         $extra=array_diff(array_keys((array)$schema['properties']),$primary);
         if ($extra) $html.='<details class="analytics-options"><summary>Advanced details &amp; paging</summary>'.
-            growthOwnerAnalyticsSchemaPart($schema,$extra,$values).'</details>';
+            growthOwnerFormSection($schema,$extra,$values).'</details>';
     }
     $html.=growthOwnerHidden(['form_complete'=>'1']).'<p data-report-change role="status" class="muted" hidden>Settings changed. Run the report to apply them.</p>'.
         '<div class="form-footer"><button>'.($command==='catalogue'?'View catalogue':'Run report').'</button><span data-pending-status role="status" class="muted" hidden>Loading selected source evidence…</span></div></form>';
