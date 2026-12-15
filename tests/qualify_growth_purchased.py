@@ -193,8 +193,28 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     # Independent reviewer remediation: recreated internal identity, scoped
     # historical uncertainty and native referral provenance. P8/P10 remain
     # their original UID-associated and portfolio evidence owners.
-    from qualify_growth_decision import qualify_decision_remediation
+    from qualify_growth_decision import qualify_decision_remediation,qualify_decision_page_parity
     qualify_decision_remediation(decision,row,get,query,detail,user,pay,operation,sql,db,now,terms)
+    def collect_selection(q):
+        code=r"""
+        require 'src/application.php';
+        require_once 'src/selection.php';
+        $input=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+        $cfg=$input['config'];$i=$cfg['instances']['main'];
+        $ctx=array_replace($cfg,['instance'=>'main','registration'=>$i,'source_id'=>growthSourceId($i)]);
+        $r=growthSelectionRead($ctx,['kind'=>'decision_intelligence','query'=>$input['query']]);
+        // The public handle crosses JSON transport before reuse.
+        $handle=json_decode(growthJson($r['handle']),true,512,JSON_THROW_ON_ERROR);
+        $resolved=growthSelectionResolve($ctx,$handle);
+        if ($resolved['ids']!==$r['ids']||growthJson($resolved['handle'])!==growthJson($r['handle']))
+            throw new RuntimeException('selection_roundtrip_mismatch');
+        echo growthJson($r);
+        """
+        result=subprocess.run(["php","-r",code],cwd=ROOT,env=env,
+            input=json.dumps(dict(config=custom,query=q)),text=True,capture_output=True,check=True,timeout=150)
+        return json.loads(result.stdout)
+    qualify_decision_page_parity(decision,collect_selection,now,
+        [uid,active_uid,quiet_uid,876500020,876500023,876500024,876500025,876500026])
     # Correctly hashed but inconsistent promotion facts don't erase sale or
     # effective quote. Digest-invalid quote independently loses unit evidence.
     raw=sql("SELECT quote_payload FROM service_operations WHERE id=80001",db).strip()
@@ -237,6 +257,9 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     unknown=row(dx)
     assert unknown["retained_history_review"] and unknown["periods"]["current"]["financial_coverage_complete"] is False
     assert unknown["primary_signal"]=="evidence_review"
+    ranked_query=dict(days=30,end_exclusive=now+1,limit=3,offset=2)
+    ranked=decision(ranked_query,config=writer)["decision"]
+    assert ranked["page"]["returned"]==3
     assert dumps()==snapshot
     if api:
         app=work/"purchased-api-app";app.mkdir()
@@ -252,6 +275,8 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
             assert "P8_PRIVATE_FIXTURE" not in json.dumps(h)
             dh=request("decision_intelligence","main",extra_query={"query":json.dumps(dq)})
             assert dh["ok"] and dh["instances"]["main"]["decision"]==dx["decision"],dh
+            ranked_http=request("decision_intelligence","main",extra_query={"query":json.dumps(ranked_query)})
+            assert ranked_http["ok"] and ranked_http["instances"]["main"]["decision"]==ranked,ranked_http
             assert request("decision_intelligence","main",auth=None,status=401)["ok"] is False
             assert request("decision_intelligence","main",method="POST",status=405)["ok"] is False
             assert request("decision_intelligence","main",extra_query={"query":json.dumps({"priority":["invalid"]})},status=400)["ok"] is False

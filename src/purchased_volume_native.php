@@ -195,6 +195,14 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
             $stage='compile_decision';$profileBundle=growthDecisionBundle($root,$cutoff,$id);
             $queries['customer_profiles']=$profileBundle['queries']['customer_profiles'];
             $bundles[]=$profileBundle;$decisionWindows=growthPurchaseWindows($options['days'],$end)[0];
+            // Use the same customer-detail compiler for the page. Scope the
+            // expensive per-customer CTEs before aggregation, not only the
+            // final SELECT after materializing the entire source again.
+            if ($id===null&&$decision['view']==='ranked') {
+                $pageBundle=growthDecisionBundle($root,$cutoff,0);
+                $queries['customer_page_profiles']=$pageBundle['queries']['customer_profiles'];
+                $bundles[]=$pageBundle;
+            }
         }
         $profileId=null;
         if ($analytics!==null&&$analytics['profile_fields']) {
@@ -305,7 +313,7 @@ function growthPurchaseRead(array $instance,array $options,string &$stage): arra
         $report=null;
         if ($decision!==null) {
             $stage='decision_profiles';$report=growthDecisionProfileReport($db,$queries['customer_profiles'],$states,$decisionWindows,$decision,
-                $options['decision_policy'],$id,$cutoff,$inventory);
+                $options['decision_policy'],$id,$cutoff,$inventory,$queries['customer_page_profiles']??null);
         }
         $stage='analytics_finalize';
         $analyticResult=$analytics===null?null:growthAnalyticsFinish($analytics);
