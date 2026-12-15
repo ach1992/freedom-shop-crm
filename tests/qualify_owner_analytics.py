@@ -63,6 +63,44 @@ def qualify_analytics_views(web,cookie,token,api):
             expected=api(command,"fixture",extra_query={"query":json.dumps(q)})
             assert got["ok"] and expected["ok"],(got,expected)
             assert got["instances"]["fixture"]["periods"]==expected["instances"]["fixture"]["periods"]
+    # Expected values are independent of the response: the fixture seeds
+    # one retained purchase 40 days ago (250000) and a repeat 12 days
+    # ago (123456). Exercise the same typed form as the actual Owner.
+    guided=dict(csrf=token,instance="fixture",web_action="run_workspace",form_complete="1")
+    for days,net,count in ((7,0,0),(30,123456,1),(60,373456,2)):
+        body=web(dict(route,command="purchased_volume"),dict(guided,**{
+            "ws[days][lines]":str(days),"ws[end_exclusive]":str(end)}),cookie)[1]
+        got=read_result(body)
+        assert got["ok"],got
+        periods=got["instances"]["fixture"]["periods"]
+        expected=api("purchased_volume","fixture",extra_query={"query":json.dumps(dict(days=[days],end_exclusive=end))})
+        assert periods==expected["instances"]["fixture"]["periods"],got
+        assert len(periods)==1 and periods[0]["days"]==days,periods
+        p=periods[0]; w=p["current"]; total=w["total"]
+        assert w["start"]==end-days*86400 and w["end_exclusive"]==end,w
+        assert p["previous"]["end_exclusive"]==w["start"],p
+        assert (total["retained_positive_service_net_toman"],total["positive_events"])==(net,count),total
+        assert f'{days} days · Current</h3>' in body
+        assert f'Retained service net (Toman)</span><strong>{net:,}</strong>' in body
+        assert f'Positive events</span><strong>{count}</strong>' in body
+    monthly=None
+    for days,mature,repeat,net in ((7,1,0,250000),(30,1,1,373456),(90,0,0,0)):
+        body=web(dict(route,command="intelligence"),dict(guided,days=str(days)),cookie)[1]
+        got=read_result(body)
+        expected=api("intelligence","fixture",extra_query={"days":str(days)})
+        assert got["ok"] and got["cohort_days"]==[days],got
+        data=got["instances"]["fixture"]["intelligence"]
+        assert data==expected["instances"]["fixture"]["intelligence"],data
+        windows=[w for row in data["first_buy_cohorts"] for w in row["windows"]]
+        assert windows and all(w["days"]==days for w in windows),windows
+        assert tuple(sum(w[k] for w in windows) for k in (
+            "mature_buyers","observed_repeat_subscription","retained_positive_service_net_toman"))==(mature,repeat,net),windows
+        if not mature: assert all(w["observed_repeat_rate"] is None for w in windows),windows
+        if monthly is None:monthly=data["monthly_sales"]
+        else:assert data["monthly_sales"]==monthly,data
+        assert f'Applied follow-up: {days} days' in body and 'All retained months, independent of cohort follow-up days' in body
+        assert f'{repeat} of {mature} mature eligible accounts' in body
+    print("OWNER_ANALYTICS_WINDOW_PASS typed Owner form, independent expected window totals and maturity, exact API parity, visible applied horizons",flush=True)
     print("OWNER_ANALYTICS_NATIVE_PASS 12 dataset/mode reads, continuation, drift, comparison and three evidence workspaces",flush=True)
 
 

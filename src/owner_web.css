@@ -64,12 +64,6 @@ label input,label select,label textarea { margin-block-start: .35rem; font-weigh
 .icon-button:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
 .account-button { border-radius: 50%; background: var(--accent-bg); color: var(--accent); margin-inline-start: .35rem; }
 .theme-switch { display: flex; align-items: center; }
-.theme-options { position: relative; padding: 0; margin: 0; border: 0; }
-.theme-options>summary { min-inline-size: 28px; padding-inline: .1rem; list-style: none; }
-.theme-options>summary::-webkit-details-marker { display: none; }
-.theme-options>summary .owner-icon { inline-size: 15px; }
-.theme-control { position: absolute; inset-inline-end: 0; inset-block-start: 100%; z-index: 1; inline-size: 160px; margin: .3rem 0 0; padding: .75rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: .85rem; }
-.theme-control select { margin-block-start: .35rem; }
 #owner-navigation { position: sticky; inset-block-start: var(--header-height); min-block-size: calc(100vh - var(--header-height)); max-block-size: calc(100vh - var(--header-height)); overflow: auto; background: var(--surface); border-inline-end: 1px solid var(--line); padding: 1.1rem .85rem; }
 .nav-group + .nav-group { margin-block-start: 1.55rem; }
 .nav-label { margin: 0 .65rem .45rem; color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
@@ -192,7 +186,6 @@ section,.panel,details,.table-wrap,.reference-field { min-inline-size: 0; max-in
   .actions form,.actions button { inline-size: 100%; }
   .filters label { flex-basis: 100%; }
   .workspace-tabs a,.record-tabs a { padding-inline: .6rem; }
-  .theme-control { font-size: .8rem; }
 }
 
 .advanced-request { margin-block-start: 1.2rem; background: var(--surface-2); }
@@ -644,3 +637,9 @@ textarea.plain-text { font-family: inherit; }
 @media(max-width:420px) {
  .settings-versions { grid-template-columns:minmax(0,1fr); }
 }
+
+.report-presets { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
+.report-presets button { min-block-size:34px; padding:.35rem .65rem; font-size:.85rem; }
+.allowance-windows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:.75rem; margin-block:.8rem; }
+.allowance-window { border:1px solid var(--line); padding:.8rem; border-radius:var(--radius); min-inline-size:0; }
+.allowance-window h3 { margin-block:0 .35rem; }

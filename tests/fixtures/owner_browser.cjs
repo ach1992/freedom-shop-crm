@@ -142,11 +142,19 @@ const { chromium } = require(modulePath);
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     await toggle.click();
     const chooseTheme=async value=>{
-      await page.locator('.theme-options summary').click();
-      await page.getByLabel('Theme',{exact:true}).selectOption(value);
-      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-theme-select], .theme-options').count(),0);
+      if (value === 'system') {
+        const before=page.url();
+        await page.goto(base+'?view=settings&section=appearance');
+        await page.getByRole('radio',{name:'System',exact:true}).check();
+        await page.goto(before);
+      } else {
+        const active=await page.locator('html').evaluate(el=>el.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+        if (active!==value) await page.getByRole('button',{name:'Switch to '+value+' appearance'}).click();
+      }
     };
-    await chooseTheme('dark');
+    await page.getByRole('button',{name:'Switch to dark appearance'}).focus();
+    await page.keyboard.press('Enter');
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
@@ -254,6 +262,12 @@ const { chromium } = require(modulePath);
     await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
     await page.getByRole('button',{name:'First page · fixture',exact:true}).waitFor();
     assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await report.getByRole('button',{name:'30 days',exact:true}).click();
+    assert.equal(await page.locator('[data-report-state]').isVisible(),true);
+    await report.getByRole('button',{name:'Run report',exact:true}).click();
+    await page.locator('.analytics-result .analytics-table').first().waitFor();
+    assert.equal(await page.locator('[data-report-state]').isVisible(),false);
+    assert.match(await page.locator('.analytics-result').innerText(),/123,456/);
     await page.locator('.analytics-shape select[name="variant"]').selectOption('1');
     await page.getByRole('button',{name:'Configure',exact:true}).click();
     await report.locator('input[name="ws[start]"]').fill(day);
@@ -270,6 +284,18 @@ const { chromium } = require(modulePath);
       await page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:button,exact:true})}).locator('select[name="instance"]').selectOption('fixture');
       await page.getByRole('button',{name:button,exact:true}).click();
       await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      if(label==='intelligence') {
+        const guided=page.locator('[data-report-form]');
+        for(const [days,rate] of [[7,'0.0%'],[30,'100.0%'],[90,'Not available']]){
+          await guided.getByRole('button',{name:days+' days',exact:true}).click();
+          await page.locator('[data-report-state]').waitFor({state:'visible'});
+          await guided.getByRole('button',{name:'Run report',exact:true}).click();
+          await page.getByText('Applied follow-up: '+days+' days',{exact:true}).first().waitFor();
+          assert.equal(await page.locator('[data-report-state]').isVisible(),false);
+          const cards=page.locator('.analytics-result .overview-kpi').filter({has:page.getByRole('heading',{name:days+'-day observed rate',exact:true})});
+          assert.equal(await cards.last().locator('.overview-number').innerText(),rate);
+        }
+      }
       if(label==='allowance') {
         const region=page.locator('.analytics-result .analytics-table').first();
         assert.equal(await region.getAttribute('tabindex'),'0');

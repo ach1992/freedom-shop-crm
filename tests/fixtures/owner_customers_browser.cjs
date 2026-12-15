@@ -128,9 +128,10 @@ const {chromium}=require(modulePath);
     }
     await page.goto(exactProfile);
     await page.getByRole('heading',{name:'Customer #1001',exact:true}).waitFor();
-    await page.locator('.theme-options summary').click();
-    await page.getByLabel('Theme',{exact:true}).selectOption('system');
-    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('[data-theme-select], .theme-options').count(),0);
+    await page.goto(base+'?view=settings&section=appearance');
+    await page.getByRole('radio',{name:'System',exact:true}).check();
+    await page.goto(exactProfile);
     await page.emulateMedia({colorScheme:'dark'});
     await check('customer-profile-system-narrow',320);
     await page.goto(exactProfile.replace('1001','9223372036854775807'));

@@ -10,38 +10,50 @@
   const saved = read('freedom-crm-theme');
   applyTheme(saved);
   document.addEventListener('DOMContentLoaded', () => {
-    const theme = document.querySelector('[data-theme-select]');
     const themeToggle = document.querySelector('[data-theme-toggle]');
-    const themeOptions = theme?.closest('details');
     const themeChoices = [...document.querySelectorAll('[data-theme-choice]')];
     const preference = matchMedia('(prefers-color-scheme: dark)');
     const resolvedTheme = () => root.dataset.theme || (preference.matches ? 'dark' : 'light');
     const syncTheme = () => {
       const active = resolvedTheme();
       const label = active === 'dark' ? 'Switch to light appearance' : 'Switch to dark appearance';
-      themeToggle.setAttribute('aria-label', label);
-      themeToggle.title = label;
-      for (const icon of themeToggle.querySelectorAll('[data-theme-icon]')) icon.hidden = icon.dataset.themeIcon !== active;
-      for (const choice of themeChoices) choice.checked = choice.value === theme.value;
+      if (themeToggle) {
+        themeToggle.setAttribute('aria-label', label);
+        themeToggle.title = label;
+        for (const icon of themeToggle.querySelectorAll('[data-theme-icon]')) icon.hidden = icon.dataset.themeIcon !== active;
+      }
+      for (const choice of themeChoices) choice.checked = choice.value === (root.dataset.theme || 'system');
     };
-    if (theme && themeToggle) {
-      theme.closest('[data-theme-controls]').hidden = false;
-      theme.value = saved === 'light' || saved === 'dark' ? saved : 'system';
-      const choose = value => {
-        theme.value = value;
-        applyTheme(value);
-        write('freedom-crm-theme', value);
-        syncTheme();
-      };
-      theme.addEventListener('change', () => choose(theme.value));
-      for (const choice of themeChoices) choice.addEventListener('change', () => { if (choice.checked) choose(choice.value); });
-      for (const group of document.querySelectorAll('[data-theme-choices]')) group.hidden = false;
-      themeToggle.addEventListener('click', () => choose(resolvedTheme() === 'dark' ? 'light' : 'dark'));
-      preference.addEventListener('change', syncTheme);
+    const choose = value => {
+      applyTheme(value);
+      write('freedom-crm-theme', value);
       syncTheme();
-      document.addEventListener('click', event => {
-        if (themeOptions.open && !event.target.closest('.theme-switch')) themeOptions.open = false;
-      });
+    };
+    if (themeToggle) {
+      themeToggle.closest('[data-theme-controls]').hidden = false;
+      themeToggle.addEventListener('click', () => choose(resolvedTheme() === 'dark' ? 'light' : 'dark'));
+    }
+    for (const choice of themeChoices) choice.addEventListener('change', () => { if (choice.checked) choose(choice.value); });
+    for (const group of document.querySelectorAll('[data-theme-choices]')) group.hidden = false;
+    preference.addEventListener('change', syncTheme);
+    window.addEventListener('pageshow', () => { applyTheme(read('freedom-crm-theme')); syncTheme(); });
+    window.addEventListener('storage', event => {
+      if (event.key === 'freedom-crm-theme') { applyTheme(event.newValue); syncTheme(); }
+    });
+    syncTheme();
+    const updateRefresh = document.querySelector('[data-update-refresh]');
+    if (updateRefresh) {
+      // Navigate with GET (never replay an update POST). The existing
+      // authenticated Settings route also performs actual HTTP readback.
+      const refresh = () => {
+        if (document.visibilityState !== 'visible' || document.querySelector('main details[open]') ||
+            document.activeElement?.closest('main') && document.activeElement !== document.querySelector('main')) {
+          setTimeout(refresh, 2000);
+          return;
+        }
+        window.location.replace(updateRefresh.href);
+      };
+      setTimeout(refresh, 2000);
     }
     document.addEventListener('change', event => {
       const select = event.target.closest?.('[data-union-select]');
@@ -125,6 +137,44 @@
       window.addEventListener('pageshow', sync);
       sync();
     }
+    for (const form of document.querySelectorAll('[data-report-form]')) {
+      const state = document.querySelector('[data-report-state]');
+      const message = form.querySelector('[data-report-change]');
+      const start = form.elements.namedItem('ws[start]'), end = form.elements.namedItem('ws[end_exclusive]');
+      const horizon = form.elements.namedItem('days');
+      const original = () => JSON.stringify([...new FormData(form)]);
+      let baseline = original();
+      const sync = () => {
+        const dirty = original() !== baseline;
+        if (state) state.hidden = !dirty;
+        message.hidden = !dirty;
+      };
+      for (const group of form.querySelectorAll('[data-report-presets]')) group.hidden = false;
+      form.addEventListener('click', event => {
+        const button = event.target.closest('[data-report-start], [data-report-horizon]');
+        if (button && start && end && button.dataset.reportStart) {
+          start.value = button.dataset.reportStart;
+          end.value = button.dataset.reportEnd;
+          // An explicit date preset starts a new observation, not a
+          // continuation of the previously pinned result.
+          for (const name of ['ws[offset]', 'ws[expected_result_sha256]']) {
+            const field = form.elements.namedItem(name);
+            if (field) field.value = '';
+          }
+        } else if (button && horizon && button.dataset.reportHorizon) {
+          horizon.value = button.dataset.reportHorizon;
+        }
+        queueMicrotask(sync);
+      });
+      form.addEventListener('input', () => queueMicrotask(sync));
+      form.addEventListener('change', () => queueMicrotask(sync));
+      form.addEventListener('submit', () => {
+        if (state) state.hidden = false;
+      });
+      // A restored page can retain unsent browser form values. Compare
+      // them to this response, rather than silently adopting a new baseline.
+      window.addEventListener('pageshow', sync);
+    }
     for (const form of document.querySelectorAll('[data-pending-form]')) {
       const status = form.querySelector('[data-pending-status]');
       form.addEventListener('submit', () => {
@@ -181,10 +231,7 @@
     overlay.addEventListener('click', dismiss);
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
-      if (themeOptions?.open) {
-        themeOptions.open = false;
-        themeOptions.querySelector('summary').focus();
-      } else if (narrow.matches && !nav.hidden) dismiss();
+      if (narrow.matches && !nav.hidden) dismiss();
     });
     narrow.addEventListener('change', restore);
   });

@@ -91,7 +91,13 @@ Wallet and Promotions have dedicated section tables, with additional evidence
 and the original response JSON available. Peer ID matches are not person
 deduplication. Local order and marketing flags do not establish live provider
 entitlement or consent. Tables and charts use the returned evidence, not
-estimated or invented totals; the report builder retains pagination and exact
+estimated or invented totals. Cohort follow-up means elapsed days after
+registration or first observed purchase, not a rolling lookback. The selected
+horizon and eligible/mature denominators are shown; monthly retained sales and
+current evidence counts are independent. Purchased allowance compares explicit
+current and previous rolling windows; their overlapping lengths are not
+additive. Edited inputs are not applied until Run report. The report builder
+retains pagination and exact
 result continuity where the API supports it. All responses remain available as
 JSON. Analytics provides source-scoped Report builder, Customer intelligence,
 Purchased allowance and Native catalogue workspaces. Report builder starts
@@ -155,7 +161,7 @@ Playwright and Chromium test runtime in the documented Agent-style directory
 layout, set `CRM_BROWSER_RUNTIME` to that directory when running
 `python3 tests/qualify_native_coordination.py /path/to/native --durable-only`.
 For a focused managed update/recovery rehearsal with the same fixture and browser runtime, use --updater-only instead of --durable-only; for the Owner workspace/browser path use --owner-browser-only. For linked-stage authoring, copy and durable plan browser qualification, use --stage-reads-only. This optional browser test adds no application dependency.
-Settings separates Account & access, Appearance and Updates. Account and instance permissions remain installation-owned. The Appearance choices share the existing browser-local theme preference with the header. The direct Settings URL continues to open Updates; explicit Settings tabs preserve their own links. Release notes use a safe text/heading/list/HTTPS-link presentation with the original notes available, and update progress and recovery controls reflect actual updater phases, verified identities and current permission. The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
+Settings separates Account & access, Appearance and Updates. Account and instance permissions remain installation-owned. The header offers one direct light/dark toggle. Appearance retains the System choice and shares the existing browser-local theme preference. The direct Settings URL continues to open Updates; explicit Settings tabs preserve their own links. Release notes use a safe text/heading/list/HTTPS-link presentation with the original notes available, and update progress and recovery controls reflect actual updater phases, verified identities and current permission. The Settings Updates workflow is described below. Continuation follows the actual Native actor ownership rules in [Durable operations (API and CLI)](#durable-operations-api-and-cli); the panel does not impersonate another actor.
 
 ### Initialize the independent database
 
@@ -275,7 +281,18 @@ keeps authenticated recovery available during writer drain. Download,
 validation and preparation precede activation. The target runtime checks
 its own migration definitions and Native compatibility; actual new CRM
 schema migrations require a private logical CRM recovery point
-(mariadb-dump). Code-only updates do not create a database dump.
+(mariadb-dump). Code-only updates do not require the dump executable or
+create a database dump. The updater discovers executables through absolute
+PATH directories and standard Linux locations (including /usr/local/bin).
+For a nonstandard host, the private root-level config may optionally contain
+`"update_executables": {"setsid": "/absolute/path/to/setsid", "mariadb-dump": "/absolute/path/to/mariadb-dump"}`.
+Only configure trusted locally installed executables. A required backup tool
+is checked before writer drain. A missing tool is a diagnostic for the same
+operation, not permission to skip recovery. These changes take effect only
+after this runtime is installed; a predecessor's updater still uses its own
+implementation. The active Settings view refreshes progress using authenticated
+GET requests; interrupted operations require an explicit Continue or recovery
+action. The worker does not depend on the browser remaining open.
 CLI and PHP-FPM need compatible filesystem ownership, PHP CLI, the existing
 PHP extensions (including curl and zip for release retrieval), and the
 protected installation-local config/.crm-runtime directory.

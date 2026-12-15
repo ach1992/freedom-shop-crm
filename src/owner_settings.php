@@ -173,26 +173,44 @@ function growthOwnerUpdateSummary(array $installed,?array $outcome,bool $allowed
         growthOwnerReleaseNotes($available['notes']).'</div>';
     return $html.'</section>'.growthOwnerUpdateVerification($installed).'</div>';
 }
-function growthOwnerUpdateActivity(string $root,array $config,array $op,array $view,bool $allowed,array $route,string $csrf): string {
+function growthOwnerUpdateActivity(string $root,array $config,array $op,array $view,bool $allowed,array $route,string $csrf,?string $verificationFailure=null): string {
     $active=!growthUpdateTerminal($op);$phase=$view['phase'];
     $label=growthOwnerUpdatePhaseLabel($phase,$op);
+    $busy=$view['running']||($view['starting']??false);
+    $verify=$phase==='awaiting_web'&&$view['error']===null&&$verificationFailure===null;
+    $automatic=$active&&($busy||$verify);
+    $attention=$view['error']!==null||$verificationFailure!==null||($active&&!$automatic);
     $recovery=in_array($phase,['rolling_back','rollback_activated','rolled_back'],true);
     $html='<div class="workspace-split"><section><h3>'.($active?'Update progress':'Last update').'</h3>'.
         '<p class="muted">Selected release: '.growthOwnerEscape($view['version']).'</p>'.
         '<p role="status"><strong>'.growthOwnerEscape($label).'</strong>'.
-        ($view['running']?' — Worker running':'').'</p>'.growthOwnerUpdateProgress($view);
+        ($view['running']?' — Update activity in progress':(($view['starting']??false)?' — Starting worker; confirmation pending':'')).'</p>'.growthOwnerUpdateProgress($view);
     if ($view['maintenance_pending']??false) $html.=growthOwnerNotice('CRM writers are drained during activation or recovery.');
-    if ($view['error']!==null) $html.=growthOwnerNotice($view['error']['code'],true);
-    if ($phase==='awaiting_web') $html.='<p class="muted">Activation completed. Refresh to verify this serving runtime.</p>';
+    if ($view['error']!==null) {
+        $code=$view['error']['code'];
+        $hint=match($code) {
+            'update_backup_tool_unavailable','update_backup_process_unavailable'=>'The CRM backup tool could not start. Check mariadb-dump, PHP process permissions and the private update_executables configuration; then continue the same operation.',
+            'update_detach_tool_unavailable','update_worker_process_unavailable','update_worker_launch_failed','update_worker_php_unavailable'=>'The detached worker could not start. Check setsid, matching PHP CLI and process permissions before continuing.',
+            'update_backup_dump_failed'=>'The CRM database dump failed. Check schema-scoped credentials, database connectivity and private backup storage.',
+            'update_target_process_unavailable','update_target_process_failed'=>'The target PHP process failed. Check the matching PHP CLI and required extensions.',
+            'update_target_serving_unverified'=>'The installed runtime is not yet verified by HTTP. Check the actual serving generation and PHP-FPM configuration.',
+            default=>'Inspect the exact diagnostic and correct the failed prerequisite before resuming.'
+        };
+        $html.=growthOwnerNotice($code.' — '.$hint,true);
+    }
+    if ($verificationFailure!==null) $html.=growthOwnerNotice($verificationFailure.' — Serving verification needs attention. Check runtime and source status, then refresh.',true);
+    if ($phase==='awaiting_web') $html.='<p class="muted">Activation completed. Actual authenticated HTTP readback is required before completion.</p>';
+    elseif ($active&&!$busy&&$view['error']===null)
+        $html.=growthOwnerNotice('No running worker is confirmed. If startup failed, check the PHP CLI, setsid and operation diagnostics, then continue the same operation.');
     if (!$recovery) {
         if ($view['cli_verified']!==null) $html.='<p>CLI runtime verified.</p>';
         if ($view['web_verified']!==null) $html.='<p>HTTP serving runtime verified.</p>';
     } elseif (isset($op['rollback_cli_verified'])) $html.='<p>Previous CLI runtime verified.</p>';
     $html.='</section><section><h3>'.($active?'Operation controls':'Operation receipt').'</h3>'.
-        growthOwnerStateBadge($view['error']!==null?'attention_required':($active?'in_progress':$phase)).
+        growthOwnerStateBadge($attention?'attention_required':($active?'in_progress':$phase)).
         '<div class="actions settings-actions">';
     if ($active) {
-        if ($allowed&&!$view['running']) {
+        if ($allowed&&!$busy&&!$verify) {
             if (!in_array($phase,['rolling_back','rollback_activated'],true))
                 $html.=growthOwnerPostStart($route,$csrf,'continue_update').
                     growthOwnerHidden(['update_id'=>$view['id']]).'<button>Continue update</button></form>';
@@ -201,17 +219,17 @@ function growthOwnerUpdateActivity(string $root,array $config,array $op,array $v
                     growthOwnerHidden(['update_id'=>$view['id']]).'<button class="secondary">'.
                     (growthUpdateUnapplied($root,$config,$op)?'Discard unapplied update':'Recover previous runtime').'</button></form>';
         }
-        $primary=$allowed&&!$view['running']&&!in_array($phase,['rolling_back','rollback_activated'],true);
-        $html.='<a class="button-link'.($primary?' secondary-link':'').'" href="'.growthOwnerEscape(growthOwnerHref($route)).'">Refresh progress</a>';
+        $primary=$allowed&&!$busy&&!$verify&&!in_array($phase,['rolling_back','rollback_activated'],true);
+        $html.='<a class="button-link'.($primary?' secondary-link':'').'"'.($automatic?' data-update-refresh':'').' href="'.growthOwnerEscape(growthOwnerHref($route)).'">Refresh progress</a>';
     }
     $html.='</div>';
-    if ($active&&$view['running']) $html.='<p class="muted">The same operation is retained when you close the browser.</p>';
+    if ($automatic) $html.='<p class="muted">Progress refreshes automatically while this page is active. Closing the browser does not cancel the worker.</p>';
     elseif ($active&&!$allowed) $html.='<p class="muted">This session can inspect progress but cannot resume or recover an update.</p>';
     if ($view['error']!==null) $html.=growthOwnerDetails('Diagnostic',$view['error']);
     return $html.growthOwnerDetails('Operation diagnostics',$view).'</section></div>';
 }
 function growthOwnerUpdateSection(string $root,array $config,array $principal,string $csrf,
-    ?array $outcome=null,bool $maintenance=false): string {
+    ?array $outcome=null,bool $maintenance=false,?string $verificationFailure=null): string {
     // The existing direct Settings URL is still the managed update entry.
     // Both ordinary serving and the maintenance control snapshot use this
     // same presentation and the same authenticated action handler.
@@ -219,11 +237,11 @@ function growthOwnerUpdateSection(string $root,array $config,array $principal,st
     $html='<h2 class="settings-section-title">Updates</h2>';
     $allowed=in_array('maintain',$principal['capabilities'],true);
     try {
-        $op=growthUpdateOperation($root);$view=growthUpdateOperationView($root);
+        $op=null;$view=growthUpdateOperationView($root,$op);
         $active=$op!==null&&!growthUpdateTerminal($op);
         if (!$active&&!$maintenance) $html.=growthOwnerUpdateSummary(
             $outcome['installed']??growthUpdateInstalled($root,$config),$outcome,$allowed,$route,$csrf);
-        if ($view!==null&&$op!==null) $html.=growthOwnerUpdateActivity($root,$config,$op,$view,$allowed,$route,$csrf);
+        if ($view!==null&&$op!==null) $html.=growthOwnerUpdateActivity($root,$config,$op,$view,$allowed,$route,$csrf,$verificationFailure);
         elseif ($maintenance) $html.=growthOwnerNotice('Serving verification is not yet available.',true);
     } catch(Throwable $e) {$html.=growthOwnerNotice(growthError($e,'update_status')['code'],true);}
     return $html;
@@ -232,14 +250,19 @@ function growthOwnerSettings(array $config,array $principal,array $route,string 
     $root=dirname(__DIR__);
     // Actual authenticated serving readback, not merely a file digest.
     $op=growthUpdateOperation($root);
-    if (($op['phase']??null)==='awaiting_web'&&growthRun($config,'status')['ok'])
-        growthUpdateRecordWeb($root,$config,'owner');
+    $verificationFailure=null;
+    if (($op['phase']??null)==='awaiting_web') {
+        try {
+            if (growthRun($config,'status')['ok']) growthUpdateRecordWeb($root,$config,'owner');
+            else $verificationFailure='update_serving_status_unavailable';
+        } catch(Throwable $e) {$verificationFailure=growthError($e,'serving_verification')['code'];}
+    }
     $section=$route['section']??'updates';
     if (!in_array($section,['account','appearance','updates'],true)) $section='updates';
     return '<h1>Settings</h1><p class="muted">Manage the workspace presentation and inspect installation status.</p>'.
         growthOwnerSettingsTabs($section).match($section) {
             'account'=>growthOwnerSettingsAccess($config,$principal),
             'appearance'=>growthOwnerSettingsAppearance(),
-            'updates'=>growthOwnerUpdateSection($root,$config,$principal,$csrf,$outcome)
+            'updates'=>growthOwnerUpdateSection($root,$config,$principal,$csrf,$outcome,false,$verificationFailure)
         };
 }

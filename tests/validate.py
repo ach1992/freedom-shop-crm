@@ -132,7 +132,8 @@ DOMAINS = {
     **{p: UPDATE for p in (
         "scripts/bootstrap.php", "scripts/update.php", "src/update_bootstrap.php",
         "src/update_operation.php", "src/update_package.php", "src/update_releases.php",
-        "src/update_state.php", "src/update_target.php", "src/update_files.php")},
+        "src/update_state.php", "src/update_target.php", "src/update_files.php",
+        "src/update_recovery.php", "src/update_owner_recovery.php")},
     **{p: COORD for p in (
         "tests/qualify_update_adoption.py", "tests/qualify_legacy_bootstrap.py",
         "tests/qualify_update_operation.py", "tests/fixtures/update_browser.cjs")},

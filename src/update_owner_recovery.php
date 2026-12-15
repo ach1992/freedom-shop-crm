@@ -56,7 +56,8 @@ try {
     $diagnostic=$GLOBALS['growth_update_recovery_error']??null;
     if (is_string($diagnostic)&&$diagnostic!=='runtime_maintenance_in_progress') $message.=growthOwnerNotice($diagnostic,true);
     growthOwnerRender('<h1>Settings</h1>'.$message.
-        growthOwnerUpdateSection($root,$config,$principal,$csrf,null,true),$principal,$csrf,$route,$nonce);
+        growthOwnerUpdateSection($root,$config,$principal,$csrf,null,true,
+            is_string($diagnostic)&&$diagnostic!=='runtime_maintenance_in_progress'?$diagnostic:null),$principal,$csrf,$route,$nonce);
 } catch(Throwable $e) {
     if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
     http_response_code(503);

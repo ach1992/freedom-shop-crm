@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from fixture_http import fixture_request
 import time
@@ -70,9 +71,9 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         except Exception:raise AssertionError((p.returncode,p.stdout,p.stderr))
         assert (p.returncode==0)==ok and r["ok"]==ok,(r,p.stderr)
         return r
-    def command(*args,ok=True):
-        p=subprocess.run(["php","-d","opcache.enable_cli=0",str(app/"scripts/update.php"),str(conf),*args],
-                         env=env,text=True,capture_output=True,timeout=90)
+    def command(*args,ok=True,process_env=None):
+        p=subprocess.run([shutil.which("php"),"-d","opcache.enable_cli=0",str(app/"scripts/update.php"),str(conf),*args],
+                         env=env if process_env is None else process_env,text=True,capture_output=True,timeout=90)
         try:r=json.loads(p.stdout)
         except Exception:raise AssertionError((p.returncode,p.stdout,p.stderr))
         assert (p.returncode==0)==ok and r["ok"]==ok,(r,p.stderr)
@@ -170,6 +171,24 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     assert blocked.returncode==1 and json.loads(blocked.stdout)["error"]["code"]=="update_worker_process_unavailable"
     assert command("status")["operation"]["error"]["code"]=="update_worker_process_unavailable"
     assert not (gate/"activation.pending").exists()
+    tools=work/"update-tools";tools.mkdir(mode=0o700)
+    for name in ("setsid","mariadb-dump"):
+        (tools/name).symlink_to(shutil.which(name))
+    assert invoke("""
+        putenv('PATH');
+        $env=growthUpdateProcessEnvironment();
+        $c=['update_executables'=>['setsid'=>$q['detach'],'mariadb-dump'=>$q['backup']]];
+        echo growthJson(['ok'=>true,'path'=>$env['PATH'],'detach'=>growthUpdateExecutable($c,'detach'),
+            'backup'=>growthUpdateExecutable($c,'backup'),'default_backup'=>growthUpdateExecutable([],'backup')]);
+        """,dict(detach=str(tools/"setsid"),backup=str(tools/"mariadb-dump")))["backup"]==str(tools/"mariadb-dump")
+    saved=conf.read_bytes()
+    broken=copy.deepcopy(config);broken["update_executables"]={"setsid":str(tools/"missing")}
+    conf.write_text(json.dumps(broken))
+    try:
+        assert command("continue",oid,ok=False)["error"]["code"]=="update_detach_tool_unavailable"
+        assert state()["error"]["code"]=="update_detach_tool_unavailable"
+        assert not (gate/"activation.pending").exists()
+    finally:conf.write_bytes(saved)
     bad=copy.deepcopy(config);bad["instances"]["fixture"]["native_root"]=str(work/"missing-update-native")
     saved_config=conf.read_bytes();conf.write_text(json.dumps(bad))
     try:
@@ -217,8 +236,15 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     print("UPDATE_ENGINE_HOST_FAILURE_PASS disabled proc_open, durable launch diagnostic, missing Native source, unwritable destination, no activation or data loss, same operation retry",flush=True)
     # Real detached launcher/worker using the already verified staged assets.
     # This avoids a network fixture override in the actual production CLI.
-    command("continue",oid)
-    op=wait_phase("complete")
+    saved=conf.read_bytes()
+    code_config=copy.deepcopy(config)
+    code_config["update_executables"]={"setsid":str(tools/"setsid"),"mariadb-dump":str(tools/"missing")}
+    conf.write_text(json.dumps(code_config))
+    try:
+        command("continue",oid,process_env=dict(env,PATH=""))
+        op=wait_phase("complete")
+    finally:conf.write_bytes(saved)
+    print("UPDATE_TOOL_PATH_PASS absent PATH, custom executable, durable missing tool error, code-only does not require dump",flush=True)
     assert op["id"]==oid and op["cli_verified"]["serving"]["runtime_sha256"]==first[1]["runtime_sha256"]
     assert command("status")["installed"]["version"]=="v0.3.0"
     assert command("status")["installed"]["verified"]
@@ -249,8 +275,17 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     config["owner_web"]=dict(username="fixture-owner",password_hash=password_hash,capabilities=["read","maintain"],
         instances={key:{} for key in config["instances"]},public_url="https://fixture.local/owner.php")
     conf.write_text(json.dumps(config));conf.chmod(0o600)
-    config_bytes=conf.read_bytes()
     oid,q=select(second);assert staged(q)==oid
+    broken=copy.deepcopy(config);broken["update_executables"]={"mariadb-dump":str(tools/"missing")}
+    conf.write_text(json.dumps(broken))
+    assert command("run",oid,ok=False)["error"]["code"]=="update_backup_tool_unavailable"
+    assert state()["error"]["code"]=="update_backup_tool_unavailable"
+    assert not (gate/"activation.pending").exists()
+    assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    config["update_executables"]={name:str(tools/name) for name in ("setsid","mariadb-dump")}
+    conf.write_text(json.dumps(config))
+    config_bytes=conf.read_bytes()
+    print("UPDATE_BACKUP_PREFLIGHT_PASS missing dump rejected before drain; same operation retained",flush=True)
     # Terminate an owned worker after the real snapshot, recovery point and
     # target migration, but before the outer operation marks migration done.
     # The actual resume path must reconcile the target ledger and not roll
