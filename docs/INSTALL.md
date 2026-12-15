@@ -221,9 +221,11 @@ The installation-local config/.crm-runtime directory is private and must be excl
 
 For an exact trusted reviewed Git revision, use the shared committed runtime allowlist:
 
-    TZ=UTC python3 scripts/build_release.py --version v0.3.0 --revision HEAD --output /tmp/crm-release-build
+Set VERSION to the authorized Stable version (vMAJOR.MINOR.PATCH) and REVISION to the exact approved Git commit. Then build:
 
-The version above is illustrative. Use UTC for reproducible Git ZIP timestamps across hosts. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Building assets does not establish public release identity or installed-host verification.
+    TZ=UTC python3 scripts/build_release.py --version "$VERSION" --revision "$REVISION" --output /tmp/crm-release-build
+
+Use UTC for reproducible Git ZIP timestamps across hosts. Optionally supply an independently verified exact Native qualification commit with --qualified-native (repeatable); these references are evidence, not an automatic version restriction. The offline builder emits the runtime ZIP, an external manifest of version, commit/tree, member hashes, migration identities and archive digest, and SHA256SUMS. The destination must not already contain these asset names. The build does not publish, install or authorize a release. Building assets does not establish public release identity or installed-host verification.
 
 ### Installed identity and Stable discovery
 
@@ -338,8 +340,9 @@ Routine activation currently requires byte-compatible stable admission and
 control entrypoints; an incompatible boundary transition must be qualified
 separately, not bypassed or assumed to work. The workflow has been exercised
 against synthetic official release identities on disposable databases and
-PHP-FPM. [Actual public-to-public updates, including additive CRM migration
-and backup restore](https://github.com/ach1992/freedom-shop-crm/issues/3#combined-delivery--complete) have passed on representative isolated hosting. Each deployed installation
+PHP-FPM. Actual official release-to-release updates have passed on representative
+isolated hosting: [additive CRM migration and verified backup restore](https://github.com/ach1992/freedom-shop-crm/issues/3#combined-delivery--complete) and [code-only updater/serving transition with preserved data](https://github.com/ach1992/freedom-shop-crm/issues/18#official-delivery--complete).
+Per-version identities and distribution checksums belong to the [Stable releases](https://github.com/ach1992/freedom-shop-crm/releases). Each deployed installation
 requires its own authorized adoption and serving verification. A pre-gate legacy installation requires the one-time local bootstrap below.
 It is not a routine updater or an HTTP/remote installation action.
 
@@ -931,6 +934,11 @@ Use the existing trusted native checkout containing `database/current-schema.sql
 
 ### Reproduce the qualified baseline
 
+For a released runtime, use the exact CRM tag and the qualified Native commit(s)
+recorded in its managed release manifest; follow its linked qualification record
+for the applicable fixture and evidence. The following historical baseline is
+retained for reproducibility, not as the current recommended release.
+
 The initial CRM baseline was qualified against [Freedom Shop commit `0aa76a3246095c2f5bf10ff8b74db450adfe3898`](https://github.com/ach1992/freedom-shop/commit/0aa76a3246095c2f5bf10ff8b74db450adfe3898), Git tree `11c2bc7ec600cde335e22cf4a54cdf38421288e6`. The qualification environment was Debian 13, PHP CLI/FPM 8.5.13, MariaDB 11.8.9 and Python 3.13.5. These are reproducibility facts, not new runtime requirements or a mandatory version lock. Other compatible source revisions must be qualified against their actual contracts and schema.
 
 Use a clean trusted Native Git checkout with the required history, including the migration fixture predecessor `5a24af8a000b5c717b5e8bc6b93658f757e6eb88`. For example, from a separate working directory:
@@ -973,7 +981,7 @@ The full growth suite includes the shared intelligence and customer intelligence
 Record the exact candidate commit/tree, native revision, selected commands, results, and why unaffected evidence remains applicable in the owning PR or issue. Dirty-worktree results are development feedback, not exact candidate qualification. Keep local validation proportionate; no automatic hosted workflow is configured. Independent Review and Owner integration/delivery approvals remain separate. Verify actual native source, grants, workload and operational recovery separately before any approved Production activation.
 
 
-### operational review operational review and condition journeys
+### Operational review and condition journeys
 
 Apply the additive review table on the **independent CRM schema only** using the canonical schema file (existing state and historical assignments are retained). The writer needs the same SELECT/INSERT/UPDATE grants on growth_review_state as on growth_instance_state. The optional review uses existing purchased allowance/decision intelligence source permissions, not campaign execution authority. No Native schema change or separate service is required.
 
