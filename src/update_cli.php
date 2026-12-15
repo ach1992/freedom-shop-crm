@@ -32,11 +32,16 @@ try {
             growthUpdateLaunch($root,$configPath,$op['id']);
             $result=['ok'=>true,'operation'=>growthUpdateOperationView($root)];
         }
-    } elseif (in_array($action,['worker','run','continue','rollback'],true)&&$argc===4) {
+    } elseif (($argc===4&&in_array($action,['run','continue','rollback','worker'],true))||
+        ($argc===5&&in_array($action,['worker','rollback'],true))) {
         $stage='update_'.$action;
+        $launch=$argc===5?$argv[4]:null;
+        // 'worker' is the internal detached entrypoint; 'run' is the
+        // documented foreground command and intentionally claims its attempt.
+        if ($action==='worker'&&$launch===null) throw new RuntimeException('update_worker_launch_identity_required');
         if ($action==='continue') growthUpdateLaunch($root,$configPath,$argv[3]);
-        elseif ($action==='rollback') growthUpdateRollback($root,$configPath,$argv[3]);
-        else growthUpdateRun($root,$configPath,$argv[3]);
+        elseif ($action==='rollback') growthUpdateRollback($root,$configPath,$argv[3],$launch);
+        else growthUpdateRun($root,$configPath,$argv[3],launch:$launch);
         $result=['ok'=>true,'operation'=>growthUpdateOperationView($root)];
     } else throw new RuntimeException('usage_php_update_config_command');
 } catch(Throwable $e) {$result=['ok'=>false,'error'=>growthError($e,$stage)];}

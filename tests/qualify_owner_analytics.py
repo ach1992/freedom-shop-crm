@@ -153,7 +153,8 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
     # Add exactly one known distinct route in the existing main source and
     # a peer observation with the SAME customer ID; do not deduplicate.
     def seed(schema,key,kind,value):
-        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state,volume,day,payid,description) VALUES('{key}',1001,'{kind}',7,2,{value},{stamp},'approved',3,0,'fixture','fixture')",schema)
+        duration=7 if kind=="BUY_SUB" else 0
+        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state,volume,day,payid,description) VALUES('{key}',1001,'{kind}',7,2,{value},{stamp},'approved',3,{duration},'fixture','fixture')",schema)
     expanded=copy.deepcopy(cfg)
     expanded["owner_web"]["instances"]["peer"]={}
     configure_principal(expanded,TOKEN,"preparer",("read","maintain","coordinate"),expanded["owner_web"]["instances"])
@@ -205,6 +206,27 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
         for name,source in receipt["response"]["instances"].items():
             assert sum(r["metrics"]["net_toman"] for r in source["analytics"]["page"]["rows"])==sums[name]
         assert "Retained service net by source (Toman)" in overview
+        # Independent known legacy invoice units: the peer has a recorded
+        # 3 GiB and 7 days, the main source has 3 GiB plus unknown history.
+        # Compare actual authenticated HTML and API at the same pinned end.
+        for instance,partial in (("fixture",True),("peer",False)):
+            query=dict(days=[30],end_exclusive=end)
+            fields=dict(form,command="purchased_volume",instance=instance,query=json.dumps(query))
+            body=web(dict(route,command="purchased_volume"),fields,cookie)[1]
+            got=read_result(body)
+            expected=api("purchased_volume",instance,extra_query={"query":json.dumps(query)})
+            assert got["ok"] and expected["ok"],(got,expected)
+            periods=got["instances"][instance]["periods"]
+            assert periods==expected["instances"][instance]["periods"]
+            units=periods[0]["current"]["total"]["units"]
+            v=units["purchased_volume_bytes"]
+            assert v["finite_total"]==3*1073741824 and v["exact_finite_total"]==(None if partial else 3*1073741824),v
+            assert "3,221,225,472" in body and ("3.00 GiB (partial subtotal)" if partial else "3.00 GiB") in body
+            if not partial:
+                d=units["purchased_duration_seconds"]
+                assert d["exact_finite_total"]==7*86400 and "7.00 days" in body and "604,800" in body,d
+            assert "Approximate GiB axis; exact chart values in bytes" in body
+        print("OWNER_ALLOWANCE_UNITS_PASS exact API parity, known GiB/days, partial finite subtotal and preserved unknown evidence",flush=True)
         if os.environ.get("CRM_BROWSER_RUNTIME"):
             with owner_browser_bridge(work,env,app) as base:
                 run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,json.dumps(q))

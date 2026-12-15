@@ -114,8 +114,8 @@ Report builder uses chronological trends, same-unit grouped columns or
 horizontal bars, and exclusive additive route/stage compositions only when
 the returned partition and date evidence support them. Missing buckets
 break lines; unknown values are not drawn as zero. Exact chart tables
-and the original report response remain available. Catalogue display
-adds approximate GiB/days alongside exact stored bytes/seconds. Exact values, unknown and
+and the original report response remain available. Purchased allowance and catalogue display
+add approximate GiB/days alongside exact bytes/seconds. Allowance charts use converted axes and retain raw exact tables, including separate original/effective/bonus and coverage counters. Exact values, unknown and
 unlimited evidence, per-source coverage, projected-result identity and raw
 JSON remain available. Continuation carries the originating request and result
 digest; a detected change requires a fresh report rather than combining pages
@@ -301,7 +301,7 @@ operation, not permission to skip recovery. These changes take effect only
 after this runtime is installed; a predecessor's updater still uses its own
 implementation. The active Settings view refreshes progress using authenticated
 GET requests; interrupted operations require an explicit Continue or recovery
-action. The worker does not depend on the browser remaining open.
+action. The worker does not depend on the browser remaining open. Each detached launch carries its own operation-local attempt identity and action; a superseded or already claimed child cannot execute or acknowledge a newer attempt. Explicit foreground run and rollback remain available through the same operation lock. A predecessor's control tree retains its own launch contract until the transition is verified.
 CLI and PHP-FPM need compatible filesystem ownership, PHP CLI, the existing
 PHP extensions (including curl and zip for release retrieval), and the
 protected installation-local config/.crm-runtime directory.

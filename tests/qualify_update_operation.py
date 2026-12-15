@@ -129,6 +129,60 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     assert command("status")["installed"]["version"]=="v0.1.0"
     discarded=oid
     oid,q=select(first);assert oid!=discarded and staged(q)==oid
+    # Exercise the attempt state machine with deterministic journal records
+    # in this disposable staged operation. The same queue/claim routines
+    # are used by the actual detached launcher further below.
+    def queue(action,expire=False):
+        return invoke("""$lock=growthUpdateLock($root);try{$op=growthUpdateOperation($root);
+            $launch=growthUpdateQueueLaunch($root,$op,$q['action']);
+            if($q['expire']){$op['launched_at']=gmdate('c',time()-11);growthUpdateSaveOperation($root,$op);}
+            echo growthJson(['ok'=>true,'launch'=>$launch]);}finally{fclose($lock);}""",
+            dict(action=action,expire=expire))["launch"]
+    def unchanged_rejection(action,launch):
+        before=(gate/"update.json").read_bytes()
+        result=invoke("""$q['action']==='worker'?
+            growthUpdateRun($root,$configPath,$q['id'],launch:$q['launch']):
+            growthUpdateRollback($root,$configPath,$q['id'],$q['launch']);
+            echo growthJson(['ok'=>true]);""",dict(action=action,id=oid,launch=launch),ok=False)
+        assert result["error"]["code"]=="update_worker_launch_superseded",result
+        assert (gate/"update.json").read_bytes()==before
+        assert not (gate/"activation.pending").exists()
+        assert command("status")["installed"]["verified"]
+        assert (app/"src/api_contract.php").read_bytes()==base["src/api_contract.php"]
+        assert retained==sql("SELECT "+cols+" FROM growth_operation ORDER BY operation_id","durable_fresh")
+    first_launch=queue("worker",expire=True)
+    assert command("status")["operation"]["can_continue"]
+    retry=queue("worker")
+    assert retry!=first_launch and command("status")["operation"]["starting"]
+    unchanged_rejection("worker",first_launch)
+    # Claim the current attempt under the real lock, then model an
+    # interruption before any activation effects. Explicit continuation
+    # is immediately possible; an already claimed attempt cannot replay.
+    invoke("""$lock=growthUpdateLock($root);try{$op=growthUpdateOperation($root);
+        growthUpdateWorkerStarted($root,$op,'worker',$q['launch']);
+        echo growthJson(['ok'=>true]);}finally{fclose($lock);}""",dict(launch=retry))
+    assert state()["worker_launch_id"]==retry
+    assert command("status")["operation"]["can_continue"]
+    unchanged_rejection("worker",retry)
+    delayed=queue("worker",expire=True)
+    recovery=queue("rollback")
+    assert recovery!=delayed and command("status")["operation"]["worker_started_at"] is None
+    unchanged_rejection("worker",delayed)
+    unchanged_rejection("worker",recovery) # correct identity, wrong action
+    # The current recovery attempt alone can finish the unapplied rollback.
+    assert command("rollback",oid,recovery)["operation"]["phase"]=="rolled_back"
+    assert state()["worker_launch_id"]==recovery and state()["launch_action"]=="rollback"
+    assert state()["recovery"]=="discarded_unapplied"
+    assert not (gate/"activation.pending").exists()
+    assert command("status")["installed"]["version"]=="v0.1.0"
+    unchanged_rejection("worker",delayed)
+    oid,q=select(first);assert staged(q)==oid
+    delayed=queue("worker")
+    assert command("rollback",oid)["operation"]["phase"]=="rolled_back"
+    assert state()["launch_id"]!=delayed and state()["worker_launch_id"]==state()["launch_id"]
+    unchanged_rejection("worker",delayed)
+    print("UPDATE_LAUNCH_FENCE_PASS deterministic expired handoff, same-action retry, acknowledged interruption, stale/wrong-action identity, rollback and direct CLI ownership; unchanged journal, runtime and CRM rows",flush=True)
+    oid,q=select(first);assert staged(q)==oid
     # Simulate interruption after a compatible code-only partial replacement.
     # Use the actual private snapshot, journal, and drain; only the partial
     # replacement is fixture-controlled.
@@ -246,6 +300,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
     finally:conf.write_bytes(saved)
     print("UPDATE_TOOL_PATH_PASS absent PATH, custom executable, durable missing tool error, code-only does not require dump",flush=True)
     assert op["id"]==oid and op["cli_verified"]["serving"]["runtime_sha256"]==first[1]["runtime_sha256"]
+    assert op["launch_action"]=="worker" and op["worker_launch_id"]==op["launch_id"]
     assert command("status")["installed"]["version"]=="v0.3.0"
     assert command("status")["installed"]["verified"]
     assert command("run",oid)["operation"]["phase"]=="complete"
@@ -387,6 +442,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         assert request("status","fixture")["ok"]
         op=state();assert op["phase"]=="complete" and op["web_verified"]["transport"]=="owner",op["phase"]
         assert op["database_backup"]==migration_backup
+        assert op["launch_action"]=="worker" and op["worker_launch_id"]==op["launch_id"]
         if browser_used: print("UPDATE_OWNER_BROWSER_PASS actual Chromium HTTPS, responsive pending recovery, new browser session, confirmed serving readback and no duplicate update",flush=True)
     assert command("status")["installed"]["version"]=="v0.5.0"
     assert command("status")["installed"]["verified"]

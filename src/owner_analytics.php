@@ -528,13 +528,35 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null): st
     }
     return $html;
 }
+/** Shared readable presentation for stored catalogue and purchased allowance.
+ * Preserve raw integer bytes/seconds in the exact tables and original response.
+ * Do not round a positive small quantity into a displayed zero. */
+function growthOwnerAnalyticsQuantityUnit(string $metric): ?array {
+    if (!in_array($metric,[...GROWTH_PURCHASE_DIMENSIONS,'stored_volume_bytes','stored_duration_seconds'],true)) return null;
+    return str_ends_with($metric,'_bytes')?['label'=>'GiB','raw'=>'bytes','divisor'=>1073741824]:
+        ['label'=>'days','raw'=>'seconds','divisor'=>86400];
+}
+function growthOwnerAnalyticsQuantityReadable(string $metric,mixed $value): ?string {
+    $unit=growthOwnerAnalyticsQuantityUnit($metric);$n=growthOwnerChartNumber($value);
+    if ($unit===null||$n===null||$n<0) return null;
+    $amount=$n/$unit['divisor'];
+    return ($amount>0&&$amount<0.01?'<0.01':number_format($amount,2,'.',',')).' '.$unit['label'];
+}
+function growthOwnerAnalyticsAllowanceReadable(string $metric,array $unit): ?string {
+    $value=growthOwnerAnalyticsQuantityReadable($metric,growthOwnerAnalyticsFiniteSubtotal($unit));
+    if ($value===null) return null;
+    return $value.(($unit['exact_finite_total']??null)===null?' (partial subtotal)':'');
+}
 function growthOwnerAnalyticsAllowanceCharts(array $byMetric): string {
     $html='';
     foreach ($byMetric as $metric=>$periods) {
+        $unit=growthOwnerAnalyticsQuantityUnit($metric);if ($unit===null) continue;
         $rows=[];
         foreach ($periods as $days=>$values) $rows[]=[$days.' days',[$values['current']??null,$values['previous']??null]];
-        $html.=growthOwnerChartColumns(growthOwnerLabel($metric).' · known finite subtotal',['Current window','Previous window'],$rows,
-            'Separate allowance measure. Exact bytes or seconds; overlapping windows are not additive. Missing quantity is not zero.');
+        $html.=growthOwnerChartColumns(growthOwnerLabel($metric).' · known finite subtotal ('.$unit['label'].')',
+            ['Current window','Previous window'],$rows,
+            'Approximate '.$unit['label'].' axis; exact chart values in '.$unit['raw'].'. Separate allowance measure; overlapping windows are not additive. Missing quantity is not zero.',
+            $unit['divisor'],$unit['raw']);
     }
     return $html===''?'<p class="muted">No comparable finite quantities to chart. Exact allowance evidence is below.</p>':$html;
 }
@@ -553,17 +575,18 @@ function growthOwnerAnalyticsAllowance(array $source,array $route,string $csrf,?
                 '<p class="muted">'.(($w['retained_financial_date_coverage_complete']??null)===true?'Retained financial date coverage complete.':'Retained financial date coverage incomplete or unknown.').' Observed evidence, not complete lifetime sales.</p></section>';
             foreach ((array)($total['units']??[]) as $metric=>$unit) {
                 $u=(array)$unit;$row=['window_days'=>$p['days']??null,'window'=>$side,'start'=>$w['start']??null,'end_exclusive'=>$w['end_exclusive']??null,
-                    'measure'=>$metric,'date_coverage'=>$w['retained_financial_date_coverage_complete']??null]+$u;
+                    'measure'=>$metric,'readable_finite_subtotal'=>growthOwnerAnalyticsAllowanceReadable($metric,$u),
+                    'date_coverage'=>$w['retained_financial_date_coverage_complete']??null]+$u;
                 $rows[]=$row;
                 $unitsByMetric[$metric][$p['days']][$side]=growthOwnerAnalyticsFiniteSubtotal($u);
             }
         }
     }
-    $html='<h3>Purchased allowance</h3><p class="muted">Known recorded original, effective and bonus allowance, not consumed traffic. Windows may overlap; do not add them. Unlimited, unknown and nonapplicable events remain separate from finite values.</p>'.
+    $html='<h3>Purchased allowance</h3><p class="muted">Known recorded original, effective and bonus allowance, not consumed traffic. Windows may overlap; do not add them. Unlimited, unknown and nonapplicable events remain separate from finite values. Readable GiB/days are approximate finite subtotals, not total allowance.</p>'.
         '<div class="allowance-windows">'.$summary.'</div>'.
         growthOwnerAnalyticsAllowanceCharts($unitsByMetric).
-        '<h3>Exact allowance by window</h3>'.growthOwnerAnalyticsRecordTable($rows,['window_days'=>'Days','window'=>'Window','measure'=>'Measure','exact_finite_total'=>'Exact finite total',
-            'finite_total'=>'Known finite subtotal','finite_events'=>'Finite events','unknown_events'=>'Unknown','unlimited_events'=>'Unlimited',
+        '<h3>Exact allowance by window</h3>'.growthOwnerAnalyticsRecordTable($rows,['window_days'=>'Days','window'=>'Window','measure'=>'Measure','readable_finite_subtotal'=>'Readable finite subtotal (~GiB / days)','exact_finite_total'=>'Exact finite total (bytes / seconds)',
+            'finite_total'=>'Known finite subtotal (bytes / seconds)','finite_events'=>'Finite events','unknown_events'=>'Unknown','unlimited_events'=>'Unlimited',
             'nonapplicable_events'=>'Nonapplicable','none_events'=>'None','finite_quantity_unknown_events'=>'Unknown quantity','date_coverage'=>'Date coverage']);
     foreach ((array)($source['periods']??[]) as $period) {
         $p=(array)$period;
@@ -579,10 +602,8 @@ function growthOwnerAnalyticsAllowance(array $source,array $route,string $csrf,?
 function growthOwnerAnalyticsCatalogueUnits(array $rows): array {
     foreach ($rows as &$row) {
         $row=(array)$row;
-        foreach (['stored_duration_seconds'=>86400,'stored_volume_bytes'=>1073741824] as $key=>$divisor) {
-            $n=growthOwnerChartNumber($row[$key]??null);
-            if ($n!==null) $row[$key==='stored_duration_seconds'?'duration_days':'volume_gib']=number_format($n/$divisor,2,'.',',');
-        }
+        foreach (['stored_duration_seconds'=>'duration_days','stored_volume_bytes'=>'volume_gib'] as $key=>$readable)
+            $row[$readable]=growthOwnerAnalyticsQuantityReadable($key,$row[$key]??null);
     }
     unset($row);return $rows;
 }

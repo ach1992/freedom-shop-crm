@@ -250,6 +250,19 @@ class OperationContractTests(unittest.TestCase):
         $verify(growthOwnerAnalyticsMetricProjection('gap_net_pearson',-0.2)===null,'no invalid scalar chart');
         $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>1,'finite_quantity_unknown_events'=>1,'finite_total'=>0])===null,'unknown finite quantity is not zero');
         $verify(growthOwnerAnalyticsFiniteSubtotal(['finite_events'=>2,'finite_quantity_unknown_events'=>1,'finite_total'=>42])===42,'known partial subtotal');
+        $verify(growthOwnerAnalyticsQuantityReadable('purchased_volume_bytes',1610612736)==='1.50 GiB','fractional GiB');
+        $verify(growthOwnerAnalyticsQuantityReadable('effective_duration_seconds',129600)==='1.50 days','fractional days');
+        $verify(growthOwnerAnalyticsQuantityReadable('bonus_volume_bytes',1)==='<0.01 GiB','positive small not rounded to zero');
+        $verify(growthOwnerAnalyticsQuantityReadable('stored_duration_seconds',0)==='0.00 days','known zero');
+        $verify(growthOwnerAnalyticsQuantityReadable('stored_volume_bytes',null)===null,'unknown stored quantity');
+        $verify(growthOwnerAnalyticsAllowanceReadable('purchased_volume_bytes',['finite_events'=>1,'finite_quantity_unknown_events'=>1,'finite_total'=>0])===null,'all finite quantity unknown');
+        $verify(growthOwnerAnalyticsAllowanceReadable('purchased_volume_bytes',['finite_events'=>1,'finite_total'=>3221225472,'unknown_events'=>1,'exact_finite_total'=>null])==='3.00 GiB (partial subtotal)','partial readable subtotal');
+        $verify(growthOwnerAnalyticsAllowanceReadable('effective_volume_bytes',['finite_events'=>0,'finite_total'=>0,'unlimited_events'=>1,'exact_finite_total'=>0])==='0.00 GiB','only finite subtotal; unlimited remains a separate count');
+        $verify(growthOwnerAnalyticsAllowanceReadable('bonus_duration_seconds',['finite_events'=>0,'finite_total'=>0,'nonapplicable_events'=>1,'exact_finite_total'=>0])==='0.00 days','nonapplicable finite subtotal separate');
+        $quantityChart=growthOwnerAnalyticsAllowanceCharts(['purchased_volume_bytes'=>[30=>['current'=>1610612736,'previous'=>null]]]);
+        $verify(str_contains($quantityChart,'(GiB)')&&str_contains($quantityChart,'Current window (bytes)')&&str_contains($quantityChart,'1,610,612,736')&&str_contains($quantityChart,'Unknown / not available'),'converted chart axes exact raw values');
+        $cat=growthOwnerAnalyticsCatalogueUnits([['stored_volume_bytes'=>1610612736,'stored_duration_seconds'=>129600]])[0];
+        $verify($cat['volume_gib']==='1.50 GiB'&&$cat['duration_days']==='1.50 days'&&$cat['stored_volume_bytes']===1610612736,'same conversion, exact catalogue preserved');
         $multi=growthOwnerChartTrend('Two sources','day',[
             ['label'=>'A','points'=>[['2026-01-01',0],['2026-01-02',12],['2026-01-04',5]]],
             ['label'=>'B','points'=>[['2026-01-01',-7],['2026-01-02',null],['2026-01-03',5]]]

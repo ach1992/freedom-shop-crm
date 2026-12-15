@@ -46,7 +46,50 @@ const {chromium}=require(runtime);
     const exact=trend.locator('.analytics-line').first();
     await exact.getByText('Exact trend values',{exact:true}).click();
     assert.doesNotMatch(await exact.locator('.chart-exact-table').innerText(),/123,456/);
+    await page.setViewportSize({width:1440,height:900});
+    for(const [instance,partial] of [['fixture',true],['peer',false]]){
+      await page.goto(base+'?view=analytics&command=purchased_volume');
+      const form=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+      await form.locator('select[name="instance"]').selectOption(instance);
+      await form.getByRole('button',{name:'Run report',exact:true}).click();
+      await page.getByRole('heading',{name:'Exact allowance by window',exact:true}).waitFor();
+      const receipt=JSON.parse(await page.locator('.analytics-results details:has(> summary:text-is("Response JSON")) > pre').textContent());
+      assert.equal(receipt.ok,true);
+      assert.deepEqual(Object.keys(receipt.instances),[instance]);
+      const units=receipt.instances[instance].periods.find(p=>p.days===30).current.total.units;
+      assert.equal(units.purchased_volume_bytes.finite_total,3221225472);
+      assert.equal(units.purchased_volume_bytes.exact_finite_total,partial?null:3221225472);
+      const table=page.locator('.analytics-result .analytics-table').first();
+      const row=metric=>table.getByRole('row').filter({has:page.getByRole('cell',{name:'30',exact:true})})
+        .filter({has:page.getByRole('cell',{name:'current',exact:true})})
+        .filter({has:page.getByRole('cell',{name:metric,exact:true})});
+      const vol=row('Purchased volume bytes');
+      assert.equal(await vol.locator('td').nth(3).innerText(),partial?'3.00 GiB (partial subtotal)':'3.00 GiB');
+      assert.equal(await vol.locator('td').nth(5).innerText(),'3,221,225,472');
+      if(!partial){
+        assert.equal(units.purchased_duration_seconds.exact_finite_total,604800);
+        const duration=row('Purchased duration seconds');
+        assert.equal(await duration.locator('td').nth(3).innerText(),'7.00 days');
+        assert.equal(await duration.locator('td').nth(4).innerText(),'604,800');
+      }
+      assert.match(await row('Effective volume bytes').locator('td').nth(3).innerText(),/Unknown \/ not available/);
+      const allowanceChart=page.locator('.analytics-columns').filter({has:page.getByRole('heading',{name:'Purchased volume bytes · known finite subtotal (GiB)',exact:true})});
+      await allowanceChart.getByText('Exact column values',{exact:true}).click();
+      assert.match(await allowanceChart.locator('.chart-exact-table').innerText(),/3,221,225,472/);
+      await allowanceChart.getByText('Exact column values',{exact:true}).click();
+      for(const width of [1440,320]){
+        await page.setViewportSize({width,height:900});
+        const g=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+        assert.equal(g.width,g.scroll);
+        if(process.env.CRM_BROWSER_EVIDENCE_DIR){
+          await table.scrollIntoViewIfNeeded();
+          await page.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,'allowance-'+instance+'-'+width+'.jpg'),type:'jpeg',quality:70});
+        }
+      }
+      await page.setViewportSize({width:1440,height:900});
+    }
     assert.deepEqual(errors,[]);
+    console.log('OWNER_ALLOWANCE_UNIT_BROWSER_PASS actual partial and known quantities, converted axes and exact tables, independent byte/second values, narrow and desktop');
     console.log('OWNER_VISUAL_CHART_BROWSER_PASS actual multi-source chart, independent values, applied UTC dates, missing observations, narrow and dark layout');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

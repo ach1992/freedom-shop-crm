@@ -94,9 +94,9 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
 /** Same-unit categorical series. Signed values share a visible zero
  * baseline. A missing value is not drawn; all exact cells remain available.
  * Horizontal presentation is retained for long/high-cardinality labels. */
-function growthOwnerChartColumns(string $title,array $labels,array $rows,string $note): string {
+function growthOwnerChartColumns(string $title,array $labels,array $rows,string $note,int $axisDivisor=1,?string $rawUnit=null): string {
     if (!$rows||!$labels||count($labels)>6) return '';
-    $values=[];foreach ($rows as $row) foreach ($row[1] as $v) if (growthOwnerChartNumber($v)!==null) $values[]=$v;
+    $values=[];foreach ($rows as $row) foreach ($row[1] as $v) if (($n=growthOwnerChartNumber($v))!==null) $values[]=$n/$axisDivisor;
     if (!$values) return '';
     [$lo,$hi]=growthOwnerChartScale($values);
     $step=max(76,22*count($labels)+12);$width=max(480,100+$step*count($rows));$plot=$width-110;
@@ -110,7 +110,7 @@ function growthOwnerChartColumns(string $title,array $labels,array $rows,string 
         $mid=92+$step*($i+.5);
         foreach ($labels as $j=>$name) {
             $n=growthOwnerChartNumber($vs[$j]??null);if ($n===null) continue;
-            $x=$mid-$bw*count($labels)/2+$j*$bw;$yy=$y($n);
+            $x=$mid-$bw*count($labels)/2+$j*$bw;$yy=$y($n/$axisDivisor);
             if ($n==0) $html.='<line class="chart-column-zero '.growthOwnerChartSeriesClass($j).'" x1="'.$c($x).'" x2="'.$c($x+$bw-2).'" y1="'.$c($zero).'" y2="'.$c($zero).'"/>';
             else $html.='<rect class="chart-column '.growthOwnerChartSeriesClass($j).'" x="'.$c($x).'" y="'.$c(min($zero,$yy)).'" width="'.$c($bw-2).'" height="'.$c(abs($zero-$yy)).'"/>';
         }
@@ -118,7 +118,7 @@ function growthOwnerChartColumns(string $title,array $labels,array $rows,string 
         $short=strlen((string)$label)>16?'#'.($i+1):$label;
         $html.='<text class="analytics-axis-label" x="'.$c($mid).'" y="178" text-anchor="middle">'.growthOwnerEscape($short).'</text>';
     }
-    return $html.'</svg></div>'.growthOwnerChartTable($labels,array_map(static fn($row,$i)=>[strlen((string)$row[0])>16?'#'.($i+1).' · '.$row[0]:$row[0],$row[1]],array_values($rows),array_keys(array_values($rows))),'Exact column values').'</figure>';
+    return $html.'</svg></div>'.growthOwnerChartTable($rawUnit===null?$labels:array_map(static fn($label)=>$label.' ('.$rawUnit.')',$labels),array_map(static fn($row,$i)=>[strlen((string)$row[0])>16?'#'.($i+1).' · '.$row[0]:$row[0],$row[1]],array_values($rows),array_keys(array_values($rows))),'Exact column values').'</figure>';
 }
 /** Only called with an established disjoint, complete returned partition
  * and additive nonnegative metric. Missing/negative/zero-total => table. */
