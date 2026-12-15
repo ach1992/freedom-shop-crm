@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), path=require('node:path');
-const [runtime,base,query]=process.argv.slice(2);
+const [runtime,base,query,mode]=process.argv.slice(2);
 const {chromium}=require(runtime);
 (async()=>{
   const browser=await chromium.launch({headless:true});
@@ -13,6 +13,58 @@ const {chromium}=require(runtime);
     await page.getByLabel('Password').fill('synthetic-owner-password');
     await page.getByRole('button',{name:'Sign in'}).click();
     await page.getByRole('button',{name:'Load trend',exact:true}).waitFor();
+    if(mode==='small-allowance'){
+      const requested=JSON.parse(query);
+      await page.goto(base+'?view=analytics&command=purchased_volume');
+      const form=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+      await form.locator('select[name="instance"]').selectOption('peer');
+      await form.locator('[name="ws[customer_id]"]').fill(String(requested.customer_id));
+      await form.locator('[name="ws[days][lines]"]').fill(String(requested.days[0]));
+      await form.locator('[name="ws[end_exclusive]"]').fill(String(requested.end_exclusive));
+      await form.getByRole('button',{name:'Run report',exact:true}).click();
+      await page.getByRole('heading',{name:'Exact allowance by window',exact:true}).waitFor();
+      const receipt=JSON.parse(await page.locator('.analytics-results details:has(> summary:text-is("Response JSON")) > pre').textContent());
+      assert.equal(receipt.ok,true);
+      assert.deepEqual(Object.keys(receipt.instances),['peer']);
+      for(const field of ['customer_id','days','end_exclusive'])assert.deepEqual(receipt.query[field],requested[field]);
+      const period=receipt.instances.peer.periods[0];
+      assert.equal(period.current.total.positive_events,1);
+      assert.equal(period.current.total.retained_positive_service_net_toman,100);
+      assert.equal(period.previous.total.positive_events,0);
+      for(const [metric,heading,raw,formatted,unit,labels] of [
+        ['purchased_volume_bytes','Purchased volume bytes',4194304,'4,194,304','GiB',['0','0.00195','0.00391']],
+        ['purchased_duration_seconds','Purchased duration seconds',337,'337','days',['0','0.00195','0.0039']]
+      ]){
+        assert.equal(period.current.total.units[metric].exact_finite_total,raw);
+        assert.equal(period.previous.total.units[metric].exact_finite_total,0);
+        const chart=page.locator('.analytics-columns').filter({has:page.getByRole('heading',{name:heading+' · known finite subtotal ('+unit+')',exact:true})});
+        const axes=chart.locator('svg text.analytics-axis-label[x="84"]');
+        assert.deepEqual(await axes.allTextContents(),labels);
+        assert.equal(await chart.locator('.chart-column').count(),1);
+        assert.equal(await chart.locator('.chart-column').getAttribute('height'),'126.000');
+        assert.equal(await chart.locator('.chart-column-zero').count(),1);
+        await chart.getByText('Exact column values',{exact:true}).click();
+        const rawTable=chart.locator('.chart-exact-table');
+        assert.equal(await rawTable.locator('tbody td').first().innerText(),formatted);
+        assert.equal(await rawTable.locator('tbody td').nth(1).innerText(),'0');
+        await chart.getByText('Exact column values',{exact:true}).click();
+        for(const width of [1440,320]){
+          await page.setViewportSize({width,height:900});
+          const geometry=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+          assert.equal(geometry.width,geometry.scroll);
+          assert.equal(await axes.evaluateAll(nodes=>nodes.every(n=>n.getBBox().x>=0)),true);
+          if(process.env.CRM_BROWSER_EVIDENCE_DIR){
+            fs.mkdirSync(process.env.CRM_BROWSER_EVIDENCE_DIR,{recursive:true,mode:0o700});
+            await chart.scrollIntoViewIfNeeded();
+            await chart.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,'small-'+metric+'-'+width+'.jpg'),type:'jpeg',quality:80});
+          }
+        }
+        await page.setViewportSize({width:1440,height:900});
+      }
+      assert.deepEqual(errors,[]);
+      console.log('OWNER_SMALL_ALLOWANCE_AXIS_BROWSER_PASS exact nonzero ticks, positive geometry, zero previous values, raw table and responsive rendering');
+      return;
+    }
     await page.getByRole('button',{name:'Load trend',exact:true}).click();
     const trend=page.locator('.overview-trend');
     await trend.getByRole('heading',{name:'Retained service net by source (Toman)',exact:true}).waitFor();

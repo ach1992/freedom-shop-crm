@@ -226,7 +226,10 @@ function growthOwnerAnalyticsAxisLabel(float $v): string {
     $unit='';
     foreach (['E'=>1e18,'P'=>1e15,'T'=>1e12,'B'=>1e9,'M'=>1e6,'K'=>1e3] as $name=>$size)
         if ($v>=$size) {$v/=$size;$unit=$name;break;}
-    if ($v<0.001||$v>=1e6) return sprintf('%.3g',$v).$unit;
+    // Zero-anchored chart ticks can be fractional after unit conversion.
+    // Keep significant digits below one, including scientific notation
+    // when needed, instead of rounding a positive tick to zero.
+    if ($v<1||$v>=1e6) return sprintf('%.3h',$v).$unit;
     $precision=$v>=100?0:($v>=10?1:2);
     $text=number_format($v,$precision,'.',',');
     if (str_contains($text,'.')) $text=rtrim(rtrim($text,'0'),'.');

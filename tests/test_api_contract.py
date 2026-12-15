@@ -297,6 +297,55 @@ class OperationContractTests(unittest.TestCase):
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
         self.assertGreaterEqual(result["checks"],36)
 
+    def test_shared_chart_small_axis_ticks(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $checks=0;
+        $verify=static function(bool $ok,string $label)use(&$checks) {
+            if (!$ok) throw new RuntimeException($label);
+            ++$checks;
+        };
+        $axis=static function(string $html): array {
+            preg_match_all('~<text class="analytics-axis-label"[^>]*x="84"[^>]*>([^<]*)</text>~',$html,$m);
+            return $m[1];
+        };
+        // Exercise both raw unit conversions around the former 0.001/0.005
+        // formatting boundaries, including a one-unit observation.
+        $cases=[
+            'purchased_volume_bytes'=>[1,1073741,1073742,4194304,5368709,5368710,10737418,107374182,1610612736],
+            'purchased_duration_seconds'=>[1,86,87,337,431,432,433,864,8640,129600]
+        ];
+        foreach ($cases as $metric=>$values) foreach ($values as $raw) {
+            $chart=growthOwnerAnalyticsAllowanceCharts([$metric=>[30=>['current'=>$raw,'previous'=>0]]]);
+            $labels=$axis($chart);
+            $verify(count($labels)===3&&count(array_unique($labels))===3&&$labels[0]==='0'&&
+                (float)$labels[1]>0&&(float)$labels[2]>(float)$labels[1],$metric.' distinct positive ticks '.$raw);
+            $verify(str_contains($chart,'<td>'.growthOwnerFormatNumber($raw).'</td>')&&
+                substr_count($chart,'class="chart-column ')===1&&str_contains($chart,'height="126.000"'),$metric.' exact raw table and geometry '.$raw);
+        }
+        $volume=growthOwnerAnalyticsAllowanceCharts(['purchased_volume_bytes'=>[30=>['current'=>4194304,'previous'=>0]]]);
+        $verify($axis($volume)===['0','0.00195','0.00391'],'4 MiB converted axis');
+        $duration=growthOwnerAnalyticsAllowanceCharts(['purchased_duration_seconds'=>[30=>['current'=>337,'previous'=>0]]]);
+        $verify($axis($duration)===['0','0.00195','0.0039'],'337 seconds converted axis');
+        foreach (['purchased_volume_bytes'=>1610612736,'purchased_duration_seconds'=>129600] as $metric=>$raw) {
+            $chart=growthOwnerAnalyticsAllowanceCharts([$metric=>[30=>['current'=>$raw,'previous'=>0]]]);
+            $verify($axis($chart)===['0','0.75','1.5'],'ordinary fractional quantity '.$metric);
+        }
+        $zero=growthOwnerChartColumns('Zero',['Current','Previous'],[['A',[0,0]]],'test');
+        $verify($axis($zero)===['0','0.5','1']&&!str_contains($zero,'class="chart-column ')&&
+            substr_count($zero,'class="chart-column-zero ')===2,'known zero remains a zero marker');
+        $signed=['−0.004','0','0.0005','0.005'];
+        $columns=growthOwnerChartColumns('Signed',['Current','Previous'],[['A',[-0.004,0.005]]],'test');
+        $line=growthOwnerChartTrend('Signed','day',[['label'=>'A','points'=>[['2026-01-01',-0.004],['2026-01-02',0.005]]]],'UTC','test');
+        $verify($axis($columns)===$signed&&$axis($line)===$signed,'shared signed column and trend ticks');
+        $verify(str_contains($line,'Exact trend values')&&substr_count($line,'class="analytics-point"')===2,'trend evidence retained');
+        $verify(growthOwnerAnalyticsAxisLabel(1/1073741824)==='9.31e-10'&&
+            growthOwnerAnalyticsAxisLabel(-250000.0)==='−250K'&&growthOwnerAnalyticsAxisLabel(1250000.0)==='1.25M','compact tiny and ordinary signed labels');
+        echo growthJson(['checks'=>$checks]);
+        """
+        result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
+        self.assertEqual(result["checks"],46)
+
     def test_owner_analytics_native_evidence_visible(self):
         php=r"""
         require 'src/owner_web.php';

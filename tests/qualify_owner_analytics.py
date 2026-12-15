@@ -230,6 +230,7 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
         if os.environ.get("CRM_BROWSER_RUNTIME"):
             with owner_browser_bridge(work,env,app) as base:
                 run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,json.dumps(q))
+        qualify_small_allowance_axes(work,env,app,web,cookie,token,api,sql,expanded,end)
         print("OWNER_VISUAL_REPORTS_PASS actual two-source daily observations, exact known net, route shares, paging suppression, grouped time series, comparison and explicit Overview GET",flush=True)
     finally:
         save(cfg)
@@ -240,6 +241,76 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
     # after this isolated seeded qualification.
     assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{keys[0]}'",main).strip()=="0"
     assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{keys[1]}'",peer).strip()=="0"
+
+def qualify_small_allowance_axes(work,env,app,web,cookie,token,api,sql,cfg,end):
+    """Isolate a small, exact-unit retained Native sale in the peer fixture.
+
+    Use Native's real quote/unit builder and the retained checkout/ledger
+    contract. Add the observation only after ordinary visual assertions;
+    never rewrite another retained record to obtain a smaller chart scale.
+    """
+    import os
+    import subprocess
+    from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+    instance="peer"
+    schema=cfg["instances"][instance]["source"]["database"]
+    native=cfg["instances"][instance]["native_root"]
+    uid=1001
+    owner=int(sql(f"SELECT id FROM users WHERE userid={uid}",schema))
+    pid,op,debit=(int(sql(f"SELECT COALESCE(MAX(id),0)+1 FROM {table}",schema))
+                  for table in ("pays","service_operations","wallet_entries"))
+    key="owner-small-allowance-axis"
+    assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{key}'",schema).strip()=="0"
+    quote=subprocess.run(["php","-r",r"""
+        require 'src/Services/Funding.php';
+        $volume=achbotUnitEncode(achbotPlanUnitInput('4 MiB','volume'),'volume');
+        $days=achbotUnitEncode(337,'days');
+        $q=achbotServiceQuoteRequest(['kind'=>'BUY','variant'=>'standard','plan_id'=>7,
+            'price'=>100,'quantity'=>1,'server_id'=>2,'order_id'=>0,'days'=>$days,'volume'=>$volume,'remark'=>'fixture']);
+        if (!achbotQuoteUnitValid($q,$q['volume'],'volume')||!achbotQuoteUnitValid($q,$q['days'],'days'))
+            throw new RuntimeException('fixture exact units');
+        echo achbotServiceJson(['request'=>$q,'target'=>['provider'=>'pasarguard','endpoint'=>str_repeat('a',64),
+            'physical'=>'pg:fixture','panel_id'=>2,'groups'=>[1]]]);
+        """],cwd=native,env=env,text=True,capture_output=True,check=True,timeout=10).stdout
+    assert (json.loads(quote)["request"]["volume"],json.loads(quote)["request"]["days"])==("b:4194304","s:337")
+    literal="CONVERT(UNHEX('"+quote.encode().hex()+"') USING utf8mb4)"
+    stamp=end-3600
+    query=dict(customer_id=uid,days=[1],end_exclusive=end)
+    try:
+        sql(f"""INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+            VALUES({debit},'service_debit','{op}',0,{owner},{uid},-100,1000,900,0,FROM_UNIXTIME({stamp}));
+            INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,debit_entry_id,reserved_count,cancelled_count,created_at,updated_at)
+            VALUES({op},'checkout','{pid}',{owner},{uid},'BUY',{literal},SHA2({literal},256),100,'completed',{debit},1,0,FROM_UNIXTIME({stamp}),NOW(6));
+            INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,request_date,state,checkout_operation_id,agent_count)
+            VALUES({pid},'{key}',{uid},'BUY_SUB',7,2,100,{stamp},'paid_with_wallet',{op},1);""",schema)
+        route=dict(view="analytics",command="purchased_volume")
+        body=web(route,dict(csrf=token,command="purchased_volume",method="GET",web_action="run_request",
+                           instance=instance,query=json.dumps(query)),cookie)[1]
+        got=read_result(body)
+        expected=api("purchased_volume",instance,extra_query={"query":json.dumps(query)})
+        assert got["ok"] and expected["ok"],(got,expected)
+        source=got["instances"][instance]
+        assert source["periods"]==expected["instances"][instance]["periods"]
+        period=source["periods"][0]
+        assert period["days"]==1 and period["current"]["end_exclusive"]==end
+        current=period["current"]["total"]
+        assert current["positive_events"]==1 and current["retained_positive_service_net_toman"]==100,current
+        assert period["previous"]["total"]["positive_events"]==0
+        for metric,raw in (("purchased_volume_bytes",4194304),("purchased_duration_seconds",337)):
+            assert current["units"][metric]["exact_finite_total"]==raw,current["units"][metric]
+            assert period["previous"]["total"]["units"][metric]["exact_finite_total"]==0
+        assert "&lt;0.01 GiB" in body and "&lt;0.01 days" in body
+        assert "4,194,304" in body
+        if os.environ.get("CRM_BROWSER_RUNTIME"):
+            with owner_browser_bridge(work,env,app) as base:
+                run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,json.dumps(query),"small-allowance")
+        print("OWNER_SMALL_ALLOWANCE_AXES_PASS Native exact 4 MiB and 337 seconds, one retained sale, applied window, zero previous period, API and HTML parity",flush=True)
+    finally:
+        sql(f"DELETE FROM pays WHERE id={pid} AND hash_id='{key}'; "
+            f"DELETE FROM service_operations WHERE id={op} AND command_kind='checkout' AND command_ref='{pid}'; "
+            f"DELETE FROM wallet_entries WHERE id={debit} AND source_kind='service_debit' AND source_ref='{op}'",schema)
+    assert sql(f"SELECT COUNT(*) FROM pays WHERE hash_id='{key}'",schema).strip()=="0"
+
 
 def qualify_analytics_exact_filters(work,env,app,api,web,cookie,token,sql):
     """Full authenticated browser round trips and real source-digest drift.
