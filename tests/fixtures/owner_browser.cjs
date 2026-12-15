@@ -51,7 +51,7 @@ const { chromium } = require(modulePath);
     await page.getByRole('heading',{name:'Attempt history'}).waitFor();
     await page.getByRole('link',{name:'Operations Inbox',exact:true}).click();
     await page.getByLabel('Search by title or reference').fill(id);
-    await page.getByLabel('Status').selectOption('crm_committed');
+    await page.getByLabel('Status',{exact:true}).selectOption('crm_committed');
     await page.getByRole('button',{name:'Filter'}).click();
     await page.getByRole('table').waitFor();
     assert.equal(await page.locator('tbody tr').count(),1);
@@ -60,7 +60,7 @@ const { chromium } = require(modulePath);
     await page.getByRole('link',{name:'Open',exact:true}).click();
     await page.getByRole('link',{name:'Back to records'}).click();
     assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
-    assert.equal(await page.getByLabel('Status').inputValue(),'crm_committed');
+    assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'crm_committed');
     const navLink = async name => {
       const link=page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name,exact:true});
       if (!await link.isVisible()) await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
