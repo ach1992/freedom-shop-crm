@@ -50,6 +50,9 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
     pay(5,115,100,state="paid")
     # 6 unknown registration, 7 invalid event date, 8 staff/agent.
     pay(6,20,100);pay(7,100,200,literal=0);pay(8,100,100)
+    # A future BUY cannot become a valid first buy or enter follow-up value.
+    # This owner already requires history review for the invalid zero date.
+    pay(7,-10,75,suffix="future")
     # 9 recent signup and a buy; never in mature 7/30/90 denominator.
     pay(9,1,100)
     # 10 pre-registration known sale; 11 valid buyer, second event at
@@ -72,7 +75,9 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
     # owner, one ordinary renewal, a partially refunded native automatic
     # renewal for another owner, a fully refunded one, and an add-on.
     # Use one known timestamp; staff/unknown registration owners keep the
-    # original eligible cohort oracles unchanged.
+    # original eligible cohort oracles unchanged. The third automatic
+    # renewal belongs to the mature buyer at +8d from first BUY, exercising
+    # combined legacy/native value in the same partition and horizon.
     for age,amount,kind,suffix,marker in (
         (1,200,"RENEW_ACCOUNT","legacy-auto-a","autoRenew_with_wallet"),
         (1,150,"RENEW_ACCOUNT","legacy-auto-b","automatic_renewal"),
@@ -82,7 +87,7 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
         pay(8,age,amount,kind,suffix=suffix)
         sql(f"UPDATE pays SET description='{marker}' WHERE hash_id='p6-8-{age}-{kind}{suffix}'",db)
     renew_quote="""'{"request":{"kind":"RENEW","plan_id":7,"price":400,"quantity":1,"server_id":2,"order_id":1}}'"""
-    for op,i,refund in ((9321,6,100),(9322,8,400)):
+    for op,i,refund,age in ((9321,6,100,1),(9322,8,400,1),(9323,1,100,490)):
         uid=ids[i-1]
         owner=int(sql(f"SELECT id FROM users WHERE userid={uid}",db))
         debit,credit=op+100,op+200
@@ -90,7 +95,7 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
             f" VALUES({debit},'service_debit','{op}',0,{owner},{uid},-400,1000,600,0,NOW(6)),"
             f"({credit},'service_refund','{op}',0,{owner},{uid},{refund},600,{600+refund},9001,NOW(6))",db)
         sql("INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,debit_entry_id,refund_entry_id,created_at,updated_at,resolution_kind,resolved_by,resolved_at)"
-            f" VALUES({op},'automatic_renewal','fixture-auto-{op}',{owner},{uid},'RENEW',{renew_quote},SHA2({renew_quote},256),400,'completed',{debit},{credit},FROM_UNIXTIME({now-86400}),NOW(6),'refunded',9001,NOW(6))",db)
+            f" VALUES({op},'automatic_renewal','fixture-auto-{op}',{owner},{uid},'RENEW',{renew_quote},SHA2({renew_quote},256),400,'completed',{debit},{credit},FROM_UNIXTIME({now-age*86400}),NOW(6),'refunded',9001,NOW(6))",db)
     # Service-stage native CHECK uses a PAD SPACE collation. Exercise the
     # accepted noncanonical trailing-space variants, not a relaxed schema.
     owner8=int(sql(f"SELECT id FROM users WHERE userid={ids[7]}",db))
@@ -152,8 +157,8 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
     assert sumwindows(signup,30,fields)==dict(zip(fields,[9,4,5,5,1,4])),signup
     assert sumwindows(signup,90,fields)==dict(zip(fields,[9,4,5,5,1,4])),signup
     repeat=d["first_buy_cohorts"];fields2=["mature_buyers","observed_repeat_subscription","retained_positive_service_net_toman"]
-    assert sumwindows(repeat,30,fields2)==dict(zip(fields2,[4,1,690])),repeat
-    assert sumwindows(repeat,90,fields2)==dict(zip(fields2,[4,1,740])),repeat
+    assert sumwindows(repeat,30,fields2)==dict(zip(fields2,[4,1,990])),repeat
+    assert sumwindows(repeat,90,fields2)==dict(zip(fields2,[4,1,1040])),repeat
     recent=[r for r in signup if any(w["mature_eligible"]==0 for w in r["windows"])]
     assert recent and all(w["observed_positive_buy_rate"] is None for r in recent for w in r["windows"] if not w["mature_eligible"])
     sales=d["monthly_sales"]
@@ -163,25 +168,28 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
         (1,498,"buy",100),(1,490,"renew",200),(1,485,"volume",30),(1,468,"renew",50),
         (1,408,"renew",60),(1,375,"time",70),(1,318,"renew",80),(1,133,"buy",90),
         (2,112,"buy",120),(4,115,"renew",90),(4,110,"buy",100),(5,115,"buy",100),(6,20,"buy",100),
-        (7,None,"buy",200),(8,100,"buy",100),(9,1,"buy",100),(10,125,"buy",80),
+        (7,None,"buy",200),(7,-10,"buy",75),(8,100,"buy",100),(9,1,"buy",100),(10,125,"buy",80),
         (11,115,"buy",100),(11,115,"renew",40),(8,1,"auto",200),(8,1,"auto",150),
-        (8,1,"renew",300),(6,1,"auto",300),(8,1,"time",70)]
+        (8,1,"renew",300),(6,1,"auto",300),(8,1,"time",70),(1,490,"auto",300)]
     expected={}
     for i,age,route,amount in known:
-        period="unknown_date" if age is None else datetime.fromtimestamp(now-age*86400,timezone.utc).strftime("%Y-%m")
+        period="unknown_date" if age is None else "future_date" if age<0 else datetime.fromtimestamp(now-age*86400,timezone.utc).strftime("%Y-%m")
         row=expected.setdefault((period,route),[0,set(),0])
         row[0]+=1;row[1].add(i);row[2]+=amount
     assert {(x["period"],x["route"]):(x["operations"],x["distinct_owner_ids"],x["retained_positive_net"]) for x in sales}=={
         k:(n,len(owners),amount) for k,(n,owners,amount) in expected.items()},sales
-    assert sum(x["operations"] for x in sales)==24 and sum(x["retained_positive_net"] for x in sales)==2830,sales
+    assert sum(x["operations"] for x in sales)==26 and sum(x["retained_positive_net"] for x in sales)==3205,sales
     month=datetime.fromtimestamp(now-86400,timezone.utc).strftime("%Y-%m")
     assert expected[(month,"auto")]==[3,{6,8},650]
     stages=d["service_operation_stages"]
-    assert sum(x["operations"] for x in stages)==6,stages
+    assert sum(x["operations"] for x in stages)==7,stages
     pending=next(x for x in stages if x["stage"]=="awaiting_funds")
     assert pending["failure_code_present"]==1 and pending["age_band"]=="31+" and pending["debit_reference_rows"]==0
-    auto=next(x for x in stages if x["origin"]=="automatic_renewal")
-    assert auto["stage"]=="completed" and auto["operations"]==auto["current_owner_matches"]==auto["debit_reference_rows"]==auto["refund_reference_rows"]==2
+    auto={x["age_band"]:x for x in stages if x["origin"]=="automatic_renewal"}
+    assert set(auto)=={"0-2","31+"},auto
+    for age,n in (("0-2",2),("31+",1)):
+        row=auto[age]
+        assert row["stage"]=="completed" and row["operations"]==row["current_owner_matches"]==row["debit_reference_rows"]==row["refund_reference_rows"]==n,row
     unknown=next(x for x in stages if x["stage"]=="other")
     assert unknown["origin"]=="checkout" and unknown["kind"]=="ADD_TIME" and unknown["age_band"]=="0-2"
     assert unknown["operations"]==unknown["current_owner_matches"]==2 and unknown["debit_reference_rows"]==unknown["refund_reference_rows"]==unknown["failure_code_present"]==0
@@ -201,7 +209,7 @@ def qualify_intelligence(cfg, call, sql, cli, env, native, source_tables, *, api
     for key in ("data_quality","monthly_sales","service_operation_stages","payment_attempt_stages"):
         assert extended[key]==d[key],key
     assert all([w["days"] for w in r["windows"]]==horizons for name in ("registration_cohorts","first_buy_cohorts") for r in extended[name])
-    for day,expected in ((123,[1,1,440]),(180,[1,1,510]),(365,[1,1,590]),(366,[1,1,680]),(106751991167300,[0,0,0])):
+    for day,expected in ((123,[1,1,740]),(180,[1,1,810]),(365,[1,1,890]),(366,[1,1,980]),(106751991167300,[0,0,0])):
         assert sumwindows(extended["first_buy_cohorts"],day,fields2)==dict(zip(fields2,expected)),(day,extended["first_buy_cohorts"])
     assert sumwindows(extended["registration_cohorts"],365,fields)==dict(zip(fields,[1,0,1,1,0,1]))
     assert sumwindows(extended["first_buy_cohorts"],90,fields2)==sumwindows(repeat,90,fields2)

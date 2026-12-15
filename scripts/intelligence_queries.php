@@ -11,8 +11,12 @@ function growthIntelligenceQueries(string $events,array $uncertain,int $now,arra
     $purpose=growthOperationalInvoiceRouteSql();
     $age=static fn(string $ts)=>"CASE WHEN $ts IS NULL OR $ts<=0 OR $ts>$now THEN 'unknown' WHEN $ts>$now-3*86400 THEN '0-2' WHEN $ts>$now-8*86400 THEN '3-7' WHEN $ts>$now-31*86400 THEN '8-30' ELSE '31+' END";
     $uncertainSql=implode("\nUNION ALL\n",$uncertain);
-    $valueSums=implode(",\n ",array_map(static fn($d)=>"SUM(IF(e.ts-s.first_buy<".($d*86400).",e.amount,0)) value$d",$repeatDays));
-    $valueColumns=implode(', ',array_map(static fn($d)=>"COALESCE(f.value$d,0) value$d",$repeatDays));
+    // Annotate each retained event with the first valid BUY of its owner.
+    // MariaDB can otherwise materialize the same events CTE three times
+    // for sales and buy_follow. Keep the original half-open value windows,
+    // including same-time events, without subtracting invalid/earlier dates.
+    $valueSums=implode(",\n ",array_map(static fn($d)=>"SUM(CASE WHEN ts>=first_buy AND ts<=$now THEN IF(ts-first_buy<".($d*86400).",amount,0) ELSE 0 END) value$d",$repeatDays));
+    $valueColumns=implode(', ',array_map(static fn($d)=>"COALESCE(s.value$d,0) value$d",$repeatDays));
     $journey=<<<SQL
 WITH events AS ($events),
 uncertain_sales AS ($uncertainSql),
@@ -21,11 +25,18 @@ account_base AS (
  CASE WHEN date REGEXP '^[1-9][0-9]*$' AND CAST(date AS UNSIGNED)<=$now THEN CAST(date AS UNSIGNED) ELSE 0 END registered
  FROM users
 ),
+sale_rows AS (
+ SELECT uid,ts,route,amount,
+ MIN(IF(route='buy' AND ts>0 AND ts<=$now,ts,NULL)) OVER (PARTITION BY uid) first_buy
+ FROM events WHERE route<>'other'
+),
 sales AS (
  SELECT uid,MIN(IF(ts>0 AND ts<=$now,ts,NULL)) first_service,
- MIN(IF(route='buy' AND ts>0 AND ts<=$now,ts,NULL)) first_buy,
- SUM(ts IS NULL OR ts<=0 OR ts>$now) invalid_dates
- FROM events WHERE route<>'other' GROUP BY uid
+ MAX(first_buy) first_buy,
+ SUM(ts IS NULL OR ts<=0 OR ts>$now) invalid_dates,
+ MIN(IF(route IN ('buy','renew','auto') AND ts>first_buy AND ts<=$now,ts,NULL)) next_sub,
+ $valueSums
+ FROM sale_rows GROUP BY uid
 ),
 uncertain_by_user AS (
  SELECT uid,COUNT(*) n FROM uncertain_sales GROUP BY uid
@@ -40,21 +51,14 @@ buy_admissions AS (
  JOIN service_operations o ON o.userid=b.uid AND o.user_row_id=b.id
  WHERE b.registered>0 AND o.command_kind='checkout' AND o.kind='BUY' AND o.price_toman>0
  AND FLOOR(UNIX_TIMESTAMP(o.created_at)) BETWEEN b.registered AND $now GROUP BY b.uid
-),
-buy_follow AS (
- SELECT s.uid,MIN(IF(e.route IN ('buy','renew','auto') AND e.ts>s.first_buy,e.ts,NULL)) next_sub,
- $valueSums
- FROM sales s JOIN events e ON e.uid=s.uid
- WHERE s.first_buy IS NOT NULL AND e.route<>'other' AND e.ts>=s.first_buy AND e.ts<=$now
- GROUP BY s.uid
 )
 SELECT b.staff,b.registered,COALESCE(s.first_service,0) first_service,COALESCE(s.first_buy,0) first_buy,
  COALESCE(s.invalid_dates,0) invalid_dates,COALESCE(u.n,0) unknown_sales,
  COALESCE(r.first_request,0) first_request,COALESCE(a.first_admission,0) first_admission,
- COALESCE(f.next_sub,0) next_sub,$valueColumns
+ COALESCE(s.next_sub,0) next_sub,$valueColumns
 FROM account_base b LEFT JOIN sales s ON s.uid=b.uid LEFT JOIN uncertain_by_user u ON u.uid=b.uid
  LEFT JOIN buy_requests r ON r.uid=b.uid
- LEFT JOIN buy_admissions a ON a.uid=b.uid LEFT JOIN buy_follow f ON f.uid=b.uid
+ LEFT JOIN buy_admissions a ON a.uid=b.uid
 SQL;
     // Use arithmetic UTC conversion rather than the session time zone.
     // Keep invalid/future timestamps separate from dated trends.
