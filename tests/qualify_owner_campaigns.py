@@ -124,7 +124,11 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     observed=read_result(form)
     expected=api("audience_preview","fixture",extra_query={"query":json.dumps(dict(selection=handle,purpose="marketing"))})
     assert observed["ok"] and expected["ok"]
-    assert observed["scope"]==expected["scope"]
+    # Sequential read-only snapshots may cross a wall-clock second.
+    # Compare every semantic scope field, and check cutoff separately.
+    left,right=observed["scope"],expected["scope"]
+    assert 0 < left["as_of"] <= right["as_of"],(left["as_of"],right["as_of"])
+    assert {k:v for k,v in left.items() if k!="as_of"}=={k:v for k,v in right.items() if k!="as_of"},(left,right)
     assert observed["selection"]["membership_sha256"]==handle["membership_sha256"]
     print("OWNER_QUOTE_SELECTION_PRESENTATION_PASS exact group columns and read-only source-bound selection import and execution",flush=True)
     for command,heading in (("measurements","Registered measurements"),("outcomes","Fixed-arm comparison"),
