@@ -79,7 +79,13 @@ const label={
         }
         assert.equal(c.observed_difference_pp??o.incremental_rate_pp??null,expected.delta);
         if(expected.delta===null)assert.match(await cells.nth(3).innerText(),/Unknown|Not available/);
-        else assert.equal(Number((await cells.nth(3).innerText()).replaceAll(',','')),expected.delta);
+        else {
+          const delta=cells.nth(3).locator('span[title]');
+          assert.equal(JSON.parse(await delta.getAttribute('title')),expected.delta);
+          const shown=await delta.innerText();
+          assert.match(shown,/^[+-]\d+\.\d{2} pp$/);
+          assert.ok(Math.abs(Number(shown.slice(0,-3))-expected.delta)<=0.0050000001,shown);
+        }
         assert.deepEqual(c.warnings||[],expected.warnings);
         if(expected.error)assert.match(await cells.last().innerText(),/Report error/);
       }
