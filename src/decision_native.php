@@ -89,7 +89,11 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
         }
         if (!growthPurchaseInside($ts,$win)) continue;
         $period=&$s[$key];
-        if (!isset($period['group'])) $period['group']=growthPurchaseEmptyGroup(['purchased_volume_bytes']);
+        // The account-local window consumes only financial totals,
+        // legacy provenance and purchased volume. The portfolio accumulator
+        // retains all dimensions, quantities and distinct-account evidence.
+        if (!isset($period['group'])) $period['group']=growthPurchaseEmptyGroup(
+            ['purchased_volume_bytes'],['positive_events','net_toman'])+['legacy_uid_only_events'=>0];
         growthPurchaseAddFact($period['group'],$f,$uid);
         if ($sub) {
             $period['subscriptions']=growthAdd($period['subscriptions']??0,1);
@@ -196,12 +200,18 @@ function growthDecisionProfileVisit(mysqli $db,string $query,?int $id,?array $id
     // IDs are internal validated integer row IDs selected in this same
     // snapshot; no user-controlled SQL expressions or arbitrary paths.
     if ($id===0||($ids!==null&&!$ids)) return;
-    $where=$ids===null?'':'WHERE u.id IN ('.implode(',',array_keys(growthPlanningIds($ids))).')';
-    $query=str_replace(['/*CUSTOMER_WHERE*/','/*CUSTOMER_ORDER*/'],[$where,'u.id'],$query);
+    if ($ids!==null) {
+        $scope='customer_scope AS (SELECT id,userid uid FROM users WHERE id=?)';
+        if ($id!==null||substr_count($query,$scope)!==1)
+            throw new RuntimeException('decision_page_query_contract_mismatch');
+        $query=str_replace($scope,'customer_scope AS (SELECT id,userid uid FROM users WHERE id IN ('.
+            implode(',',array_keys(growthPlanningIds($ids))).'))',$query);
+    }
+    $query=str_replace(['/*CUSTOMER_WHERE*/','/*CUSTOMER_ORDER*/'],['','u.id'],$query);
     growthPurchaseVisit($db,$query,$id,$visit);
 }
 function growthDecisionProfileReport(mysqli $db,string $query,array $states,array $w,array $options,array $policy,
-    ?int $id,int $cutoff,array $inventory): array {
+    ?int $id,int $cutoff,array $inventory,?string $pageQuery=null): array {
     $aux=growthDecisionAuxiliary($db,$id);$ranked=[];$comparison=null;$matched=0;$selected=['ids'=>[],'unknown'=>0];$seen=0;$back=growthDecisionBacktestInitial($w);
     $totals=['current_accounts'=>0,'locally_valid_accounts'=>0,'known_paid_history_accounts'=>0,'known_native_paid_history_accounts'=>0,'legacy_proxy_paid_history_accounts'=>0,
         'paid_without_valid_local_order_accounts'=>0,'history_review_accounts'=>0,
@@ -228,7 +238,7 @@ function growthDecisionProfileReport(mysqli $db,string $query,array $states,arra
         $totals['current_financial_review_accounts']+=(int)!$c['financial_coverage_complete'];
         growthDecisionBacktestAdd($back,$p,$states[$cid]??[]);
         foreach ($h['signals'] as $k) ++$counts[$k];
-        if (!growthDecisionMatches($h,$options['filters'],$cutoff)||($options['signals']!==null&&!array_intersect($h['signals'],$options['signals']))) return;
+        if (($options['filters']&&!growthDecisionMatches($h,$options['filters'],$cutoff))||($options['signals']!==null&&!array_intersect($h['signals'],$options['signals']))) return;
         ++$matched;
         if ($options['collect_selection']??false) {
             if ($p['customer_id']===null) ++$selected['unknown'];
@@ -243,7 +253,7 @@ function growthDecisionProfileReport(mysqli $db,string $query,array $states,arra
     if (($id===null&&$seen!==$inventory['users'])||($id!==null&&$seen>1)) throw new RuntimeException('decision_inventory_mismatch');
     sort($ranked,SORT_REGULAR);
     $ids=array_column(array_slice($ranked,$options['offset'],$options['limit']),5);$byId=[];$pageSet=array_fill_keys($ids,true);
-    if ($options['view']!=='summary') growthDecisionProfileVisit($db,$query,$id,$id===null?$ids:null,function(array $r) use (&$byId,$pageSet,$make,$options,$cutoff) {
+    if ($options['view']!=='summary'&&$ids) growthDecisionProfileVisit($db,$pageQuery??$query,$id,$id===null?$ids:null,function(array $r) use (&$byId,$pageSet,$make,$options,$cutoff) {
         $h=$make($r);$cid=growthUInt($r['customer_id']);
         if (!isset($pageSet[$cid])) return;
         if ($options['terms']!==null) $h['offer_comparison']=growthDecisionCompare($h,$options['terms'],$cutoff);

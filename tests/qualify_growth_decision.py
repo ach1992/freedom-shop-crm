@@ -185,3 +185,59 @@ def qualify_decision_remediation(decision, row, get, query, detail, user, pay, o
     assert "referral_reward_review" in b["signals"]
     assert b["acquisition_attribution"] is None and not b["launch_authorized"]
     print("PASS P11 reviewer remediation: recreated owner and legacy attribution, scoped historical uncertainty and backtest, qualified ranking/filters, first-buy/friction, native referral identity provenance",flush=True)
+
+def qualify_decision_page_parity(decision, collect, now, subjects):
+    """Scope expensive page reads before aggregation without changing the
+    global ranking, coverage, exact customer profiles or selection membership."""
+    q=dict(days=30,end_exclusive=now+1,priority=["evidence_review","support_review","winback_review"])
+    max_int=2**63-1
+    full=decision(q|dict(limit=max_int))
+    ranked=full["decision"];rows=ranked["page"]["rows"];n=len(rows)
+    assert n==ranked["matched"]==full["inventory"]["users"] and n>5,ranked
+    assert ranked["page"]["returned"]==n and ranked["page"]["next_offset"] is None
+    stable=("population","signal_counts","backtest","matched","auxiliary_evidence","rank_basis","limitations")
+    def check_common(actual,expected):
+        for k in stable:assert actual[k]==expected[k],k
+    # Internal row identity is not the public UID, and deterministic tie
+    # ordering must survive both ordinary and deep pages.
+    keys=[(r["rank"],-r["periods"]["current"]["retained_positive_service_net_toman"],
+           -r["periods"]["previous"]["retained_positive_service_net_toman"],
+           -r["observed_customer_value_toman"],r["customer_id"] if r["customer_id"] is not None else max_int) for r in rows]
+    assert keys==sorted(keys),keys
+    assert len({r["customer_id"] for r in rows if r["customer_id"] is not None})==sum(r["customer_id"] is not None for r in rows)
+    for offset,limit in ((0,2),(n//2,3),(n-1,2),(n,2),(max_int,2),(1,max_int)):
+        page=decision(q|dict(offset=offset,limit=limit))["decision"]
+        check_common(page,ranked)
+        expected=rows[offset:offset+limit]
+        assert page["page"]==dict(offset=offset,limit=limit,returned=len(expected),
+            next_offset=offset+len(expected) if offset+len(expected)<n else None,rows=expected), (offset,limit)
+    summary=decision(q|dict(view="summary"))
+    check_common(summary["decision"],ranked)
+    assert summary["decision"]["page"] is None
+    for field in ("native","schema","source_id"):
+        assert summary["source"][field]==full["source"][field],field
+    by_uid={r["customer_id"]:r for r in rows if r["customer_id"] is not None}
+    # Independently scoped exact reports on current native owners, recreated
+    # owners, undated/unknown evidence, referrals and support/active orders.
+    for uid in subjects:
+        exact=decision(q|dict(customer_id=uid))["decision"]
+        assert exact["page"]["rows"]==[by_uid[uid]],uid
+    filtered_query=q|dict(filters={"history_review":True},signals=["evidence_review"])
+    expected=[r for r in rows if r["retained_history_review"] and "evidence_review" in r["signals"]]
+    assert expected
+    filtered=decision(filtered_query|dict(limit=max_int))["decision"]
+    assert filtered["page"]["rows"]==expected and filtered["matched"]==len(expected)
+    check_common(decision(filtered_query|dict(view="summary"))["decision"],filtered)
+    empty=decision(q|dict(signals=[]))["decision"]
+    assert empty["matched"]==0 and empty["page"]["rows"]==[] and empty["page"]["next_offset"] is None
+    # The real selection owner always collects the entire matched set using
+    # summary mode, not a ranked page. Re-resolve the exact returned handle.
+    for recipe,want in ((q,rows),(filtered_query,expected)):
+        selected=collect(recipe)
+        ids=sorted(r["customer_id"] for r in want if r["customer_id"] is not None)
+        unknown=len(want)-len(ids)
+        assert selected["ids"]==ids and selected["summary"]["customer_count"]==len(ids)
+        assert selected["summary"]["unknown_identity_count"]==unknown
+        assert selected["handle"]["selection"]==dict(kind="decision_intelligence",query=recipe)
+        assert selected["summary"]["membership_sha256"]==selected["handle"]["membership_sha256"]
+    print("DECISION_SCOPED_PAGE_PARITY_PASS full ranking, exact profile rows, deep/empty/large pages, summary, filters, source and selection membership",flush=True)
