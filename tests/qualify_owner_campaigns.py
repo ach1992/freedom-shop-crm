@@ -167,4 +167,143 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
         assert "Campaign: existing-pilot</li>" in body
         if command!="measurements": assert "Days: 1</li>" in body
         assert r["campaigns"][0]["measurement_status"]==("registered" if command=="measurements" else "reported"),(command,r)
-    print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, scoped return, actual fixed-arm and journey evidence",flush=True)
+    combined,body=read("experiment_review",days="1",campaign="existing-pilot",query='{"view":"learning"}')
+    assert combined["view"]=="learning" and combined["campaigns"][0]["campaign_id"]=="existing-pilot"
+    assert "Campaign: existing-pilot</li>" in body and "Days: 1</li>" in body and "View: learning</li>" in body
+    expected=api("experiment_review","fixture",extra_query={"days":"1","campaign":"existing-pilot","query":'{"view":"learning"}'})
+    assert combined["campaigns"][0]["primary"]==expected["campaigns"][0]["primary"]
+    print("OWNER_CAMPAIGN_VIEWS_PASS eight Native libraries, nine details, four reports, combined transport/query scope, scoped return, actual fixed-arm and journey evidence",flush=True)
+
+
+def qualify_campaign_comparisons(work,env,app,cfg,api,source_digest,peer_digest):
+    """Actual independent Native observations and browser presentation.
+
+    Add only test-owned CRM bindings after ordinary qualification. Deliberate
+    overlap is between campaigns, never within an immutable assignment.
+    """
+    import copy
+    import os
+    import time
+    from qualify_growth_api import configure_principal
+    from qualify_owner_browser import owner_browser_bridge,run_browser_fixture
+    runtime=os.environ.get("CRM_BROWSER_RUNTIME")
+    if not runtime:
+        return
+    config=app/"config/config.json"
+    original=config.read_bytes()
+    expanded=copy.deepcopy(cfg)
+    expanded["owner_web"]["instances"]["peer"]={}
+    token="synthetic-owner-comparison-read"
+    configure_principal(expanded,token,"comparison-fixture-reader",("read",),{"fixture":{},"peer":{}})
+    cases=[
+        dict(campaign_id="owner-comparison-overlap",instance="fixture",treatment=[1001],control=[1003]),
+        dict(campaign_id="owner-comparison-peer",instance="peer",treatment=[1001],control=[]),
+        dict(campaign_id="owner-comparison-unregistered",instance="fixture",treatment=[1001,1002],control=[1003]),
+        dict(campaign_id="owner-comparison-broken",instance="peer",treatment=[1001],control=[9001]),
+    ]
+    now=int(time.time())
+    measures=[]
+    for i,r in enumerate(cases):
+        if i==2:
+            continue
+        m=dict(campaign_id=r["campaign_id"],instance=r["instance"],db=cfg["instances"][r["instance"]]["source"]["database"],
+               start=now-(5+i)*86400,admission_days=1+i,primary_endpoint="unique_positive_completed_buy" if i==0 else "unique_positive_completed_buy_or_renew",
+               scope_server_ids=[2] if i==0 else None,binding="unbound")
+        if i==3:
+            m.update(binding="manual",rule_id=987654321,broadcast_id=987654321)
+        measures.append(m)
+    php=r"""require $argv[1].'/src/measurements.php';require_once $argv[1].'/src/planning.php';
+    $c=json_decode(file_get_contents($argv[1].'/config/config.json'),true,512,JSON_THROW_ON_ERROR);
+    $d=json_decode(stream_get_contents(STDIN),false,512,JSON_THROW_ON_ERROR);
+    $db=growthConnect($c['analytics']);$db->begin_transaction();
+    try {
+        growthOne($db,'SELECT id FROM growth_planning_state WHERE id=1 FOR UPDATE');
+        if ($d->action==='seed') {
+            growthValidatePlanningPolicy($c,(object)['format_version'=>1,'reservations'=>$d->cases]);
+            foreach ($d->cases as $r) {
+                if (growthReservationRecord($db,$r->campaign_id)!==null) throw new RuntimeException('comparison_fixture_collision');
+                growthReservationWriteLocked($db,$r);
+            }
+            $models=growthMeasurementImportModels($c,(object)['format_version'=>1,'measurements'=>$d->measures]);
+            growthMeasurementImportCheck($db,$models);
+            foreach ($models as $m) growthMeasurementWriteLocked($db,$m);
+        } else {
+            foreach ($d->cases as $r) {
+                $old=growthReservationRecord($db,$r->campaign_id);
+                if ($old===null||$old['instance']!==$r->instance||$old['arms']!==['treatment'=>$r->treatment,'control'=>$r->control])
+                    throw new RuntimeException('comparison_fixture_identity_changed');
+                $key=hash('sha256',$r->campaign_id);
+                foreach (['growth_campaign_measurement','growth_campaign_arm','growth_campaign_reservation'] as $table)
+                    growthPlanningExecute($db,'DELETE FROM '.$table.' WHERE campaign_key=?','s',[$key]);
+            }
+        }
+        if (!$db->commit()) throw new RuntimeException('comparison_fixture_commit');
+    } catch(Throwable $e) {$db->rollback();throw $e;} finally {$db->close();}"""
+    def registry(action):
+        subprocess.run(["php","-r",php,str(app)],input=json.dumps(dict(action=action,cases=cases,measures=measures)),
+                       env=env,text=True,capture_output=True,check=True,timeout=20)
+    def read(command="experiment_review",instance=None,days="3",learning=True):
+        params={"days":days}
+        if learning and command=="experiment_review":
+            params["query"]=json.dumps({"view":"learning"})
+        return api(command,instance,auth=token,extra_query=params)
+    def project(row):
+        o=row.get("outcome") or {}
+        m=row.get("measurement") or row.get("context") or {}
+        c=row.get("comparison") or row.get("primary") or {}
+        endpoint=o.get("primary_endpoint") or c.get("primary_endpoint") or m.get("primary_endpoint")
+        field={"unique_positive_completed_buy":"unique_positive_buy","unique_positive_completed_buy_or_renew":"unique_positive_completed"}.get(endpoint)
+        arms=c.get("arms") or o.get("arms") or {}
+        return dict(campaign=row["campaign_id"],instance=row["instance"],endpoint=endpoint,
+                    start=o.get("start",m.get("start")),days=o.get("window_days",row.get("observation_days")),
+                    admission=m.get("admission_days"),status=row["measurement_status"],
+                    arms={arm:dict(assigned=(arms.get(arm) or {}).get("assigned",row["assigned"].get(arm)),
+                                   observed=(arms.get(arm) or {}).get("observed_primary",(arms.get(arm) or {}).get(field)),
+                                   rate=(arms.get(arm) or {}).get("rate")) for arm in ("treatment","control")},
+                    delta=c.get("observed_difference_pp",o.get("incremental_rate_pp")),
+                    error=any(row.get(k) is not None for k in ("error","comparison_error","journey_error","long_value_error")),
+                    warnings=c.get("warnings",[]))
+    before=source_digest(),peer_digest()
+    seeded=False
+    try:
+        config.write_text(json.dumps(expanded))
+        empty=read(instance="peer")
+        if empty["ok"] and not empty["campaigns"]:
+            with owner_browser_bridge(work,env,app) as base:
+                run_browser_fixture(runtime,"owner_campaign_comparison_browser.cjs",base,json.dumps(dict(mode="empty",instance="peer",days="3")))
+        registry("seed")
+        seeded=True
+        for command,learning in (("experiment_review",True),("experiment_review",False),("outcomes",False),("campaign_journey",False)):
+            observed=read(command=command,learning=learning)
+            assert not observed["complete"],observed
+            by_id={r["campaign_id"]:r for r in observed["campaigns"]}
+            for case in cases:
+                row=by_id[case["campaign_id"]]
+                assert row["instance"]==case["instance"] and row["assigned"]=={a:len(case[a]) for a in ("treatment","control")},row
+            assert by_id[cases[0]["campaign_id"]]["measurement_status"]=="reported",by_id[cases[0]["campaign_id"]]
+            assert by_id[cases[1]["campaign_id"]]["measurement_status"]=="reported",by_id[cases[1]["campaign_id"]]
+            assert by_id[cases[2]["campaign_id"]]["measurement_status"]=="not_registered"
+            assert by_id[cases[3]["campaign_id"]]["measurement_status"]=="error",by_id[cases[3]["campaign_id"]]
+            if command=="campaign_journey":
+                # Actual journey result has its own separate occurrence grain.
+                expected=[]
+                for row in observed["campaigns"]:
+                    a=((row.get("outcome") or {}).get("journey") or {}).get("aggregate") or {}
+                    expected.append(dict(campaign=row["campaign_id"],instance=row["instance"],counts=[a.get(k) for k in ("registered_occurrences","reported_occurrences","measurable_occurrences")]))
+            else:
+                expected=[project(row) for row in observed["campaigns"]]
+                if command=="experiment_review":
+                    peer=next(r for r in expected if r["campaign"]==cases[1]["campaign_id"])
+                    assert peer["arms"]["control"]["assigned"]==0 and peer["arms"]["control"]["rate"] is None,peer
+                    unregistered=next(r for r in expected if r["campaign"]==cases[2]["campaign_id"])
+                    assert unregistered["arms"]["treatment"]==dict(assigned=2,observed=None,rate=None),unregistered
+            with owner_browser_bridge(work,env,app) as base:
+                run_browser_fixture(runtime,"owner_campaign_comparison_browser.cjs",base,json.dumps(dict(mode="comparison",command=command,learning=learning,days="3",rows=expected,ok=observed["ok"],complete=observed["complete"])))
+        print("OWNER_CAMPAIGN_COMPARISONS_PASS actual independent source reports, overlapping assignments, differing endpoints/windows, empty and missing arm evidence, keyboard disclosures, tablet and API parity",flush=True)
+    finally:
+        try:
+            if seeded:
+                registry("remove")
+        finally:
+            config.write_bytes(original)
+    assert before==(source_digest(),peer_digest()),"comparison reads changed Native source"

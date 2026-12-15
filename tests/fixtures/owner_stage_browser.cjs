@@ -83,10 +83,29 @@ const path=require('node:path');
     const copy=JSON.parse(await editor.locator('input[name="ws[draft][_native_base]"]').inputValue());
     assert.equal(copy.id,null);
     assert.equal(copy.stages.length,2);
-    assert.equal(await rows().locator('summary').filter({hasText:/New stage/}).count(),2);
+    // Navigation commits before the complete HTML is parsed. The second
+    // stage element can exist before its summary arrives in the document.
+    // Verify the direct status of each authored row, not nested summaries.
+    await page.waitForLoadState('load');
+    assert.equal(await rows().count(),2);
+    assert.deepEqual(await rows().locator(':scope > summary > small').allTextContents(),['New stage','New stage']);
+    const copiedKeys=copy.stages.map(s=>s.key);
+    assert.equal(new Set(copiedKeys).size,2);
+    assert.ok(copiedKeys.every(k=>/^[a-f0-9]{32}$/.test(k)&&!keys.includes(k)));
+    assert.ok(copy.stages.every(s=>s.revision===null));
+    assert.deepEqual(await rows().locator('[data-stage-key]').evaluateAll(xs=>xs.map(x=>x.value)),copiedKeys);
+    for(let i=0;i<2;i++){
+      assert.deepEqual(copy.stages[i].message,stored.stages[i].message);
+      assert.deepEqual(copy.stages[i].timing,stored.stages[i].timing);
+      assert.equal(await rows().nth(i).locator(':scope > summary > strong').textContent(),copy.stages[i].message.title);
+    }
+    assert.equal(copy.stages[0].conditions,null);
+    const expectedConditions=structuredClone(stored.stages[1].conditions);
+    expectedConditions.conditions[0].stage=copiedKeys[0];
+    assert.deepEqual(copy.stages[1].conditions,expectedConditions);
     const provenance=JSON.parse(await editor.locator('input[name="ws[copy_source][_exact_json]"]').inputValue());
     assert.equal(provenance.id,fixture.ids.campaign);
-    assert.equal(provenance.stage_map.length,2);
+    assert.deepEqual(provenance.stage_map,stored.stages.map((s,i)=>({source:s.key,target:copiedKeys[i]})));
     await rows().first().locator('summary').first().click();
     await rows().first().getByRole('button',{name:'Remove stage',exact:true}).click();
     await layout('stage-copy-desktop',1280);
@@ -96,7 +115,7 @@ const path=require('node:path');
     assert.equal(result.ok,true,JSON.stringify(result));
     assert.equal(result.intent.state,'ready',JSON.stringify(result.intent.last_error));
     assert.equal(result.intent.request.action,'save');
-    assert.equal(result.intent.request.draft.stages.length,1);
+    assert.deepEqual(result.intent.request.draft.stages,[copy.stages[1]]);
     assert.deepEqual(result.intent.request.copy_source,provenance);
     assert.equal(result.intent.preview.facts.draft_only,true);
     assert.equal(result.intent.preview.facts.business_validation_pending,true);

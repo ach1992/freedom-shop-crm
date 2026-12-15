@@ -236,8 +236,12 @@ class OperationContractTests(unittest.TestCase):
         echo growthJson(['round'=>growthJson($round)===growthJson($q),'old'=>growthJson($old)===growthJson($q),
             'form'=>growthOwnerFormFields($schema,'ws',$values),'reuse'=>growthOwnerSelectionReuse(['ok'=>true,'selection'=>$h],'csrf'),
             'quote'=>$quote,'empty'=>$empty,'chart'=>$chart,'percent'=>$percent,
-            'applied'=>growthOwnerAppliedQuery(['params'=>['query'=>growthJson(['days'=>30,'signals'=>['renewal_review'],'filters'=>(object)['locally_valid'=>false,'day'=>range(1,256),'empty'=>[]],'selection'=>$h])]],['days','signals','filters','selection']),
-            'observation'=>growthOwnerAppliedQuery(['params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days']),
+            'applied'=>growthOwnerAppliedQuery(['command'=>'decision_intelligence','params'=>['query'=>growthJson(['days'=>30,'signals'=>['renewal_review'],'filters'=>(object)['locally_valid'=>false,'day'=>range(1,256),'empty'=>[]],'selection'=>$h])]],['days','signals','filters','selection'],['ok'=>true]),
+            'observation'=>growthOwnerAppliedQuery(['command'=>'experiment_review','instance'=>'fixture','params'=>['campaign'=>'fixture-campaign','days'=>'7','query'=>'{"view":"learning"}']],['campaign','days','view'],['ok'=>true]),
+            'configured'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],null),
+            'failed'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],null,true),
+            'partial'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],['ok'=>false,'complete'=>false]),
+            'incomplete'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],['ok'=>true,'complete'=>false]),
             'nav'=>[growthOwnerNavActive(['view'=>'operation','return_view'=>'history']),
                 growthOwnerNavActive(['view'=>'plan','return_view'=>'history']),growthOwnerNavActive(['view'=>'operation'])]]);
         """
@@ -267,6 +271,13 @@ class OperationContractTests(unittest.TestCase):
         self.assertNotIn("a"*64,r["applied"])
         self.assertIn("Campaign: fixture-campaign",r["observation"])
         self.assertIn("Days: 7",r["observation"])
+        self.assertIn("View: learning",r["observation"])
+        self.assertIn("Source instance: fixture",r["observation"])
+        self.assertIn("Configured request · not run",r["configured"])
+        self.assertNotIn("Applied request",r["configured"])
+        self.assertIn("Request not completed · no result",r["failed"])
+        self.assertIn("Requested scope · incomplete or failed result",r["partial"])
+        self.assertIn("Applied request · incomplete evidence",r["incomplete"])
 
     def test_owner_analytics_contract_and_evidence(self):
         php=r"""

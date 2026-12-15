@@ -168,7 +168,7 @@ function growthOwnerCustomerExplorer(array $config,array $principal,array $route
     if ($failure!==null) $html.=growthOwnerNotice($failure,true);
     if ($result===null) $html.='<p class="muted">Apply filters to load a customer list, or open an exact customer ID above.</p>';
     else {
-        $html.=growthOwnerAppliedQuery($request,['filters','sort','direction','limit','offset']);
+        $html.=growthOwnerAppliedQuery($request,['filters','sort','direction','limit','offset'],$result);
         if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some sources could not return customer records. Inspect the source results below.',true);
         $instances=(array)($result['instances']??[]);
         if (!$instances) $html.='<p class="muted">No source results were returned.</p>';

@@ -29,6 +29,17 @@ def qualify_analytics_views(web,cookie,token,api):
     end=int(time.time())-1
     start=end-60*86400
     common=dict(start=start,end_exclusive=end,timezone="UTC")
+    imported_query=dict(common,dataset="purchase_events",mode="aggregate",group_by=["day"],metrics=["net_toman"])
+    imported=dict(command="analytics",method="GET",instance="fixture",query=imported_query)
+    configured=web(route,dict(csrf=token,web_action="import_request",**{"import":json.dumps(imported)}),cookie)[1]
+    assert "Configured request · not run" in configured and "Applied request · edit request" not in configured
+    assert '<summary>Response JSON</summary>' not in configured and "No report has been run yet" in configured
+    assert "Source instance: fixture" in configured and "Dataset: purchase_events" in configured
+    _,executed=observed(imported_query)
+    assert "Applied request · edit request" in executed and "Configured request · not run" not in executed
+    failed=web(route,dict(base,command="analytics",query=json.dumps(dict(imported_query,end_exclusive=start))),cookie)[1]
+    assert "Request not completed · no result" in failed and "No report was returned for this request" in failed
+    assert '<summary>Response JSON</summary>' not in failed
     for dataset in ("purchase_events","purchase_sequences","checkout_intents","payment_attempts","service_operations","promotion_redemptions"):
         for mode in ("aggregate","rows"):
             observed(dict(common,dataset=dataset,mode=mode))
@@ -39,6 +50,7 @@ def qualify_analytics_views(web,cookie,token,api):
     assert a2["result_sha256"]==a["result_sha256"] and a2["page"]["rows"]!=a["page"]["rows"]
     drift,body=read("analytics",dict(q,expected_result_sha256="0"*64))
     assert not drift["ok"] and "analytics_result_changed" in body and "Restart report" in body
+    assert "Requested scope · incomplete or failed result" in body
     assert "Report results</h3>" not in body
     comparison=dict(common,dataset="purchase_events",mode="aggregate",group_by=["route"],
         metrics=["net_toman"],compare_to=dict(start=start-60*86400,end_exclusive=start))

@@ -388,4 +388,6 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         assert before==(source_digest(),peer_digest())
         qualify_visual_reports(work,env,app,web,cookie,token,request,sql,cfg,lambda value:config.write_text(json.dumps(value)))
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
+        from qualify_owner_campaigns import qualify_campaign_comparisons
+        qualify_campaign_comparisons(work,env,app,cfg,request,source_digest,peer_digest)
         print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)

@@ -107,7 +107,7 @@ JSON. Analytics provides source-scoped Report builder, Customer intelligence,
 Purchased allowance and Native catalogue workspaces. Report builder starts
 with editable UTC boundaries for the last seven complete days; no source
 read occurs before Run report. Loaded reports use the full content width, with a
-compact applied-request summary and editable configuration disclosure. Customer
+compact request-scope summary and editable configuration disclosure. Imported configuration is not an executed report; edited settings do not change the previous result until submitted. Successful, incomplete and failed responses retain their own request scope, including registered transport parameters alongside typed query inputs. Customer
 intelligence uses section links and collapsible exact cohort/stage tables; purchased
 allowance retains its exact unit table behind an explicit disclosure. Dataset/mode choices and optional presets use
 the registered semantic query contract; date fields accept UTC dates or exact
@@ -119,7 +119,7 @@ The result identifies applied inputs, and the Summary view avoids returning rank
 account rows when only aggregate evidence is needed. Planning shows profile and proposal evidence with conflict coverage; Inbox quick status filters retain the existing exact journal query and All records. Campaign observation days remain relative to registered start, not a rolling window.
 Outcomes, journey and experiment reports summarize each returned campaign/source
 separately before detailed evidence; endpoints, assigned denominators and windows
-must be comparable before interpreting differences. Multi-campaign details can
+must be comparable before interpreting differences. Stored assigned counts remain visible even when a report has no observed numerator or rate; unavailable observations are not zeros. Multi-campaign details can
 be expanded individually. Overview retains its snapshot KPIs and provides an explicit
 dated trend read (no extra analytical scan on ordinary entry). Source
 series are shown together only for comparable calendar windows, metrics and

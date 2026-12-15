@@ -637,8 +637,9 @@ function growthOwnerAnalyticsCatalogue(array $route,string $csrf,?array $request
             'stored_catalogue_price_toman'=>'Stored price (Toman)','raw_active_flag'=>'Stored active flag']).
         growthOwnerWorkspacePagination($route,$csrf,$request,$page,$instance);
 }
-function growthOwnerAnalyticsResults(array $route,string $csrf,?array $request,?array $result): string {
-    if ($result===null) return '<section class="analytics-result"><h2>Report results</h2><p class="muted">Configure and run a report to load actual retained source evidence. No report has been run yet.</p></section>';
+function growthOwnerAnalyticsResults(array $route,string $csrf,?array $request,?array $result,bool $requestFailed=false): string {
+    if ($result===null) return '<section class="analytics-result"><h2>Report results</h2><p class="muted">'.
+        ($requestFailed?'No report was returned for this request. Correct the request or retry after resolving the error.':'Configure and run a report to load actual retained source evidence. No report has been run yet.').'</p></section>';
     $command=growthOwnerWorkspaceCommand($route);$html='<div class="analytics-results"><div class="analytics-results-heading"><h2>Results</h2><a class="analytics-adjust" href="#analytics-config">Adjust request</a></div>'.
         '<p class="notice" data-report-state role="status" hidden>Previous report. The edited settings have not been applied to these results.</p>';
     if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some source results are unavailable. Successful source evidence is retained below.',true);
@@ -658,7 +659,7 @@ function growthOwnerAnalyticsResults(array $route,string $csrf,?array $request,?
     }
     return $html.growthOwnerDetails('Interpretation limitations',$result['limitations']??[]).growthOwnerDetails('Response JSON',$result).'</div>';
 }
-function growthOwnerAnalyticsWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $result,array $submitted): string {
+function growthOwnerAnalyticsWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $result,array $submitted,bool $requestFailed=false): string {
     $command=growthOwnerWorkspaceCommand($route);$route['command']=$command;
     if ($request!==null&&($request['command']??null)===$command) {
         if (is_string($request['instance']??null)&&isset($principal['instances'][$request['instance']])) $route['instance']=$request['instance'];
@@ -672,8 +673,8 @@ function growthOwnerAnalyticsWorkspace(array $config,array $principal,array $rou
         growthOwnerWorkspaceTabs($route,'Analytics',growthOwnerWorkspaces()['analytics'][2]);
     $loaded=($result['ok']??false)===true;
     $form=growthOwnerAnalyticsConfiguration($config,$principal,$route,$csrf,$request,$submitted,$loaded);
-    $results=growthOwnerAnalyticsResults($route,$csrf,$request,$result);
-    $scope=$request===null?'':growthOwnerAppliedQuery($request,['dataset','mode','start','end_exclusive','timezone','days','customer_id','group_by','metrics','fields','filters','ranges','compare_to','active','limit','offset']);
+    $results=growthOwnerAnalyticsResults($route,$csrf,$request,$result,$requestFailed);
+    $scope=growthOwnerAppliedQuery($request,['dataset','mode','start','end_exclusive','timezone','days','customer_id','group_by','metrics','fields','filters','ranges','compare_to','active','limit','offset'],$result,$requestFailed);
     return $html.'<div class="analytics-layout'.($result===null?'':' has-results').'">'.$form.
         '<div class="analytics-main">'.$scope.$results.'</div></div>';
 }

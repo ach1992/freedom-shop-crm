@@ -121,6 +121,7 @@ DOMAINS = {
     "tests/qualify_catalog_submissions.py": COORD,
     "tests/qualify_owner_browser.py": COORD,
     "tests/fixtures/owner_browser.cjs": COORD,
+    "tests/fixtures/owner_campaign_comparison_browser.cjs": COORD,
     "tests/fixtures/owner_draft_browser.cjs": COORD,
     "tests/fixtures/owner_campaign_search_browser.cjs": COORD,
     "tests/fixtures/owner_analytics_filters_browser.cjs": COORD,
