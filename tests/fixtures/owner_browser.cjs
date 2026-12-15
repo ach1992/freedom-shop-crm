@@ -89,7 +89,10 @@ function expectedFirstBuy(facts,cutoff,days) {
     await page.getByLabel('Search by title or reference').fill(id);
     await page.getByRole('button',{name:'Filter',exact:true}).click();
     await page.getByRole('link',{name:'Open',exact:true}).click();
+    // The primary navigation is intentionally closed after mobile navigation.
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
     assert.equal(await page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name:'History',exact:true}).getAttribute('aria-current'),'page');
+    await page.keyboard.press('Escape');
     await page.getByRole('link',{name:'Back to history',exact:true}).click();
     assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
 
