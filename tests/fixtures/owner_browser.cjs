@@ -85,6 +85,17 @@ function expectedFirstBuy(facts,cutoff,days) {
     await page.getByRole('link',{name:'Back to records'}).click();
     assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
     assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'crm_committed');
+    await page.getByRole('link',{name:'Open history',exact:true}).click();
+    await page.getByLabel('Search by title or reference').fill(id);
+    await page.getByRole('button',{name:'Filter',exact:true}).click();
+    await page.getByRole('link',{name:'Open',exact:true}).click();
+    // The primary navigation is intentionally closed after mobile navigation.
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+    assert.equal(await page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name:'History',exact:true}).getAttribute('aria-current'),'page');
+    await page.keyboard.press('Escape');
+    await page.getByRole('link',{name:'Back to history',exact:true}).click();
+    assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
+
     const navLink = async name => {
       const link=page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name,exact:true});
       if (!await link.isVisible()) await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
@@ -247,13 +258,15 @@ function expectedFirstBuy(facts,cutoff,days) {
     await checkLayout('workspace-analytics-mobile',390);
     await page.setViewportSize({width:1280,height:900});
     await checkLayout('workspace-analytics-desktop',1280);
-    const report=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+    const report=page.locator('.analytics-config form[data-report-form]');
     await report.locator('select[name="instance"]').selectOption('fixture');
     const day=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
     await report.locator('input[name="ws[start]"]').fill(day);
     await page.getByRole('button',{name:'Run report',exact:true}).click();
     await page.locator('.analytics-result .analytics-line').first().waitFor();
     assert.ok(await page.locator('.analytics-result .analytics-table tbody tr').count()>=2);
+    assert.equal(await page.locator('#analytics-config').evaluate(e=>e.open),false);
+    assert.equal(await page.locator('.analytics-layout.has-results').count(),1);
     await checkLayout('workspace-analytics-report-desktop',1440);
     await checkLayout('workspace-analytics-report-mobile',390);
     await checkLayout('workspace-analytics-report-narrow',320);
@@ -286,6 +299,7 @@ function expectedFirstBuy(facts,cutoff,days) {
     await page.getByRole('button',{name:'Next page · fixture',exact:true}).click();
     await page.getByRole('button',{name:'First page · fixture',exact:true}).waitFor();
     assert.equal(await report.locator('input[name="ws[start]"]').inputValue(),day);
+    await page.getByRole('link',{name:'Adjust request',exact:true}).click();
     await report.getByRole('button',{name:'30 days',exact:true}).click();
     assert.equal(await page.locator('[data-report-state]').isVisible(),true);
     await report.getByRole('button',{name:'Run report',exact:true}).click();
@@ -294,6 +308,7 @@ function expectedFirstBuy(facts,cutoff,days) {
     assert.equal(await page.locator('[data-report-state]').isVisible(),false);
     assert.match(await visibleReport.innerText(),/123,456/);
     assert.doesNotMatch(await visibleReport.innerText(),/250,000/);
+    await page.getByRole('link',{name:'Adjust request',exact:true}).click();
     await page.locator('.analytics-shape select[name="variant"]').selectOption('1');
     await page.getByRole('button',{name:'Configure',exact:true}).click();
     await report.locator('input[name="ws[start]"]').fill(day);
@@ -313,6 +328,7 @@ function expectedFirstBuy(facts,cutoff,days) {
       if(label==='intelligence') {
         const guided=page.locator('[data-report-form]');
         for(const days of [7,30,90]){
+          await page.getByRole('link',{name:'Adjust request',exact:true}).click();
           await guided.getByRole('button',{name:days+' days',exact:true}).click();
           await page.locator('[data-report-state]').waitFor({state:'visible'});
           await guided.getByRole('button',{name:'Run report',exact:true}).click();
@@ -346,6 +362,7 @@ function expectedFirstBuy(facts,cutoff,days) {
         }
       }
       if(label==='allowance') {
+        await page.locator('summary').filter({hasText:'Show exact allowance table'}).first().click();
         const region=page.locator('.analytics-result .analytics-table').first();
         assert.equal(await region.getAttribute('tabindex'),'0');
         await region.getByRole('cell',{name:'Purchased volume bytes',exact:true}).first().waitFor();

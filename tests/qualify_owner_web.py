@@ -406,6 +406,8 @@ def qualify_owner_web(work,env,app,config,cfg,operation,prepare,inspect,source_d
         assert before==(source_digest(),peer_digest())
         from qualify_owner_browser import qualify_owner_draft_browser
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_request,sql,source_digest,peer_digest)
+        from qualify_owner_campaigns import qualify_campaign_comparisons
+        qualify_campaign_comparisons(work,env,app,cfg,api_request,source_digest,peer_digest)
         print("OWNER_WEB_PASS actual FPM session, HTTPS, CSRF, deep link, current authority, scoped search, exact execution/replay, import, durable console, plan filtering/supply/continue, retained guided input",flush=True)
     finally:
         cfg.clear();cfg.update(original);save(cfg)

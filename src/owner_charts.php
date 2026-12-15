@@ -10,10 +10,27 @@ function growthOwnerChartNumber(mixed $v): ?float {
 }
 function growthOwnerChartCoord(float|int $v): string {return number_format($v,3,'.','');}
 function growthOwnerChartSeriesClass(int $i): string {return 'chart-series-'.($i%6);}
-function growthOwnerChartLegend(array $series): string {
+// Marker geometry and legend share the same shape mapping. An isolated
+// point remains distinguishable without color or a connecting line.
+function growthOwnerChartMarker(float $x,float $y,int $i,string $class,string $title=''): string {
+    $c='growthOwnerChartCoord';$x0=$c($x);$y0=$c($y);$r=4.;
+    $attrs=' class="'.growthOwnerEscape($class).'"';
+    $point=static fn(float $a,float $b)=>$c($a).','.$c($b);
+    $shape=match($i%6) {
+        0=>['circle','cx="'.$x0.'" cy="'.$y0.'" r="3.6"'],
+        1=>['rect','x="'.$c($x-$r).'" y="'.$c($y-$r).'" width="8" height="8"'],
+        2=>['polygon','points="'.implode(' ',[$point($x,$y-$r-1),$point($x+$r+1,$y),$point($x,$y+$r+1),$point($x-$r-1,$y)]).'"'],
+        3=>['polygon','points="'.implode(' ',[$point($x,$y-$r-1),$point($x+$r+1,$y+$r),$point($x-$r-1,$y+$r)]).'"'],
+        4=>['polygon','points="'.implode(' ',[$point($x-$r-1,$y-$r),$point($x+$r+1,$y-$r),$point($x,$y+$r+1)]).'"'],
+        default=>['path','d="M '.$c($x-5).' '.$c($y-1.5).' h 3.5 v -3.5 h 3 v 3.5 h 3.5 v 3 h -3.5 v 3.5 h -3 v -3.5 h -3.5 z"']
+    };
+    return '<'.$shape[0].$attrs.' '.$shape[1].'>'.($title===''?'':'<title>'.growthOwnerEscape($title).'</title>').'</'.$shape[0].'>';
+}
+function growthOwnerChartLegend(array $series,bool $markers=false): string {
     $html='<div class="analytics-legend chart-legend">';
     foreach (array_values($series) as $i=>$label)
-        $html.='<span><i class="'.growthOwnerChartSeriesClass($i).'"></i> '.growthOwnerEscape(($i+1).'. '.$label).'</span>';
+        $html.='<span>'.($markers?'<svg viewBox="0 0 14 14" aria-hidden="true">'.growthOwnerChartMarker(7,7,$i,growthOwnerChartSeriesClass($i)).'</svg>':
+            '<i class="'.growthOwnerChartSeriesClass($i).'"></i>').' '.growthOwnerEscape(($i+1).'. '.$label).'</span>';
     return $html.'</div>';
 }
 function growthOwnerChartHeading(string $kind,string $title,string $note): string {
@@ -66,7 +83,7 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
     $y=static fn($v)=>170-($v-$lo)/($hi-$lo)*142;
     $c='growthOwnerChartCoord';
     $html=growthOwnerChartHeading('analytics-line',$title,$note.' · '.$timezone.' · Missing buckets are not zeros.');
-    if (count($labels)>1) $html.=growthOwnerChartLegend($labels);
+    if (count($labels)>1) $html.=growthOwnerChartLegend($labels,true);
     $html.='<div class="analytics-line-scroll" role="region" aria-label="Observed trend chart" tabindex="0"><svg viewBox="0 0 660 218" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">';
     $ticks=array_unique([$lo,($lo+$hi)/2,0.,$hi],SORT_REGULAR);sort($ticks,SORT_NUMERIC);
     foreach ($ticks as $tick) {
@@ -78,7 +95,7 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
             if ($p['value']===null) {$previous=null;continue;}
             if ($previous!==null&&$set[$previous]['next']===$t)
                 $html.='<line class="analytics-series'.$class.'" x1="'.$c($x($previous)).'" y1="'.$c($y($set[$previous]['value'])).'" x2="'.$c($x($t)).'" y2="'.$c($y($p['value'])).'"/>';
-            $html.='<circle class="analytics-point'.$class.'" cx="'.$c($x($t)).'" cy="'.$c($y($p['value'])) .'" r="3.4"><title>'.growthOwnerEscape($labels[$i].' · '.$all[$t].' · '.(string)$p['exact']).'</title></circle>';
+            $html.=growthOwnerChartMarker($x($t),$y($p['value']),$i,'analytics-point'.$class,$labels[$i].' · '.$all[$t].' · '.(string)$p['exact']);
             $previous=$t;
         }
     }
@@ -94,11 +111,12 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
 /** Same-unit categorical series. Signed values share a visible zero
  * baseline. A missing value is not drawn; all exact cells remain available.
  * Horizontal presentation is retained for long/high-cardinality labels. */
-function growthOwnerChartColumns(string $title,array $labels,array $rows,string $note,int $axisDivisor=1,?string $rawUnit=null): string {
+function growthOwnerChartColumns(string $title,array $labels,array $rows,string $note,int $axisDivisor=1,?string $rawUnit=null,bool $boundedPercentage=false): string {
     if (!$rows||!$labels||count($labels)>6) return '';
     $values=[];foreach ($rows as $row) foreach ($row[1] as $v) if (($n=growthOwnerChartNumber($v))!==null) $values[]=$n/$axisDivisor;
     if (!$values) return '';
-    [$lo,$hi]=growthOwnerChartScale($values);
+    if ($boundedPercentage&&(min($values)<0||max($values)>100)) return '';
+    [$lo,$hi]=$boundedPercentage?[0.,100.]:growthOwnerChartScale($values);
     $step=max(76,22*count($labels)+12);$width=max(480,100+$step*count($rows));$plot=$width-110;
     $step=$plot/count($rows);$bw=min(30,($step-12)/count($labels));
     $y=static fn($v)=>155-($v-$lo)/($hi-$lo)*126;$zero=$y(0);$c='growthOwnerChartCoord';

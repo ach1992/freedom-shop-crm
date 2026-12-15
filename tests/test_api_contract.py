@@ -214,6 +214,71 @@ class OperationContractTests(unittest.TestCase):
         self.assertIn("reward",result["modes"])
         self.assertEqual(result["checks"],len(result["modes"])*(len(values)+2)+12)
 
+    def test_owner_evidence_first_presentation(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $h=(object)['instance'=>'fixture','source_id'=>str_repeat('a',64),
+            'selection'=>(object)['kind'=>'customer_ids','customer_ids'=>[1001]],
+            'membership_sha256'=>str_repeat('b',64)];
+        $schema=growthApiObject(['selection'=>growthApiSelectionHandleSchema()],['selection']);
+        $q=(object)['selection'=>$h];
+        $values=growthOwnerFormValue($schema,$q);
+        $round=growthOwnerFormRead($schema,$values);
+        $old=growthOwnerFormRead($schema,['selection'=>[
+            'instance'=>'fixture','source_id'=>str_repeat('a',64),
+            'selection'=>growthJson($h->selection),'membership_sha256'=>str_repeat('b',64)]]);
+        $rows=[['dimensions'=>['ordinary_final_price_toman'=>120000,'offer_outcome'=>null],'requests'=>2]];
+        $quote=growthOwnerCampaignQuoteRows(['rows'=>$rows,'returned'=>1,'total'=>1],['offer_outcome','ordinary_final_price_toman']);
+        $empty=growthOwnerCampaignQuoteRows(['rows'=>[],'returned'=>0,'total'=>0],['offer_outcome']);
+        $chart=growthOwnerChartTrend('Sparse','day',[
+            ['label'=>'A','points'=>[['2026-01-01',5]]],['label'=>'B','points'=>[['2026-01-01',7]]]],'UTC','test');
+        $percent=growthOwnerChartColumns('Percent',['Rate'],[['A',[15]],['B',[20]]],'test',1,null,true);
+        echo growthJson(['round'=>growthJson($round)===growthJson($q),'old'=>growthJson($old)===growthJson($q),
+            'form'=>growthOwnerFormFields($schema,'ws',$values),'reuse'=>growthOwnerSelectionReuse(['ok'=>true,'selection'=>$h],'csrf'),
+            'quote'=>$quote,'empty'=>$empty,'chart'=>$chart,'percent'=>$percent,
+            'applied'=>growthOwnerAppliedQuery(['command'=>'decision_intelligence','params'=>['query'=>growthJson(['days'=>30,'signals'=>['renewal_review'],'filters'=>(object)['locally_valid'=>false,'day'=>range(1,256),'empty'=>[]],'selection'=>$h])]],['days','signals','filters','selection'],['ok'=>true]),
+            'observation'=>growthOwnerAppliedQuery(['command'=>'experiment_review','instance'=>'fixture','params'=>['campaign'=>'fixture-campaign','days'=>'7','query'=>'{"view":"learning"}']],['campaign','days','view'],['ok'=>true]),
+            'configured'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],null),
+            'failed'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],null,true),
+            'partial'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],['ok'=>false,'complete'=>false]),
+            'incomplete'=>growthOwnerAppliedQuery(['command'=>'experiment_review','params'=>['campaign'=>'fixture-campaign','days'=>'7']],['campaign','days'],['ok'=>true,'complete'=>false]),
+            'nav'=>[growthOwnerNavActive(['view'=>'operation','return_view'=>'history']),
+                growthOwnerNavActive(['view'=>'plan','return_view'=>'history']),growthOwnerNavActive(['view'=>'operation'])]]);
+        """
+        r=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
+        self.assertTrue(r["round"])
+        self.assertTrue(r["old"])
+        self.assertIn('name="ws[selection]"',r["form"])
+        self.assertIn("Use selection in quote",r["reuse"])
+        self.assertIn("Use selection in audience preview",r["reuse"])
+        self.assertIn('value="import_request"',r["reuse"])
+        self.assertLess(r["quote"].index("Prospective offer outcome</th>"),r["quote"].index("Ordinary final price (Toman)</th>"))
+        self.assertIn("120,000",r["quote"])
+        self.assertIn("Unknown / not available",r["quote"])
+        self.assertIn("Exact record",r["quote"])
+        self.assertIn("Grouped by: Prospective offer outcome",r["empty"])
+        self.assertIn("No quote groups",r["empty"])
+        self.assertIn('<circle class="analytics-point chart-series-0"',r["chart"])
+        self.assertIn('<rect class="analytics-point chart-series-1"',r["chart"])
+        self.assertIn(">100</text>",r["percent"])
+        self.assertEqual(r["nav"],["history","history","inbox"])
+        self.assertIn("Days: 30",r["applied"])
+        self.assertIn("Signals: Renewal review",r["applied"])
+        self.assertIn("Locally valid: No",r["applied"])
+        self.assertIn("Day: 256 entries",r["applied"])
+        self.assertIn("Empty: Empty list",r["applied"])
+        self.assertIn("Selection: Specified",r["applied"])
+        self.assertNotIn("a"*64,r["applied"])
+        self.assertIn("Campaign: fixture-campaign",r["observation"])
+        self.assertIn("Days: 7",r["observation"])
+        self.assertIn("View: learning",r["observation"])
+        self.assertIn("Source instance: fixture",r["observation"])
+        self.assertIn("Configured request · not run",r["configured"])
+        self.assertNotIn("Applied request",r["configured"])
+        self.assertIn("Request not completed · no result",r["failed"])
+        self.assertIn("Requested scope · incomplete or failed result",r["partial"])
+        self.assertIn("Applied request · incomplete evidence",r["incomplete"])
+
     def test_owner_analytics_contract_and_evidence(self):
         php=r"""
         require 'src/owner_web.php';

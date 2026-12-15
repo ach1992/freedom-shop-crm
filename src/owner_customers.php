@@ -101,9 +101,11 @@ function growthOwnerCustomerFilterForm(array $config,array $principal,string $cs
         $common=['locally_valid'=>'Locally valid subscription','marketing_enabled'=>'Marketing enabled (local flags)',
             'min_spend_toman'=>'Min spend (Toman)','max_spend_toman'=>'Max spend (Toman)'];
         $commonFields=[];
-        foreach ($common as $key=>$label) $commonFields[$key]=['owner_label'=>$label]+$filterFields[$key];
+        foreach ($common as $key=>$label) $commonFields[$key]=['owner_label'=>$label,'owner_omit_label'=>'Any (no filter)']+$filterFields[$key];
         $html.=growthOwnerFormFields(growthApiObject($commonFields),'ws[filters]',$filters);
         $more=array_diff_key($filterFields,$commonFields,['cohorts'=>true,'paid_recencies'=>true]);
+        foreach ($more as &$field) $field['owner_omit_label']='Any (no filter)';
+        unset($field);
         $moreValues=array_intersect_key($filters,$more);
         foreach (['behaviors'=>'Subscription behavior','observed_paid_recencies'=>'Observed paid recency',
             'min_spend90_toman'=>'Min 90-day spend (Toman)','max_spend90_toman'=>'Max 90-day spend (Toman)',
@@ -166,6 +168,7 @@ function growthOwnerCustomerExplorer(array $config,array $principal,array $route
     if ($failure!==null) $html.=growthOwnerNotice($failure,true);
     if ($result===null) $html.='<p class="muted">Apply filters to load a customer list, or open an exact customer ID above.</p>';
     else {
+        $html.=growthOwnerAppliedQuery($request,['filters','sort','direction','limit','offset'],$result);
         if (!($result['ok']??false)) $html.=growthOwnerNotice(isset($result['error'])?growthOwnerError($result):'Some sources could not return customer records. Inspect the source results below.',true);
         $instances=(array)($result['instances']??[]);
         if (!$instances) $html.='<p class="muted">No source results were returned.</p>';

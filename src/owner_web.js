@@ -41,6 +41,20 @@
       if (event.key === 'freedom-crm-theme') { applyTheme(event.newValue); syncTheme(); }
     });
     syncTheme();
+    // The native disclosure works without JS; this makes its existing
+    // result-to-configuration link a direct edit affordance as well.
+    for (const link of document.querySelectorAll('a.analytics-adjust')) {
+      link.addEventListener('click', () => {
+        const config = document.getElementById('analytics-config');
+        if (config) config.open = true;
+      });
+    }
+    for (const link of document.querySelectorAll('a[data-open-report]')) {
+      link.addEventListener('click', () => {
+        const target = document.getElementById(link.hash.slice(1));
+        if (target?.tagName === 'DETAILS') target.open = true;
+      });
+    }
     const updateRefresh = document.querySelector('[data-update-refresh]');
     if (updateRefresh) {
       // Navigate with GET (never replay an update POST). The existing

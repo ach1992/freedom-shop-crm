@@ -10,7 +10,7 @@ header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 $route=growthOwnerRoute($_GET);
-$principal=null;$csrf='';$message='';$outcome=null;$request=null;$submitted=[];
+$principal=null;$csrf='';$message='';$outcome=null;$request=null;$submitted=[];$requestFailed=false;
 try {
     growthOwnerRequireHttps($_SERVER);
     $config=growthConfig(dirname(__DIR__,2).'/config/config.json');
@@ -54,7 +54,7 @@ try {
             $error=$e instanceof GrowthDispatchFailure?$e->getMessage():growthError($e,'owner_request')['code'];
             if ($error==='owner_csrf_invalid') http_response_code(403);
             elseif ($error==='authentication_required') http_response_code(401);
-            $message=growthOwnerNotice($error,true);
+            $message=growthOwnerNotice($error,true);$requestFailed=true;
             if (($_POST['web_action']??null)==='run_request') $request=growthOwnerConsoleFormState($_POST);
         }
     }
@@ -77,7 +77,7 @@ try {
     }
     try {
         $content=match($route['view']) {
-            'overview','customers','campaigns','analytics','opportunities'=>growthOwnerWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted),
+            'overview','customers','campaigns','analytics','opportunities'=>growthOwnerWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted,$requestFailed),
             'inbox','history'=>growthOwnerInbox($config,$principal,$route),
             'operation'=>growthOwnerOperationPage($config,$principal,$route,$csrf,$outcome),
             'plan'=>growthOwnerPlanPage($config,$principal,$route,$csrf,$outcome),
@@ -85,7 +85,7 @@ try {
             'console'=>growthOwnerConsolePage($config,$principal,$route,$csrf,$request,$outcome),
             'settings'=>growthOwnerSettings($config,$principal,$route,$csrf,$outcome)
         };
-        if ($route['view']==='catalog') $content.=growthOwnerResult($outcome);
+        if ($route['view']==='catalog') $content.=growthOwnerResult($outcome,$csrf);
     } catch (Throwable $e) {$content=growthOwnerNotice(growthError($e,'owner_view')['code'],true);}
     growthOwnerRender($message.$content,$principal,$csrf,$route,$nonce);
 } catch (Throwable $e) {

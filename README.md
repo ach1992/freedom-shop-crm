@@ -27,6 +27,7 @@ Start with [AGENTS.md](AGENTS.md), the [product specification](docs/PROJECT-SPEC
 - [Selected Native commercial capability integration](https://github.com/ach1992/freedom-shop-crm/issues/3)
 - [Owner workspace UI/UX refinement](https://github.com/ach1992/freedom-shop-crm/issues/7)
 - [Updater reliability and evidence-first Owner workflows](https://github.com/ach1992/freedom-shop-crm/issues/18)
+- [Owner workspace decision clarity and guided workflow corrections](https://github.com/ach1992/freedom-shop-crm/issues/20)
 
 Evolve the shared operation lifecycle and schema/release contracts together; integrate actual approved Native capabilities as their released contracts become available. The owning issues track readiness, acceptance and Owner decisions; their existence is not implementation or deployment approval. This repository does not track private campaigns, live credentials or installed-instance evidence. Consult [Releases](https://github.com/ach1992/freedom-shop-crm/releases) for published versioned artifacts; main source and an installed version are not interchangeable.
 

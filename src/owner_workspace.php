@@ -110,7 +110,7 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
     if (!is_string($instance)) $instance=null;
     $requiresInstance=$descriptor['parameters']['instance']['required']??false;
     $form=growthOwnerPostStart($route,$csrf,'run_workspace');
-    $report=$route['view']==='opportunities'||($route['view']==='campaigns'&&in_array($command,['outcomes','experiment_review','campaign_journey'],true));
+    $report=$route['view']==='opportunities'||($route['view']==='campaigns'&&$command!=='campaign_operations');
     $html.=($report?str_replace('<form ','<form data-report-form data-pending-form ',$form):$form).growthOwnerHidden($extraFields);
     $displaySchema=$schema;
     $bound=$prepared&&$instance!==null&&isset($principal['instances'][$instance])&&is_array($values['draft']??null);
@@ -160,7 +160,7 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
         $html.='</label>';
     }
     $html.='</div>';
-    if ($report&&$route['view']==='campaigns') $html.='<p class="help">Observation days are measured from the registered campaign start, not the last N days. An open observation window can return unchanged rates.</p>';
+    if ($route['view']==='campaigns'&&in_array($command,['outcomes','experiment_review','campaign_journey'],true)) $html.='<p class="help">Observation days are measured from the registered campaign start, not the last N days. An open observation window can return unchanged rates.</p>';
     if ($command==='decision_intelligence'&&$displaySchema!==null) {
         $primary=['customer_id','days','view'];
         $html.=growthOwnerFormSection($displaySchema,$primary,$values).
@@ -177,6 +177,28 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
                 growthOwnerFormSection($displaySchema,$keys,$values).'</details>';
         }
         $html.=growthOwnerFormSection($displaySchema,array_diff(array_keys((array)$displaySchema['properties']),$covered),$values);
+    } elseif ($command==='commercial_quote'&&$displaySchema!==null) {
+        $fields=(array)$displaySchema['properties'];
+        foreach (['requests'=>'Customer requests','definition'=>'Audience definition','selection'=>'Exact selection handle','request'=>'Quote template','view'=>'Result view','group_by'=>'Distribution dimensions','scenario'=>'Prospective scenario'] as $key=>$label)
+            if (isset($fields[$key])) $fields[$key]=['owner_label'=>$label]+$fields[$key];
+        $displaySchema['properties']=(object)$fields;
+        $primary=['requests','definition','selection','request'];
+        $html.='<h3>1. Define the quote</h3>'.growthOwnerFormSection($displaySchema,$primary,$values).
+            '<h3>2. Choose the result</h3>'.growthOwnerFormSection($displaySchema,['view'],$values).
+            '<details class="analytics-options"'.(growthOwnerFormHasInput($values['group_by']??null)?' open':'').'><summary>Distribution dimensions (for distribution view)</summary>'.
+            growthOwnerFormSection($displaySchema,['group_by'],$values).'</details>';
+        $groups=['Prospective scenario'=>['scenario'],'Audience and operational preflight'=>['preflight'],
+            'Economic assumptions'=>['economics'],'Advanced paging and diagnostics'=>['limit','offset','page_bytes','expected_result_sha256','include_native_files']];
+        $covered=[...$primary,'view','group_by'];
+        foreach ($groups as $label=>$keys) {
+            $available=array_intersect_key($fields,array_fill_keys($keys,true));
+            if (!$available) continue;
+            $covered=array_merge($covered,$keys);
+            $active=array_intersect_key($values,$available);
+            $html.='<details class="analytics-options"'.(growthOwnerFormHasInput($active)?' open':'').'><summary>'.growthOwnerEscape($label).'</summary>'.
+                growthOwnerFormSection($displaySchema,$keys,$values).'</details>';
+        }
+        $html.=growthOwnerFormSection($displaySchema,array_diff(array_keys($fields),$covered),$values);
     } elseif ($displaySchema!==null) $html.=growthOwnerFormFields($displaySchema,'ws',$values);
     $read=$method==='GET'||in_array($command,['analytics','commercial_quote','audience_preview'],true);
     if ($command==='campaign_operations') $html.='<p class="muted">'.($bound?'Preview does not apply changes. Open the retained operation to review and execute; load another working definition for a different source or a new intent.':'Read and preview actions use the current Native contract. A mutation preview prepares a durable intent; exact approved execution can commit effects.').'</p>';
@@ -206,20 +228,79 @@ function growthOwnerWorkspaceTabs(array $route,string $title,array $commands): s
     $html.='</div>';
     return $html;
 }
-function growthOwnerWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $outcome,array $submitted): string {
+function growthOwnerWorkspace(array $config,array $principal,array $route,string $csrf,?array $request,?array $outcome,array $submitted,bool $requestFailed=false): string {
     [$title,$description,$commands]=growthOwnerWorkspaces()[$route['view']];
     $command=growthOwnerWorkspaceCommand($route);
     $route['command']=$command;
     if (is_string($request['instance']??null)&&isset($principal['instances'][$request['instance']])) $route['instance']=$request['instance'];
     if ($route['view']==='overview') return growthOwnerOverview($config,$principal,$route,$csrf,$request,$outcome,$submitted);
     if ($route['view']==='customers') return growthOwnerCustomers($config,$principal,$route,$csrf,$request,$outcome,$submitted);
-    if ($route['view']==='campaigns') return growthOwnerCampaignWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted);
-    if ($route['view']==='analytics') return growthOwnerAnalyticsWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted);
+    if ($route['view']==='campaigns') return growthOwnerCampaignWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted,$requestFailed);
+    if ($route['view']==='analytics') return growthOwnerAnalyticsWorkspace($config,$principal,$route,$csrf,$request,$outcome,$submitted,$requestFailed);
     $html='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($description).'</p></div></div>'.
         growthOwnerWorkspaceTabs($route,$title,$commands);
     $success=($outcome['ok']??false)===true;
     return $html.growthOwnerWorkspaceForm($config,$principal,$route,$csrf,$request,$submitted,$success).
+        ($outcome===null&&$command==='decision_intelligence'?growthOwnerAppliedQuery($request,growthOwnerDecisionSummaryKeys(),null,$requestFailed):'').
         growthOwnerWorkspaceResult($route,$csrf,$request,$outcome,$config,$principal);
+}
+function growthOwnerDecisionSummaryKeys(): array {
+    return ['customer_id','days','view','signals','filters','context','campaign','end_exclusive','priority','limit','offset','terms','costs'];
+}
+// Render a compact, lossless summary of selected query inputs. Keep the
+// original request available in the existing editable/advanced forms.
+function growthOwnerAppliedQuery(?array $request,array $keys,?array $result,bool $requestFailed=false): string {
+    if ($request===null) return '';
+    // Imported configuration is not an observation. A failed or partial
+    // response identifies the attempted scope, never successful evidence.
+    $label=$result===null?($requestFailed?'Request not completed · no result':'Configured request · not run'):
+        (!(($result['ok']??false)===true)?'Requested scope · incomplete or failed result':
+            (($result['complete']??true)===false?'Applied request · incomplete evidence':'Applied request'));
+    $q=growthOwnerAnalyticsQuery($request);
+    // Observation reports may combine registered transport parameters
+    // with a typed JSON query (e.g. experiment_review learning view).
+    // Only include transport fields registered for this command.
+    $descriptor=growthApiCommands()[$request['command']??'']??[];
+    $values=$q===null?[]:get_object_vars($q);
+    foreach (['days','campaign'] as $field)
+        if (isset($descriptor['parameters'][$field])&&array_key_exists($field,$request['params']??[]))
+            $values[$field]=$request['params'][$field];
+    $q=(object)$values;
+    $parts=[];
+    if (isset($descriptor['parameters']['instance'])&&array_key_exists('instance',$request))
+        $parts[]='Source instance: '.($request['instance']??'All authorized instances');
+    foreach ($keys as $key) {
+        if (!is_object($q)||!property_exists($q,$key)) continue;
+        $value=$q->$key;
+        if ($key==='filters'&&is_object($value)) {
+            if (!get_object_vars($value)) $parts[]='Filters: explicit empty object';
+            foreach (get_object_vars($value) as $field=>$v)
+                $parts[]=growthOwnerDataLabel($field).': '.growthOwnerQueryValue($v,$field,true);
+        } else $parts[]=growthOwnerDataLabel($key).': '.growthOwnerQueryValue($value,$key);
+    }
+    return $parts?'<div class="applied-query"><span class="muted">'.growthOwnerEscape($label).' · edit request for exact inputs</span><ul>'.
+        implode('',array_map(static fn($part)=>'<li>'.growthOwnerEscape($part).'</li>',$parts)).'</ul></div>':'';
+}
+function growthOwnerQueryValue(mixed $value,string $key='',bool $filter=false): string {
+    if ($value===null) return 'Explicit null';
+    if (is_bool($value)) return $value?'Yes':'No';
+    if (is_int($value)&&$value>0&&in_array($key,['start','end_exclusive'],true)) return gmdate('Y-m-d H:i:s',$value).' UTC';
+    if ($key==='compare_to'&&is_object($value)&&isset($value->start,$value->end_exclusive))
+        return growthOwnerQueryValue($value->start,'start').' to '.growthOwnerQueryValue($value->end_exclusive,'end_exclusive').' (exclusive)';
+    if ($key==='scenario'&&is_object($value)&&is_string($value->mode??null)) return growthOwnerLabel($value->mode);
+    if (is_array($value)&&array_is_list($value)) {
+        if (!$value) return 'Empty list';
+        // Enumerated report dimensions and selected signals remain readable.
+        // Arbitrary input populations use their exact count; the existing
+        // editor/advanced JSON retains all entries without a usage limit.
+        if ($key==='requests'||($filter&&count($value)>1)||array_filter($value,static fn($v)=>is_array($v)||is_object($v)))
+            return count($value).(count($value)===1?' entry':' entries');
+        $labels=in_array($key,['group_by','metrics','fields','signals','priority','context'],true);
+        return implode(', ',array_map(static fn($v)=>$labels&&is_string($v)?growthOwnerDataLabel($v):growthOwnerQueryValue($v),$value));
+    }
+    if (is_object($value)) return get_object_vars($value)?'Specified':'Explicit empty object';
+    if ($value==='') return 'Explicit empty string';
+    return is_scalar($value)?(string)$value:growthJson($value);
 }
 function growthOwnerDisplayValue(mixed $value,string $key=''): string {
     if ($value===null) return '<span class="unknown">Unknown / not available</span>';
@@ -230,6 +311,10 @@ function growthOwnerDisplayValue(mixed $value,string $key=''): string {
         // tooltip; non-time numeric identities and quantities remain unmodified.
         if (is_int($value)&&$value>0&&in_array($key,['source_cutoff','last_success_at','registered_at','last_paid_at','request_at','created_at','updated_at','completed_at','occurred_at'],true))
             return '<time title="'.growthOwnerEscape($text).'">'.growthOwnerEscape(gmdate('Y-m-d H:i:s',$value).' UTC').'</time>';
+        if ($key==='observed_difference_pp'&&(is_int($value)||is_float($value))&&is_finite((float)$value))
+            return '<span class="value" title="'.growthOwnerEscape(growthJson($value)).'">'.growthOwnerEscape(sprintf('%+.2f',(float)$value)).' pp</span>';
+        if (in_array($value,['WINDOW_ELAPSED_CURRENT_STATE','WINDOW_OPEN','NOT_STARTED'],true))
+            return '<span class="value" title="'.growthOwnerEscape($text).'">'.growthOwnerEscape(growthOwnerLabel($text)).'</span>';
         return '<span class="value">'.growthOwnerEscape($text).'</span>';
     }
     return growthOwnerReadable($value);
@@ -333,7 +418,7 @@ function growthOwnerOpportunitySignals(string $instance,array $signals,string $c
         $html.=growthOwnerCampaignNumber($labels[$key],((array)($signals[$key]??[]))['accounts']??null,'Observed signal accounts; overlaps possible');
     $html.='</div><section class="campaign-panel"><h2>Opportunity signals</h2><p class="muted">Discovery counts, not selected audiences. Reservations and test accounts are known overlaps, not exclusions. No combined unique total or projected value is inferred.</p>'.
         '<div class="table-wrap" role="region" aria-label="Source-scoped opportunity signals" tabindex="0"><table><thead><tr><th scope="col">Signal</th><th scope="col">Accounts</th><th scope="col">Known reserved</th><th scope="col">Known test</th><th scope="col">Next step</th></tr></thead><tbody>';
-    $reviews=[];
+    $route=['view'=>'opportunities','command'=>'decision_intelligence','instance'=>$instance];
     foreach ($signals as $key=>$entry) {
         $r=(array)$entry;
         $label=$labels[$key]??growthOwnerLabel(preg_replace('/^[A-E][0-9]?_/','',(string)$key));
@@ -350,16 +435,17 @@ function growthOwnerOpportunitySignals(string $instance,array $signals,string $c
             'A4_paid_unknown_recency','review_unknown_native_sale','review_unknown_duration'=>'evidence_review',
             default=>null
         };
-        if ($related!==null) $reviews[$related]=true;
-        $html.='<td>'.growthOwnerEscape($related===null?'General evidence review':growthOwnerLabel($related)).'</td></tr>';
+        $html.='<td>';
+        if ($related!==null&&$csrf!=='') {
+            $html.=str_replace('<form ','<form data-pending-form ',growthOwnerPostStart($route,$csrf,'run_request')).
+                growthOwnerHidden(['command'=>'decision_intelligence','method'=>'GET','instance'=>$instance,'query'=>growthJson(['signals'=>[$related]])]).
+                '<button class="secondary">'.growthOwnerEscape(growthOwnerLabel($related)).'</button>'.
+                '<small class="muted" data-pending-status role="status" hidden>Loading review evidence…</small></form>';
+        } else $html.=growthOwnerEscape($related===null?'General evidence review':growthOwnerLabel($related));
+        $html.='</td></tr>';
     }
-    $html.='</tbody></table></div><p class="muted">Related reviews use their own verified decision predicates, not the exact membership of these discovery counts.</p>'.
-        '<h3>Review by task</h3><div class="report-presets">';
-    $route=['view'=>'opportunities','command'=>'decision_intelligence','instance'=>$instance];
-    if ($csrf!=='') foreach (array_keys($reviews) as $related)
-        $html.=growthOwnerPostStart($route,$csrf,'run_request').growthOwnerHidden(['command'=>'decision_intelligence','method'=>'GET','instance'=>$instance,
-            'query'=>growthJson(['signals'=>[$related]])]).'<button class="secondary">'.growthOwnerEscape(growthOwnerLabel($related)).'</button></form>';
-    $html.='</div><p>'.growthOwnerLink('Explore decision evidence',$route).
+    $html.='</tbody></table></div><p class="muted">Review by task: each action uses its own verified decision predicate, not the exact membership of the discovery count.</p>'.
+        '<p>'.growthOwnerLink('Explore decision evidence',$route).
         ' · '.growthOwnerLink('Inspect customers',['view'=>'customers','instance'=>$instance]).
         ' · '.growthOwnerLink('Evaluate a commercial quote',['view'=>'campaigns','command'=>'commercial_quote','instance'=>$instance]).
         ' · '.growthOwnerLink('Preview an explicit audience',['view'=>'campaigns','command'=>'audience_preview','instance'=>$instance]).'</p></section>';
@@ -437,7 +523,11 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
     $html='<section class="result-panel"><div class="panel-heading"><h2>Results</h2></div>'.
         growthOwnerNotice(($result['ok']??false)?'Request processed. Inspect the returned evidence and state.':growthOwnerError($result),!($result['ok']??false));
     $command=$request['command']??$result['command']??null;
-    if ($route['view']==='opportunities') $html.='<p data-report-state class="notice" role="status" hidden>These results belong to the last applied request.</p>';
+    if ($route['view']==='opportunities') {
+        $html.='<p data-report-state class="notice" role="status" hidden>These results belong to the previous request. Edits have not been submitted.</p>';
+        if ($command==='decision_intelligence')
+            $html.=growthOwnerAppliedQuery($request,growthOwnerDecisionSummaryKeys(),$result);
+    }
     $rest=$result;
     $instance=$result['instance']??null;
     if (isset($result['instances'])) {
@@ -500,5 +590,5 @@ function growthOwnerWorkspaceResult(array $route,string $csrf,?array $request,?a
         if (isset($plan['plan_id'])) $html.='<p>'.growthOwnerLink('Open plan',growthOwnerRef($instance,$plan['plan_id'],true)).'</p>';
     }
     $html.=$route['view']==='opportunities'?growthOwnerCampaignExtra('Request, policy and limitations',$rest):growthOwnerReadable($rest);
-    return $html.growthOwnerDetails('Response JSON',$result).'</section>';
+    return $html.growthOwnerSelectionReuse($result,$csrf).growthOwnerDetails('Response JSON',$result).'</section>';
 }

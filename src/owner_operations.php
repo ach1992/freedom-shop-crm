@@ -25,7 +25,9 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
         $html.='<a'.(($kind==='plans')===$plan?' aria-current="page"':'').' href="'.
             growthOwnerEscape(growthOwnerHref(array_replace(array_diff_key($route,array_flip(['state','mode','after_plan_id','after_operation_id'])),['kind'=>$kind,'instance'=>$instance]))).'">'.
             growthOwnerEscape(growthOwnerLabel($kind)).'</a>';
-    $html.='</div><section class="operation-list"><h2>'.($plan?($history?'Plan history':'Saved plans'):($history?'Operation history':'Operation queue')).'</h2><form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>$route['view'],'kind'=>$plan?'plans':'operations']).
+    $other=['view'=>$history?'inbox':'history','instance'=>$instance,'kind'=>$plan?'plans':'operations'];
+    $html.='</div><p class="muted">'.($history?'Recorded outcomes and attempts; recovery remains available from each exact record.':'Use the review status filters to focus on work needing attention. All records also includes completed activity.').
+        ' · '.growthOwnerLink($history?'Open workspace queue':'Open history',$other).'</p><section class="operation-list"><h2>'.($plan?($history?'Plan history':'Saved plans'):($history?'Operation history':'Operation queue')).'</h2><form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>$route['view'],'kind'=>$plan?'plans':'operations']).
         '<label>Instance'.growthOwnerInstanceSelect($config,$principal,$instance,false,'Instance').'</label>'.
         '<label>Search by title or reference<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
         ($plan?'':'<label>Type<input name="mode" value="'.growthOwnerEscape($route['mode']??'').'"></label>').
@@ -51,7 +53,15 @@ function growthOwnerInbox(array $config,array $principal,array $route): string {
     $result=growthOwnerDispatch($config,$principal,$instance,$q);
     if (!$result['ok']) return $html.growthOwnerNotice(growthOwnerError($result),true).'</section>';
     if (!$result['items']) return $html.growthOwnerNotice('No matching records in this scope.').'</section>';
-    $html.='<p class="muted">Returned '.count($result['items']).' records on this page.</p><div class="table-wrap operation-table" tabindex="0" role="region" aria-label="'.($plan?'Plan records':'Operation records').'"><table><thead><tr><th scope="col">Title / reference</th><th scope="col">Instance</th>'.($plan?'<th scope="col">Progress</th>':'').'<th scope="col">State</th><th scope="col">Updated (UTC)</th><th scope="col">Action</th></tr></thead><tbody>';
+    $counts=[];
+    foreach ($result['items'] as $item) {
+        $status=(string)(((array)$item)['state']??'unknown');
+        $counts[$status]=($counts[$status]??0)+1;
+    }
+    $html.='<p class="muted">Returned '.count($result['items']).' records on this page · '.growthOwnerEscape($instance).' · '.growthOwnerEscape($state===''?'Selected record scope':growthOwnerLabel($state)).'</p>'.
+        '<div class="applied-query"><span class="muted">States on this page (not all records)</span><ul>';
+    foreach ($counts as $status=>$count) $html.='<li>'.growthOwnerEscape(growthOwnerLabel($status)).': '.growthOwnerFormatNumber($count).'</li>';
+    $html.='</ul></div><div class="table-wrap operation-table" tabindex="0" role="region" aria-label="'.($plan?'Plan records':'Operation records').'"><table><thead><tr><th scope="col">Title / reference</th><th scope="col">Instance</th>'.($plan?'<th scope="col">Progress</th>':'').'<th scope="col">State</th><th scope="col">Updated (UTC)</th><th scope="col">Action</th></tr></thead><tbody>';
     foreach ($result['items'] as $row) {
         $row=(array)$row;
         $id=$row[$plan?'plan_id':'operation_id'];$target=growthOwnerWithReturn(growthOwnerRef($instance,$id,$plan),$route);
@@ -155,7 +165,7 @@ function growthOwnerOperationReceipt(array $principal,string $csrf,array $i): st
 function growthOwnerOperationPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
     $instance=$route['instance']??'';$id=$route['operation_id']??'';
     $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'inspect','operation_id'=>$id]);
-    $html='<p class="campaign-back">'.growthOwnerLink('Back to records',growthOwnerReturn($route,$instance)).'</p>';
+    $html='<p class="campaign-back">'.growthOwnerLink(($route['return_view']??'')==='history'?'Back to history':'Back to records',growthOwnerReturn($route,$instance)).'</p>';
     if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
     $i=(array)$r['intent'];$title=growthOwnerOperationTitle((array)($i['request']??[]),$i['mode'],$i['operation_action']);
     $html.='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.
@@ -203,7 +213,7 @@ function growthOwnerPlanProgress(int $completed,int $total,bool $compact=false):
 function growthOwnerPlanPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
     $instance=$route['instance']??'';$id=$route['plan_id']??'';
     $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'plan_inspect','plan_id'=>$id]);
-    $html='<p class="campaign-back">'.growthOwnerLink('Back to plans',growthOwnerReturn($route,$instance,true)).'</p>';
+    $html='<p class="campaign-back">'.growthOwnerLink(($route['return_view']??'')==='history'?'Back to history':'Back to plans',growthOwnerReturn($route,$instance,true)).'</p>';
     if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
     $p=(array)$r['plan'];$definition=(array)$p['definition'];
     $html.='<div class="page-heading"><div><h1>'.growthOwnerEscape($definition['title']??'Plan').'</h1><p class="muted">'.

@@ -317,7 +317,7 @@ def qualify_update_browser(work,env,app,operation_id):
     return True
 
 
-def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_digest,native_result):
+def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_digest,native_result,campaign_comparison_only=False):
     """Run focused Owner web and browser suites on a fresh Native fixture, without
     repeating unrelated durable-operation and migration qualification."""
     import copy
@@ -363,6 +363,10 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
                 record=dict(behaviors=["single"],min_elapsed_days_exclusive=1700,max_elapsed_days_inclusive=1701))
         from qualify_owner_customers import seed_customer_browser_history
         seed_customer_browser_history(sql)
+        if campaign_comparison_only:
+            from qualify_owner_campaigns import qualify_campaign_comparisons
+            qualify_campaign_comparisons(work,env,app,cfg,request,source_digest,peer_digest)
+            return
         before=(source_digest(),peer_digest())
         for cmd in ("refresh","review"):
             assert ok(request(cmd,"fixture",method="POST"))["instances"]["fixture"][cmd]=="success"
@@ -388,4 +392,6 @@ def qualify_focused_owner_browsers(work,env,payload,sql,source_digest,peer_diges
         assert before==(source_digest(),peer_digest())
         qualify_visual_reports(work,env,app,web,cookie,token,request,sql,cfg,lambda value:config.write_text(json.dumps(value)))
         qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,request,sql,source_digest,peer_digest)
+        from qualify_owner_campaigns import qualify_campaign_comparisons
+        qualify_campaign_comparisons(work,env,app,cfg,request,source_digest,peer_digest)
         print("FOCUSED_OWNER_BROWSERS_PASS actual Native, MariaDB, FPM and Chromium",flush=True)
