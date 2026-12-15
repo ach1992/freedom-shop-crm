@@ -165,7 +165,7 @@ function growthOwnerOperationReceipt(array $principal,string $csrf,array $i): st
 function growthOwnerOperationPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
     $instance=$route['instance']??'';$id=$route['operation_id']??'';
     $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'inspect','operation_id'=>$id]);
-    $html='<p class="campaign-back">'.growthOwnerLink('Back to records',growthOwnerReturn($route,$instance)).'</p>';
+    $html='<p class="campaign-back">'.growthOwnerLink(($route['return_view']??'')==='history'?'Back to history':'Back to records',growthOwnerReturn($route,$instance)).'</p>';
     if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
     $i=(array)$r['intent'];$title=growthOwnerOperationTitle((array)($i['request']??[]),$i['mode'],$i['operation_action']);
     $html.='<div class="page-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.
@@ -213,7 +213,7 @@ function growthOwnerPlanProgress(int $completed,int $total,bool $compact=false):
 function growthOwnerPlanPage(array $config,array $principal,array $route,string $csrf,?array $outcome): string {
     $instance=$route['instance']??'';$id=$route['plan_id']??'';
     $r=growthOwnerDispatch($config,$principal,$instance,['action'=>'plan_inspect','plan_id'=>$id]);
-    $html='<p class="campaign-back">'.growthOwnerLink('Back to plans',growthOwnerReturn($route,$instance,true)).'</p>';
+    $html='<p class="campaign-back">'.growthOwnerLink(($route['return_view']??'')==='history'?'Back to history':'Back to plans',growthOwnerReturn($route,$instance,true)).'</p>';
     if (!$r['ok']) return $html.growthOwnerNotice(growthOwnerError($r),true);
     $p=(array)$r['plan'];$definition=(array)$p['definition'];
     $html.='<div class="page-heading"><div><h1>'.growthOwnerEscape($definition['title']??'Plan').'</h1><p class="muted">'.

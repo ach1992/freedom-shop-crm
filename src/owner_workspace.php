@@ -276,7 +276,7 @@ function growthOwnerDisplayValue(mixed $value,string $key=''): string {
         // tooltip; non-time numeric identities and quantities remain unmodified.
         if (is_int($value)&&$value>0&&in_array($key,['source_cutoff','last_success_at','registered_at','last_paid_at','request_at','created_at','updated_at','completed_at','occurred_at'],true))
             return '<time title="'.growthOwnerEscape($text).'">'.growthOwnerEscape(gmdate('Y-m-d H:i:s',$value).' UTC').'</time>';
-        if ($key==='difference'&&(is_int($value)||is_float($value))&&is_finite((float)$value))
+        if ($key==='observed_difference_pp'&&(is_int($value)||is_float($value))&&is_finite((float)$value))
             return '<span class="value" title="'.growthOwnerEscape(growthJson($value)).'">'.growthOwnerEscape(sprintf('%+.2f',(float)$value)).' pp</span>';
         if (in_array($value,['WINDOW_ELAPSED_CURRENT_STATE','WINDOW_OPEN','NOT_STARTED'],true))
             return '<span class="value" title="'.growthOwnerEscape($text).'">'.growthOwnerEscape(growthOwnerLabel($text)).'</span>';

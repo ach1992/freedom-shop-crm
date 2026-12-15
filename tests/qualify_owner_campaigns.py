@@ -92,6 +92,41 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     assert not any("campaign_return=" in unescape(a) for a in re.findall(r'action="([^"]+)"',body))
     r,body=request(q)
     eq(q,r)
+    # Verify new result columns against the authoritative Native response.
+    dimensions=["offer_outcome","ordinary_final_price_toman","ordinary_unlimited_volume"]
+    query=dict(requests=[dict(customer_id=1001,route="standard",plan_id=7)],view="distribution",group_by=dimensions)
+    r,body=read("commercial_quote",query=json.dumps(query))
+    expected=api("commercial_quote","fixture",extra_query={"query":json.dumps(query)})
+    assert r["ok"] and expected["ok"],(r,expected)
+    assert r["quote"]["distribution_dimensions"]==dimensions
+    assert r["quote"]["page"]["rows"]==expected["quote"]["page"]["rows"]
+    assert r["quote"]["page"]["rows_sha256"]==expected["quote"]["page"]["rows_sha256"]
+    headers=["Prospective offer outcome","Ordinary final price (Toman)","Ordinary unlimited volume","Requests"]
+    assert all(h+"</th>" in body for h in headers),headers
+    assert [body.index(h+"</th>") for h in headers]==sorted(body.index(h+"</th>") for h in headers)
+    assert "Exact record" in body and "Unknown / not available" in body
+
+    # Read-only selection reuse: the import route must not run a report.
+    selection=dict(operation="select",selection=dict(kind="customer_ids",customer_ids=[1001]))
+    r,body=request(selection)
+    assert r["ok"],r
+    handle=r["selection"]
+    imports=[json.loads(unescape(v)) for v in re.findall(r'name="import" value="([^"]+)"',body)]
+    imported=next(v for v in imports if v["command"]=="audience_preview")
+    assert imported["query"]["selection"]==handle and imported["instance"]=="fixture"
+    route=dict(view="campaigns",command="audience_preview",variant="1",instance="fixture")
+    form=web(route,{"csrf":token,"web_action":"import_request","import":json.dumps(imported)},cookie)[1]
+    assert '<summary>Response JSON</summary>' not in form
+    field=re.search(r'<textarea name="ws\[selection\]"[^>]*>(.*?)</textarea>',form,re.S)
+    assert field and json.loads(unescape(field.group(1)))==handle
+    form=web(route,{"csrf":token,"web_action":"run_workspace","form_complete":"1","instance":"fixture",
+                   "ws[selection]":json.dumps(handle),"ws[purpose]":'"marketing"'},cookie)[1]
+    observed=read_result(form)
+    expected=api("audience_preview","fixture",extra_query={"query":json.dumps(dict(selection=handle,purpose="marketing"))})
+    assert observed["ok"] and expected["ok"]
+    assert observed["scope"]==expected["scope"]
+    assert observed["selection"]["membership_sha256"]==handle["membership_sha256"]
+    print("OWNER_QUOTE_SELECTION_PRESENTATION_PASS exact group columns and read-only source-bound selection import and execution",flush=True)
     for command,heading in (("measurements","Registered measurements"),("outcomes","Fixed-arm comparison"),
                             ("campaign_journey","Actual registered occurrences"),("experiment_review","Fixed-arm comparison")):
         params={"campaign":"existing-pilot"}

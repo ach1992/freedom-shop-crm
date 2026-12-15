@@ -49,9 +49,11 @@ function growthOwnerDataLabel(string $key): string {
         'positive_events'=>'Positive events',
         'unique_positive_completed_buy'=>'Accounts with positive completed purchase',
         'unique_positive_completed_buy_or_renew'=>'Accounts with positive completed purchase or renewal',
-        default=>preg_match('/^(.*)_(toman|bytes|seconds|bps|pp)$/D',$key,$m)?
+        default=>preg_match('/^(ordinary|prospective)_(duration_seconds|volume_bytes)_(purchased_total|effective_total|bonus_total)$/D',$key,$m)?
+            growthOwnerLabel($m[1].'_'.$m[3].' '.($m[2]==='volume_bytes'?'volume':'duration')).' ('.($m[2]==='volume_bytes'?'bytes':'seconds').')':
+            (preg_match('/^(.*)_(toman|bytes|seconds|bps|pp)$/D',$key,$m)?
             growthOwnerLabel($m[1]).' ('.(match($m[2]){'toman'=>'Toman','bps'=>'basis points','pp'=>'percentage points',default=>$m[2]}).')':
-            (str_ends_with($key,'_id')?growthOwnerLabel(substr($key,0,-3)).' ID':growthOwnerLabel($key))
+            (str_ends_with($key,'_id')?growthOwnerLabel(substr($key,0,-3)).' ID':growthOwnerLabel($key)))
     };
 }
 function growthOwnerRoute(array $q): array {
@@ -248,7 +250,7 @@ function growthOwnerCatalog(array $config,array $principal,array $route,string $
     $html='<h1>Capability Catalog</h1><p class="muted">Discover the installed command contract. Source support and session authorization are separate facts.</p>';
     $html.='<form class="filters" method="get" action="owner.php">'.growthOwnerHidden(['view'=>'catalog']).'<label>Search commands<input name="search" value="'.growthOwnerEscape($route['search']??'').'"></label>'.
         '<label>Required capability'.growthOwnerSelect('kind',['read','maintain','coordinate'],$filter,'All capabilities').'</label><button>Search</button></form>';
-    $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Commands</h2><div class="table-wrap" tabindex="0" role="region" aria-label="Registered commands"><table><thead><tr><th scope="col">Command</th><th scope="col">Methods</th><th scope="col">Capability</th></tr></thead><tbody>';
+    $html.='<div class="campaign-split"><section class="campaign-panel"><h2>Commands</h2><div class="table-wrap" tabindex="0" role="region" aria-label="Registered commands"><table><thead><tr><th scope="col">Command</th><th scope="col">Methods</th><th scope="col">Capability</th></tr></thead>';
     $groups=[];$remaining=$commands;
     foreach (growthOwnerWorkspaces() as [$label,$description,$tasks]) {
         $groups[$label]=array_intersect_key($remaining,$tasks);
@@ -267,9 +269,9 @@ function growthOwnerCatalog(array $config,array $principal,array $route,string $
         $groupRows.='<tr><th scope="row">'.growthOwnerLink($name,array_filter(['view'=>'catalog','command'=>$name,'search'=>$route['search']??null,'kind'=>$filter?:null,'instance'=>$route['instance']??null],static fn($v)=>$v!==null)).'</th>'.
             '<td>'.growthOwnerEscape(implode(' / ',[$d['method'],...($d['alternate_methods']??[])])).'</td><td>'.growthOwnerEscape($caps?implode(' / ',$caps):'Authenticated').'</td></tr>';
         }
-        if ($groupRows!=='') $html.='<tr class="catalog-group"><th colspan="3">'.growthOwnerEscape($label).'</th></tr>'.$groupRows;
+        if ($groupRows!=='') $html.='<tbody><tr class="catalog-group"><th colspan="3" scope="rowgroup">'.growthOwnerEscape($label).'</th></tr>'.$groupRows.'</tbody>';
     }
-    $html.='</tbody></table></div></section><section class="campaign-panel"><h2>Selected command</h2>';
+    $html.='</table></div></section><section class="campaign-panel"><h2>Selected command</h2>';
     if ($selected===null||!isset($commands[$selected])) return $html.'<p class="muted">Choose a command to inspect its exact method, scope, schema and operation requirements.</p></section></div>';
     $d=$commands[$selected];
     $instance=$route['instance']??array_key_first($principal['instances']);

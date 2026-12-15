@@ -19,7 +19,7 @@ const cases=JSON.parse(fixtureJson);
         await page.getByLabel('Username').fill('fixture-owner');
         await page.getByLabel('Password').fill('synthetic-owner-password');
         await page.getByRole('button',{name:'Sign in',exact:true}).click();
-        const report=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+        const report=page.locator('.analytics-config form[data-report-form]');
         const raw=()=>page.locator('details').filter({has:page.locator('summary').filter({hasText:/^Response JSON$/})}).last().locator('pre').first();
         await report.waitFor();
         async function verify(entry) {
@@ -61,11 +61,13 @@ const cases=JSON.parse(fixtureJson);
             document.body.append(form);form.submit();
           },{route,csrf,query:entry.query})]);
           await verify(entry);
+          await page.locator('#analytics-config > summary').click();
           await report.getByRole('button',{name:'Run report',exact:true}).click();
           await verify(entry);
           if(javascriptEnabled&&[0,2].includes(i)&&process.env.CRM_BROWSER_EVIDENCE_DIR) {
             const dir=process.env.CRM_BROWSER_EVIDENCE_DIR;
             fs.mkdirSync(dir,{recursive:true,mode:0o700});
+            await page.locator('#analytics-config > summary').click();
             const filters=report.locator('details').filter({has:page.locator('summary').filter({hasText:/^Filters & comparison$/})}).first();
             // Show the actual retained filter editor in the evidence.
             await filters.evaluate(e=>e.open=true);

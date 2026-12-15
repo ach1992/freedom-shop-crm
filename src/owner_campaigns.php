@@ -654,10 +654,10 @@ function growthOwnerCampaignArmComparison(array $row,array $out): string {
     }
     $delta=$comparison['observed_difference_pp']??$out['incremental_rate_pp']??null;
     $html.='</div><p class="chart-note muted">Rate scale: 0–100%. An unavailable rate is not plotted as zero.</p></section><section class="campaign-panel"><h2>Evidence and interpretation</h2>'.
-        growthOwnerCampaignFacts(['difference'=>$delta,'status'=>$out['status']??$row['status']??null,'window'=>$out['window_days']??$row['observation_days']??null,
+        growthOwnerCampaignFacts(['observed_difference_pp'=>$delta,'status'=>$out['status']??$row['status']??null,'window'=>$out['window_days']??$row['observation_days']??null,
             'start'=>$out['start']??null,'admission_end_exclusive'=>$out['admission_end_exclusive']??null,'observation_end_exclusive'=>$out['observation_end_exclusive']??null,
             'observed'=>$out['observed_at']??$row['observed_at']??null,'admission'=>$out['admission_window_elapsed']??$comparison['admission_window_mature']??null],
-            ['difference'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','start'=>'Registered start (UTC)','admission_end_exclusive'=>'Admission end (exclusive)','observation_end_exclusive'=>'Observation end (exclusive)','observed'=>'Observed at','admission'=>'Admission window elapsed']).
+            ['observed_difference_pp'=>'Observed difference (percentage points)','status'=>'Observation status','window'=>'Observation days','start'=>'Registered start (UTC)','admission_end_exclusive'=>'Admission end (exclusive)','observation_end_exclusive'=>'Observation end (exclusive)','observed'=>'Observed at','admission'=>'Admission window elapsed']).
         '<p class="chart-note muted">Original arms are not automatically causal proof. Compare like endpoints and windows; exposure and long-horizon retained value are separate evidence.</p>'.
         growthOwnerCampaignExtra('Intervals and comparison evidence',$comparison,['arms','observed_difference_pp','primary_endpoint']).'</section></div>';
     if (isset($out['service_reward_support'])) {
@@ -734,7 +734,7 @@ function growthOwnerCampaignComparisonOverview(array $rows,string $command): str
                 $html.='<td><strong>'.growthOwnerCampaignRate($a['rate']??null).'</strong><small class="source-age">'.
                     growthOwnerFormatNumber($k).' / '.growthOwnerFormatNumber($a['assigned']??null).'</small></td>';
             }
-            $html.='<td>'.growthOwnerDisplayValue($comparison['observed_difference_pp']??$o['incremental_rate_pp']??null,'difference').'</td>';
+            $html.='<td>'.growthOwnerDisplayValue($comparison['observed_difference_pp']??$o['incremental_rate_pp']??null,'observed_difference_pp').'</td>';
         }
         $html.='<td>'.(isset($r['error'])?'<small class="muted">Report error</small>':'').
             (empty($comparison['warnings'])?'':'<small class="source-age">Review comparison warnings</small>').
@@ -884,5 +884,5 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
     elseif ($command==='commercial_quote'&&isset($result['quote'])) $html.=growthOwnerCampaignQuote($route,$csrf,$request,$result);
     elseif (in_array($command,['measurements','outcomes','campaign_journey','experiment_review'],true)) $html.=growthOwnerCampaignMeasurements($csrf,$command,$result);
     else $html.='<p class="muted">No evidence returned for this request.</p>';
-    return $html.growthOwnerDetails('Response JSON',$result).'</div>';
+    return $html.growthOwnerSelectionReuse($result,$csrf).growthOwnerDetails('Response JSON',$result).'</div>';
 }

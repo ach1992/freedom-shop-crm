@@ -85,6 +85,14 @@ function expectedFirstBuy(facts,cutoff,days) {
     await page.getByRole('link',{name:'Back to records'}).click();
     assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
     assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'crm_committed');
+    await page.getByRole('link',{name:'Open history',exact:true}).click();
+    await page.getByLabel('Search by title or reference').fill(id);
+    await page.getByRole('button',{name:'Filter',exact:true}).click();
+    await page.getByRole('link',{name:'Open',exact:true}).click();
+    assert.equal(await page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name:'History',exact:true}).getAttribute('aria-current'),'page');
+    await page.getByRole('link',{name:'Back to history',exact:true}).click();
+    assert.equal(await page.getByLabel('Search by title or reference').inputValue(),id);
+
     const navLink = async name => {
       const link=page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name,exact:true});
       if (!await link.isVisible()) await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
@@ -247,7 +255,7 @@ function expectedFirstBuy(facts,cutoff,days) {
     await checkLayout('workspace-analytics-mobile',390);
     await page.setViewportSize({width:1280,height:900});
     await checkLayout('workspace-analytics-desktop',1280);
-    const report=page.locator('.analytics-config form').filter({has:page.getByRole('button',{name:'Run report',exact:true})});
+    const report=page.locator('.analytics-config form[data-report-form]');
     await report.locator('select[name="instance"]').selectOption('fixture');
     const day=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
     await report.locator('input[name="ws[start]"]').fill(day);

@@ -208,9 +208,11 @@ function growthOwnerFormUnionIndex(array $schema,mixed $value): ?int {
 }
 function growthOwnerFormChoiceFields(array $schema,string $name,array $value,bool $required): string {
     $selected=is_string($value['variant']??null)?$value['variant']:'';
-    $label=growthOwnerEscape($schema['owner_choice_label']??'Definition type');
+    $original=$schema;unset($original['owner_label']);
+    $commercial=$original==growthApiCommercialRequest()||$original==growthApiCommercialRequest(true);
+    $label=growthOwnerEscape($commercial?'Commercial route':($schema['owner_choice_label']??'Definition type'));
     $html='<div class="field-grid" data-union><label class="field wide"><span>'.$label.($required?' *':'').'</span>'.
-        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">Choose definition</option>';
+        '<select name="'.growthOwnerEscape($name).'[variant]" data-union-select'.($required?' required':'').'><option value="">'.($commercial?'Choose route':'Choose definition').'</option>';
     foreach ($schema['oneOf'] as $i=>$branch)
         $html.='<option value="'.$i.'"'.((string)$i===$selected?' selected':'').'>'.growthOwnerEscape(growthOwnerVariantLabel($branch,$i)).'</option>';
     $html.='</select></label>';
@@ -219,8 +221,19 @@ function growthOwnerFormChoiceFields(array $schema,string $name,array $value,boo
         $prefix=$name.'[choices]['.$i.']';
         $current=$value['choices'][$i]??null;
         $html.='<fieldset class="variant-fields wide" data-union-branch="'.$i.'"'.($active?'':' hidden disabled').'>';
-        if (growthOwnerFormIsObject($branch))
-            $html.=growthOwnerFormFields($branch,$prefix,is_array($current)?$current:growthOwnerFormInitialValues($branch),true);
+        if (growthOwnerFormIsObject($branch)) {
+            $values=is_array($current)?$current:growthOwnerFormInitialValues($branch);
+            if ($commercial) {
+                $fields=(array)$branch['properties'];
+                $requiredFields=array_intersect_key($fields,array_fill_keys($branch['required']??[],true));
+                $optionalFields=array_diff_key($fields,$requiredFields);
+                $html.=growthOwnerFormFields(array_replace($branch,['properties'=>(object)$requiredFields]),$prefix,$values,true);
+                if ($optionalFields) {
+                    $html.='<details class="field-group wide"'.(growthOwnerFormHasInput(array_intersect_key($values,$optionalFields))?' open':'').'><summary>Optional commercial inputs</summary>'.
+                        growthOwnerFormFields(array_replace($branch,['properties'=>(object)$optionalFields,'required'=>[]]),$prefix,$values,true).'</details>';
+                }
+            } else $html.=growthOwnerFormFields($branch,$prefix,$values,true);
+        }
         else
             $html.='<label class="field"><span>Definition JSON</span><textarea name="'.growthOwnerEscape($prefix).'" rows="5" required>'.growthOwnerEscape(is_string($current)?$current:(($branch['nullable']??false)?'null':'')).'</textarea></label>';
         $html.='</fieldset>';
@@ -249,7 +262,10 @@ function growthOwnerFormRepeatItem(array $schema,string $prefix,array $value=[])
             '<button class="secondary" type="button" data-repeat-remove>Remove stage</button></details>';
     }
     $plan=($schema['owner_plan_step']??false)===true;
-    return '<div class="repeat-item" data-repeat-row>'.($plan?'<h3>Plan step</h3>':'').growthOwnerFormFields(growthOwnerFormItemSchema($schema),$prefix,$value,true).
+    $quote=$schema==growthApiCommercialRequest();
+    $item=growthOwnerFormItemSchema($schema);
+    if ($quote) $item['properties']->value+=['owner_label'=>'Customer quote request'];
+    return '<div class="repeat-item" data-repeat-row>'.($plan?'<h3>Plan step</h3>':'').growthOwnerFormFields($item,$prefix,$value,true).
         '<button class="secondary" type="button" data-repeat-remove>'.($plan?'Remove step':'Remove item').'</button></div>';
 }
 function growthOwnerFormRepeatFields(array $schema,string $name,array $value,bool $required): string {
