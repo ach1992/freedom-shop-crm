@@ -533,8 +533,22 @@ textarea.plain-text { font-family: inherit; }
 .analytics-table td,.analytics-table th { vertical-align: top; padding: .65rem; min-width:5rem; max-width:22rem; }
 .analytics-table td { overflow-wrap:anywhere; }
 .analytics-table td .readable-facts { min-inline-size: 8rem; }
+.comparison-values .numeric-heading,.comparison-values td:not([rowspan]) { text-align:end; font-variant-numeric:tabular-nums; }
+.comparison-values tbody + tbody tr:first-child > * { border-block-start:2px solid var(--line); }
+.analytics-comparison .analytics-report-stats { align-items:flex-start; }
+.analytics-comparison .analytics-report-stats > div { flex:1 1 11rem; flex-direction:column; min-width:0; overflow-wrap:anywhere; }
+.comparison-totals td small { display:none; }
+.quote-economics .campaign-facts { grid-template-columns:minmax(0,2fr) minmax(0,1fr); margin-block:.8rem; gap:.4rem .75rem; }
+.quote-economics .campaign-facts dd { margin:0; text-align:end; }
+@media (max-width: 48rem) {
+ .comparison-totals table,.comparison-totals tbody { display:block; width:100%; min-inline-size:0; }
+ .comparison-totals thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+ .comparison-totals tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .comparison-totals tbody th { grid-column:1 / -1; max-width:none; overflow-wrap:anywhere; }
+ .comparison-totals tbody td:not([rowspan]) { min-width:0; text-align:start; }
+ .comparison-totals td small { display:block; color:var(--muted); }
+}
 .analytics-table td details { min-inline-size: 7rem; }
-.analytics-metric-label { display: block; margin-block-start: .5rem; }
 .analytics-empty { padding: .75rem 0; }
 .analytics-comparison { border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; margin-block: .85rem; }
 @media(max-width: 1150px) {

@@ -490,6 +490,44 @@ function growthOwnerSelectionReuse(array $result,string $csrf): string {
     }
     return $html.'</div></section>';
 }
+function growthOwnerQuoteSensitivity(array $e): string {
+    $boundary=(array)($e['break_even']??[]);
+    $bps=$boundary['feasible_integer_bps']??null;
+    $direction=match($boundary['direction']??null) {
+        'at_least'=>'At least','at_most'=>'At most',default=>null
+    };
+    // The fractional crossing is approximate. Only the model's feasible
+    // whole basis point has the promised direction at the boundary.
+    $threshold=match($boundary['status']??null) {
+        'any_rate'=>'Any rate from 0% to 100%',
+        'unattainable'=>'Unattainable from 0% to 100%',
+        'attainable'=>is_int($bps)&&$direction!==null?
+            $direction.' '.number_format($bps/100,2,'.','').'% ('.growthOwnerFormatNumber($bps).' bps)':'Not available',
+        default=>'Not available'
+    };
+    $html='<h3>Break-even against ordinary terms</h3><p><strong>'.$threshold.'</strong> · Offer conversion needed to match or exceed ordinary contribution.</p>';
+    if (($e['whole_scope_quote_coverage']??null)!==true)
+        $html.='<p class="coverage-warning">Incomplete quote coverage. Estimates apply only to paired requests.</p>';
+    $rows=(array)($e['sensitivity']??[]);
+    if (!$rows) return $html.'<p class="muted">No sensitivity scenarios supplied.</p>';
+    $html.='<h3>Offer sensitivity</h3><p class="muted">Positive differences favor the offer under these assumptions. Negative headroom exceeds modeled capacity. No capacity is reserved.</p>'.
+        '<div class="table-wrap campaign-table comparison-values" tabindex="0" role="region" aria-label="Offer sensitivity"><table><thead><tr>';
+    $html.='<th scope="col">Assumed rate</th>';
+    foreach (['Expected conversions','Contribution (Toman)','Vs ordinary (Toman)','Vs no action (Toman)','Headroom (conversions)'] as $label)
+        $html.='<th scope="col" class="numeric-heading">'.$label.'</th>';
+    $html.='</tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $r=(array)$row;$rate=$r['offer_conversion_bps']??null;
+        $html.='<tr><th scope="row">'.(is_int($rate)?number_format($rate/100,2,'.','').'%':'Not available').'</th>'.
+            '<td>'.growthOwnerDecisionNumber($r['expected_conversions']??null).'</td>'.
+            '<td>'.growthOwnerDecisionNumber($r['expected_contribution_toman']??null).'</td>';
+        foreach (['incremental_contribution_toman','incremental_vs_no_action_toman','capacity_headroom_conversions'] as $key)
+            $html.='<td>'.growthOwnerDecisionNumber($r[$key]??null,true).'</td>';
+        $html.='</tr>';
+    }
+    return $html.'</tbody></table></div>';
+}
+
 function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,array $result): string {
     $quote=(array)($result['quote']??[]);$ordinary=(array)($quote['ordinary_prices']??[]);$prospective=(array)($quote['prospective_prices']??[]);
     $comparison=(array)($quote['price_comparison']??[]);$paired=$quote['comparable_requests']??null;
@@ -525,9 +563,10 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
         }
         $html.=growthOwnerDetails('Overlapping operational markers',$p['operational_markers']??[]).'</section>';
     }
-    if (is_array($quote['economic_comparison']??null)) {
-        $e=$quote['economic_comparison'];
-        $html.='<section class="campaign-panel"><h2>Economic alternatives</h2>'.
+    // The Native dispatcher preserves JSON objects for exact evidence.
+    if (isset($quote['economic_comparison'])) {
+        $e=(array)$quote['economic_comparison'];
+        $html.='<section class="campaign-panel quote-economics"><h2>Economic alternatives</h2>'.
             '<p class="muted">Explicit assumptions over paired known quotes. Estimated contribution, not realized profit. Unknown prices or costs are not zero.</p>'.
             growthOwnerCampaignFacts($e,['population'=>'Population basis','scope_requests'=>'Requests in scope','paired_requests'=>'Paired known requests',
                 'unpaired_requests'=>'Unpaired requests','observation_days'=>'Observation days','fixed_incremental_toman'=>'Fixed incremental cost (Toman)','launch_authorized'=>'Launch authorized']).
@@ -535,15 +574,17 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
         foreach (['ordinary_without_proposed_offer'=>'Ordinary','proposed_offer'=>'Proposed offer','no_action_under_ordinary_terms'=>'No action'] as $key=>$label) {
             $arm=(array)($e[$key]??[]);
             $html.='<tr><th scope="row">'.$label.'</th>';
-            foreach (['expected_contribution_toman','expected_service_reward_per_conversion_toman','service_reward_cost_basis'] as $f)
-                $html.='<td>'.growthOwnerDisplayValue($arm[$f]??null).'</td>';
-            $html.='</tr>';
+            foreach (['expected_contribution_toman','expected_service_reward_per_conversion_toman'] as $f)
+                $html.='<td>'.growthOwnerDecisionNumber($arm[$f]??null).'</td>';
+            $basis=$arm['service_reward_cost_basis']??null;
+            $html.='<td>'.growthOwnerDisplayValue(is_string($basis)?growthOwnerLabel($basis):null).'</td></tr>';
         }
         $offer=(array)($e['proposed_offer']??[]);
         $html.='</tbody></table></div>'.growthOwnerCampaignFacts($offer,
             ['incremental_contribution_toman'=>'Estimated difference vs ordinary (Toman)','incremental_vs_no_action_toman'=>'Estimated difference vs no action (Toman)',
             'expected_service_reward_credit_toman'=>'Estimated Wallet reward credits (Toman)']).
-            growthOwnerDetails('Break-even, sensitivity and assumptions',$e).'</section>';
+            growthOwnerQuoteSensitivity($e).
+            growthOwnerDetails('Break-even, sensitivity and assumptions',$quote['economic_comparison']).'</section>';
     }
     if (isset($quote['reward_evidence'])) {
         $rewards=(array)$quote['reward_evidence'];

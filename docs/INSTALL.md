@@ -96,9 +96,12 @@ and the original response JSON available. Peer ID matches are not person
 deduplication. Local order and marketing flags do not establish live provider
 entitlement or consent. Tables and charts use the returned evidence, not
 estimated or invented totals. Cohort follow-up means elapsed days after
-registration or first observed purchase, not a rolling lookback. The selected
-horizon and eligible/mature denominators are shown; monthly retained sales and
-current evidence counts are independent. Purchased allowance compares explicit
+registration or first observed purchase, not a rolling lookback. The
+monthly rate chart follows each selected horizon across UTC cohort months.
+Use Rates and exact counts to compare observed first purchases per mature
+eligible registration or repeat subscriptions per mature first buyer.
+Missing months and windows without mature accounts break the line.
+Monthly retained sales and current evidence counts are independent. Purchased allowance compares explicit
 current and previous rolling windows; their overlapping lengths are not
 additive. Edited inputs are not applied until Run report. The report builder
 retains pagination and exact
@@ -113,7 +116,18 @@ allowance retains its exact unit table behind an explicit disclosure. Dataset/mo
 the registered semantic query contract; date fields accept UTC dates or exact
 epochs, while timezone controls calendar grouping. Result charts distinguish
 observed sparse periods, compatible metrics and current/previous windows;
-charts of paged groups are marked as page-only. Decision intelligence groups optional filters, ranking and economic assumptions in disclosures; results show the actual current/previous rolling windows and distinguish matched accounts from source population. Each actionable opportunity signal offers its corresponding decision review directly,
+charts of paged groups are marked as page-only. Comparison totals cover all
+matching groups. Relative change divides by the previous value. Share of
+change divides an additive group delta by the full delta for that component.
+Opposing movements can produce negative shares or shares above 100%.
+Zero or unknown denominators leave the percentage unavailable.
+For purchase events, request positive_events and net_toman together to see
+the event-count effect at the previous mean and the mean-value effect at the
+current count. This arithmetic requires complete retained date coverage,
+positive counts and equal, non-overlapping windows. Effects reconcile before
+display rounding and do not establish causation. Exact records remain available.
+
+Decision intelligence groups optional filters, ranking and economic assumptions in disclosures; results show the actual current/previous rolling windows and distinguish matched accounts from source population. Each actionable opportunity signal offers its corresponding decision review directly,
 with pending feedback; the review predicate is not interpreted as exact discovery membership.
 The result identifies applied inputs, and the Summary view avoids returning ranked
 account rows when only aggregate evidence is needed. Planning shows profile and proposal evidence with conflict coverage; Inbox quick status filters retain the existing exact journal query and All records. Campaign observation days remain relative to registered start, not a rolling window.
@@ -157,7 +171,11 @@ review present distinct observed evidence with explicit scope, units,
 unknown values and exact response JSON. Commercial Quote groups required route
 inputs before optional assumptions, distribution and paging settings. Distribution
 results show the requested dimensions in their registered order with units and
-request counts. A returned selection handle can be imported into Audience Preview
+request counts. With economic assumptions the report shows the feasible
+whole-basis-point threshold against ordinary terms and sensitivity against
+both ordinary terms and no action. Read the direction carefully. Negative
+headroom exceeds the assumed capacity. These estimates use paired requests
+only and grant no reservation or permission to launch. A returned selection handle can be imported into Audience Preview
 or Commercial Quote without executing a read, then submitted with the requested
 purpose or completed quote template; the source and membership digest are
 revalidated by the existing dispatcher. This is not a frozen send list or

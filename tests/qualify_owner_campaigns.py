@@ -41,6 +41,21 @@ def seed_campaign_measurement(app,env,cfg,native_result,sql):
             journey=dict(format_version=1,journeys=[journey]))),text=True)
 
 
+def decision_quote():
+    """Same synthetic economics for the API, authenticated Owner and Chromium."""
+    def arm(rate):
+        return dict(conversion_bps=rate,refund_toman=0,provisioning_toman=10,
+            traffic_toman=0,payment_fees_toman=0,support_toman=0,other_toman=0,
+            service_reward_toman=0,per_assigned_toman=0,new_cash_toman=0)
+    scenario=dict(mode="campaign",terms=dict(title="Fixture proposal",type="percent",amount=70,
+        priority=100,remaining=100,limit=1,config=dict(routes=["standard"],stack=True)),
+        prospective_group=dict(kind="users",ids=[1001]))
+    return dict(requests=[dict(customer_id=i,route="standard",plan_id=7) for i in (1001,1003)],
+        view="summary",scenario=scenario,economics=dict(ordinary=arm(2000),offer=arm(5000),no_action=arm(1000),
+            fixed_incremental_toman=5,capacity_conversions=1,observation_days=7,
+            evidence_ref="synthetic-assumptions",offer_conversion_bps=[0,3000,7500]))
+
+
 def qualify_campaign_views(web,cookie,token,api,native_result):
     base=dict(csrf=token,instance="fixture",method="POST",web_action="run_request")
     def request(q,subaction=None,extra=None):
@@ -108,6 +123,20 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     assert [body.index(h+"</th>") for h in headers]==sorted(body.index(h+"</th>") for h in headers)
     assert "Exact record" in body and "Unknown / not available" in body
     assert "Applied request" in body and "View: distribution</li>" in body and "Requests: 1 entry</li>" in body
+
+    query=json.dumps(decision_quote())
+    r,body=read("commercial_quote",query=query)
+    expected=api("commercial_quote","fixture",extra_query={"query":query})
+    assert r["ok"] and expected["ok"],(r,expected)
+    e=r["quote"]["economic_comparison"]
+    assert e==expected["quote"]["economic_comparison"] and not e["launch_authorized"],e
+    assert e["paired_requests"]==2 and e["break_even"]["direction"]=="at_least",e
+    rate=e["break_even"]["feasible_integer_bps"]
+    assert rate==3000 and "At least 30.00% (3,000 bps)" in body
+    assert '<td>77.5</td><td>+49.5</td><td>+63.5</td><td>-0.5</td>' in body
+    assert '<th scope="row">75.00%</th><td>1.5</td>' in body and '<td>-0.5</td>' in body
+    assert "Break-even, sensitivity and assumptions" in body and "No capacity is reserved" in body
+    print("OWNER_SENSITIVITY_PASS paired Native quote, threshold, headroom, exact API parity",flush=True)
 
     # Read-only selection reuse: the import route must not run a report.
     selection=dict(operation="select",selection=dict(kind="customer_ids",customer_ids=[1001]))

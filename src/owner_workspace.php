@@ -302,6 +302,16 @@ function growthOwnerQueryValue(mixed $value,string $key='',bool $filter=false): 
     if ($value==='') return 'Explicit empty string';
     return is_scalar($value)?(string)$value:growthJson($value);
 }
+// Preserve canonical integers. Decimal estimates and ratios are rounded only here.
+function growthOwnerDecisionNumber(mixed $value,bool $signed=false,bool $ratio=false): string {
+    if (!is_numeric($value)||!is_finite((float)$value)) return growthOwnerFormatNumber(null);
+    $sign=$signed&&$value>0?'+':'';
+    if (!$ratio&&!is_float($value)) return $sign.growthOwnerFormatNumber($value);
+    $n=(float)$value*($ratio?100:1);
+    if ($n!=0&&abs($n)<0.005) $text=sprintf('%.3g',$n);
+    else $text=rtrim(rtrim(number_format($n,2,'.',','),'0'),'.');
+    return $sign.growthOwnerEscape($text).($ratio?'%':'');
+}
 function growthOwnerDisplayValue(mixed $value,string $key=''): string {
     if ($value===null) return '<span class="unknown">Unknown / not available</span>';
     if (is_bool($value)) return $value?'Yes':'No';
