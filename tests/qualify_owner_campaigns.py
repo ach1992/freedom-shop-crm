@@ -50,7 +50,8 @@ def decision_quote():
     scenario=dict(mode="campaign",terms=dict(title="Fixture proposal",type="percent",amount=70,
         priority=100,remaining=100,limit=1,config=dict(routes=["standard"],stack=True)),
         prospective_group=dict(kind="users",ids=[1001]))
-    return dict(requests=[dict(customer_id=i,route="standard",plan_id=7) for i in (1001,1003)],
+    return dict(definition=dict(kind="users",ids=[1001,1003]),request=dict(route="standard",plan_id=7),
+        preflight=dict(purpose="marketing"),
         view="summary",scenario=scenario,economics=dict(ordinary=arm(2000),offer=arm(5000),no_action=arm(1000),
             fixed_incremental_toman=5,capacity_conversions=1,observation_days=7,
             evidence_ref="synthetic-assumptions",offer_conversion_bps=[0,3000,7500]))
@@ -124,10 +125,34 @@ def qualify_campaign_views(web,cookie,token,api,native_result):
     assert "Exact record" in body and "Unknown / not available" in body
     assert "Applied request" in body and "View: distribution</li>" in body and "Requests: 1 entry</li>" in body
 
-    query=json.dumps(decision_quote())
-    r,body=read("commercial_quote",query=query)
-    expected=api("commercial_quote","fixture",extra_query={"query":query})
-    assert r["ok"] and expected["ok"],(r,expected)
+    heading="Audience and operational preflight"
+    assert heading not in body
+    def preflight(q,arms):
+        query=json.dumps(q)
+        r,body=read("commercial_quote",query=query)
+        expected=api("commercial_quote","fixture",extra_query={"query":query})
+        assert r["ok"] and expected["ok"],(r,expected)
+        p=r["quote"]["preflight"]
+        # Independent reads can cross a second. Preserve both exact receipts.
+        def comparable(value):
+            return dict(value,scope={k:v for k,v in value["scope"].items() if k!="as_of"})
+        assert comparable(p)==comparable(expected["quote"]["preflight"])
+        assert not p["launch_authorized"] and not p["scope"]["membership_frozen"]
+        assert heading in body and "Deliverable quote and reward coverage" in body
+        assert "Overlapping operational markers" in body and "Observed delivery preferences are not launch clearance" in body
+        evidence=re.findall(r'<summary>Quote statuses and reasons</summary><pre>(.*?)</pre>',body,re.S)
+        assert [json.loads(unescape(item)) for item in evidence]==[
+            dict(statuses=p["deliverable_quote_statuses"][arm],reasons=p["deliverable_quote_reasons"][arm])
+            for arm in arms]
+        return r,body,expected
+    ordinary=dict(definition=dict(kind="users",ids=[1001,1002]),request=dict(route="standard",plan_id=7),
+                  preflight=dict(purpose="marketing"))
+    r,body,_=preflight(ordinary,["ordinary"])
+    scope=r["quote"]["preflight"]["scope"]
+    assert scope["observed_members"]["count"]==2 and scope["observed_deliverable"]["count"]==1,scope
+    assert "Economic alternatives</h2>" not in body
+    r,body,expected=preflight(decision_quote(),["ordinary","prospective"])
+    print("OWNER_QUOTE_PREFLIGHT_PASS optional typed scope, consent, one/two arms and exact status parity",flush=True)
     e=r["quote"]["economic_comparison"]
     assert e==expected["quote"]["economic_comparison"] and not e["launch_authorized"],e
     assert e["paired_requests"]==2 and e["break_even"]["direction"]=="at_least",e

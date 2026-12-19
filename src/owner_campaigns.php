@@ -549,21 +549,24 @@ function growthOwnerCampaignQuote(array $route,string $csrf,?array $request,arra
     $html.='</section><section class="campaign-panel"><h2>Interpretation</h2><p>Native prices are conditional local observations, not admission or reserved capacity. Quotes do not establish realized revenue or profit.</p>'.
         growthOwnerCampaignFacts($quote,['comparable_requests'=>'Comparable requests','incremental_saving_toman'=>'Paired difference (Toman)']).
         growthOwnerCampaignExtra('Allowance, audience, preflight and economic evidence',$quote,['ordinary_prices','prospective_prices','comparable_requests','incremental_saving_toman','page','ordinary_units','prospective_units','reward_evidence','preflight','economic_comparison']).'</section></div>';
-    if (is_array($quote['preflight']??null)) {
-        $p=$quote['preflight'];
+    // Read typed JSON objects at each keyed level, leaving exact records intact.
+    if (isset($quote['preflight'])) {
+        $p=(array)$quote['preflight'];
+        $exposure=(array)($p['deliverable_reward_exposure']??[]);
+        $statuses=(array)($p['deliverable_quote_statuses']??[]);
+        $reasons=(array)($p['deliverable_quote_reasons']??[]);
         $html.='<section class="campaign-panel"><h2>Audience and operational preflight</h2>'.
             growthOwnerCampaignAudience((array)$p['scope']).
             '<h3>Deliverable quote and reward coverage</h3><p class="muted">Observed delivery preferences are not launch clearance. Quote maximums are not earned credits.</p>';
         foreach (['ordinary'=>'Ordinary','prospective'=>'Prospective'] as $key=>$label) {
-            if (!isset($p['deliverable_reward_exposure'][$key])) continue;
-            $html.='<h4>'.$label.'</h4>'.growthOwnerCampaignFacts((array)$p['deliverable_reward_exposure'][$key],
+            if (!isset($exposure[$key])) continue;
+            $html.='<h4>'.$label.'</h4>'.growthOwnerCampaignFacts((array)$exposure[$key],
                 ['maximum_total_toman'=>'Known maximum total (Toman)','known_requests'=>'Known reward requests','unknown_requests'=>'Unknown requests','conditional_requests'=>'Conditional requests']).
-                growthOwnerDetails('Quote statuses and reasons',['statuses'=>$p['deliverable_quote_statuses'][$key]??[],
-                    'reasons'=>$p['deliverable_quote_reasons'][$key]??[]]);
+                growthOwnerDetails('Quote statuses and reasons',['statuses'=>$statuses[$key]??[],
+                    'reasons'=>$reasons[$key]??[]]);
         }
         $html.=growthOwnerDetails('Overlapping operational markers',$p['operational_markers']??[]).'</section>';
     }
-    // The Native dispatcher preserves JSON objects for exact evidence.
     if (isset($quote['economic_comparison'])) {
         $e=(array)$quote['economic_comparison'];
         $html.='<section class="campaign-panel quote-economics"><h2>Economic alternatives</h2>'.

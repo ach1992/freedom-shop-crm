@@ -171,7 +171,10 @@ review present distinct observed evidence with explicit scope, units,
 unknown values and exact response JSON. Commercial Quote groups required route
 inputs before optional assumptions, distribution and paging settings. Distribution
 results show the requested dimensions in their registered order with units and
-request counts. With economic assumptions the report shows the feasible
+request counts. When preflight is requested, Audience and operational
+preflight separates matches from observed deliverable accounts and shows
+overlap, operational markers and reward coverage under each quoted alternative.
+With economic assumptions the report shows the feasible
 whole-basis-point threshold against ordinary terms and sensitivity against
 both ordinary terms and no action. Read the direction carefully. Negative
 headroom exceeds the assumed capacity. These estimates use paired requests
