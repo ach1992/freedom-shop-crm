@@ -56,29 +56,30 @@ function growthOwnerChartTable(array $labels,array $rows,string $caption): strin
 /** Each series supplies its own actual temporal labels. Unknown or absent
  * buckets break lines; a single observed point is meaningful and is marked.
  * Do not connect across missing buckets, even if another series has data. */
-function growthOwnerChartTrend(string $title,string $dimension,array $series,string $timezone,string $note): string {
+function growthOwnerChartTrend(string $title,string $dimension,array $series,string $timezone,string $note,bool $boundedPercentage=false): string {
     if (count($series)>6) {
         $html='';
-        foreach ($series as $s) $html.=growthOwnerChartTrend($title.' · '.$s['label'],$dimension,[$s],$timezone,$note.' · Separate scale.');
+        foreach ($series as $s) $html.=growthOwnerChartTrend($title.' · '.$s['label'],$dimension,[$s],$timezone,$boundedPercentage?$note:$note.' · Separate scale.',$boundedPercentage);
         return $html;
     }
     try {$tz=new DateTimeZone($timezone);}catch(Throwable){return '';}
     $all=[];$labels=[];$values=[];$sets=[];
     foreach (array_values($series) as $i=>$s) {
         $labels[]=$s['label'];$set=[];
-        foreach ($s['points'] as [$label,$value]) {
+        foreach ($s['points'] as $point) {
+            [$label,$value]=$point;
             $b=growthOwnerAnalyticsBucket($dimension,(string)$label,$tz);
             if ($b===null||isset($set[$b[0]])) return '';
             $n=growthOwnerChartNumber($value);
-            $set[$b[0]]=['next'=>$b[1],'value'=>$n,'exact'=>$value];
+            $set[$b[0]]=['next'=>$b[1],'value'=>$n,'exact'=>$point['display']??$value];
             $all[$b[0]]=(string)$label;
             if ($n!==null) $values[]=$n;
         }
         ksort($set,SORT_NUMERIC);$sets[]=$set;
     }
-    if (!$values) return '';
+    if (!$values) return $boundedPercentage&&$all?'<p class="muted">'.growthOwnerEscape($title).' · No mature rate available.</p>':'';
     ksort($all,SORT_NUMERIC);$times=array_keys($all);$first=$times[0];$last=end($times);
-    [$lo,$hi]=growthOwnerChartScale($values);
+    [$lo,$hi]=$boundedPercentage?[0.,100.]:growthOwnerChartScale($values);
     $x=static fn($t)=>$last===$first?343:92+($t-$first)/($last-$first)*502;
     $y=static fn($v)=>170-($v-$lo)/($hi-$lo)*142;
     $c='growthOwnerChartCoord';
@@ -87,7 +88,7 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
     $html.='<div class="analytics-line-scroll" role="region" aria-label="Observed trend chart" tabindex="0"><svg viewBox="0 0 660 218" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">';
     $ticks=array_unique([$lo,($lo+$hi)/2,0.,$hi],SORT_REGULAR);sort($ticks,SORT_NUMERIC);
     foreach ($ticks as $tick) {
-        $yy=$c($y($tick));$html.='<line class="analytics-axis" x1="92" x2="594" y1="'.$yy.'" y2="'.$yy.'"/><text class="analytics-axis-label" x="84" y="'.$c($y($tick)+4).'" text-anchor="end">'.growthOwnerEscape(growthOwnerAnalyticsAxisLabel((float)$tick)).'</text>';
+        $yy=$c($y($tick));$html.='<line class="analytics-axis" x1="92" x2="594" y1="'.$yy.'" y2="'.$yy.'"/><text class="analytics-axis-label" x="84" y="'.$c($y($tick)+4).'" text-anchor="end">'.growthOwnerEscape(growthOwnerAnalyticsAxisLabel((float)$tick)).($boundedPercentage?'%':'').'</text>';
     }
     foreach ($sets as $i=>$set) {
         $previous=null;$class=count($sets)===1?'':' '.growthOwnerChartSeriesClass($i);
@@ -105,8 +106,8 @@ function growthOwnerChartTrend(string $title,string $dimension,array $series,str
         $values=[];foreach ($sets as $set) $values[]=$set[$t]['exact']??null;
         $rows[]=[$label,$values];
     }
-    return $html.'</svg></div><p class="help">Axis labels are abbreviated; exact observed values are below.<span class="analytics-scroll-hint"> Scroll the chart horizontally when needed.</span></p>'.
-        growthOwnerChartTable($labels,$rows,'Exact trend values').'</figure>';
+    return $html.'</svg></div><p class="help">'.($boundedPercentage?'Rates are rounded. See observed counts and denominators below.':'Axis labels are abbreviated; exact observed values are below.').'<span class="analytics-scroll-hint"> Scroll the chart horizontally when needed.</span></p>'.
+        growthOwnerChartTable($labels,$rows,$boundedPercentage?'Rates and exact counts':'Exact trend values').'</figure>';
 }
 /** Same-unit categorical series. Signed values share a visible zero
  * baseline. A missing value is not drawn; all exact cells remain available.

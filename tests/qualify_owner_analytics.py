@@ -112,6 +112,12 @@ def qualify_analytics_views(web,cookie,token,api):
         else:assert data["monthly_sales"]==monthly,data
         assert f'Applied follow-up: {days} days' in body and 'All retained months, independent of cohort follow-up days' in body
         assert f'{repeat} of {mature} mature eligible accounts' in body
+        section=body.split('First observed BUY cohorts</h3>',1)[1].split('</section>',1)[0]
+        assert "Repeat subscription rate by cohort month (%)" in section
+        if mature:
+            assert f"{100*repeat}% ({repeat} of 1)" in section and "Rates and exact counts" in section
+        else:
+            assert "No mature rate available" in section and "Rates and exact counts" not in section
     print("OWNER_ANALYTICS_WINDOW_PASS typed Owner form, independent expected window totals and maturity, exact API parity, visible applied horizons",flush=True)
     print("OWNER_ANALYTICS_NATIVE_PASS 12 dataset/mode reads, continuation, drift, comparison and three evidence workspaces",flush=True)
 
@@ -185,6 +191,7 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
         for name,source in got["instances"].items():
             a=source["analytics"];b=expected["instances"][name]["analytics"]
             assert a["page"]==b["page"] and a["result_sha256"]==b["result_sha256"],(name,a,b)
+            assert a.get("comparison")==b.get("comparison"),(name,a,b)
         return got,body
     try:
         seed(main,keys[0],"INCREASE_VOLUME_1",76544)
@@ -208,6 +215,17 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
         prev=dict(q,start=end-60*86400,end_exclusive=end-30*86400)
         got,body=read(dict(q,compare_to=dict(start=prev["start"],end_exclusive=prev["end_exclusive"])),"fixture")
         assert "Actual calendar dates in each window" in body and 'class="analytics-point chart-series-1"' in body
+        compare=dict(routes,metrics=["net_toman","positive_events","distinct_known_accounts"],limit=1,
+            compare_to=dict(start=prev["start"],end_exclusive=prev["end_exclusive"]))
+        for offset,share in enumerate(("+253.09%","-153.09%")):
+            request=dict(compare,offset=offset)
+            got,body=read(request,"fixture")
+            data=got["instances"]["fixture"]["analytics"]
+            assert data["page"]["total"]==2 and data["page"]["returned"]==1
+            assert data["comparison"]["additive_totals"]["net_toman"]==dict(current=200000,previous=250000,absolute=-50000,relative=-0.2)
+            assert all(v in body for v in ("-50,000","-20%","250,000 → 100,000","+250,000","-300,000",share,
+                "Distinct known accounts · Observed","Distinct known accounts · Exact","Not additive","Exact record")),body[-1800:]
+        print("OWNER_SALES_EFFECTS_PASS identical full-scope breakdown across two pages, signed shares",flush=True)
         # Exact GET route uses the same authorized Native dispatcher. Only
         # explicit trend requests execute the extra analytical read.
         initial=web(dict(view="overview"),cookie=cookie)[1]
@@ -243,7 +261,9 @@ def qualify_visual_reports(work,env,app,web,cookie,token,api,sql,cfg,save):
         print("OWNER_ALLOWANCE_UNITS_PASS exact API parity, known GiB/days, partial finite subtotal and preserved unknown evidence",flush=True)
         if os.environ.get("CRM_BROWSER_RUNTIME"):
             with owner_browser_bridge(work,env,app) as base:
-                run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,json.dumps(q))
+                from qualify_owner_campaigns import decision_quote
+                run_browser_fixture(os.environ["CRM_BROWSER_RUNTIME"],"owner_visual_charts_browser.cjs",base,
+                    json.dumps(dict(compare=compare,quote=decision_quote())))
         qualify_small_allowance_axes(work,env,app,web,cookie,token,api,sql,expanded,end)
         print("OWNER_VISUAL_REPORTS_PASS actual two-source daily observations, exact known net, route shares, paging suppression, grouped time series, comparison and explicit Overview GET",flush=True)
     finally:

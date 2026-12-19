@@ -141,6 +141,75 @@ const {chromium}=require(runtime);
       }
       await page.setViewportSize({width:1440,height:900});
     }
+    const requests=JSON.parse(query);
+    const report=async(view,command,fields)=>{
+      const url=base+'?view='+view+'&command='+command;
+      await page.goto(url);
+      // Submit the same authenticated Owner request as the parity fixture.
+      await Promise.all([page.waitForNavigation(),page.evaluate(({command,fields})=>{
+        const form=document.createElement('form');
+        form.method='post';
+        const csrf=document.querySelector('input[name=csrf]').value;
+        for(const [name,value] of Object.entries({csrf,web_action:'run_request',instance:'fixture',method:'GET',command,...fields})){
+          const input=document.createElement('input');
+          input.type='hidden';input.name=name;input.value=value;form.append(input);
+        }
+        document.body.append(form);form.submit();
+      },{command,fields})]);
+    };
+    const inspect=async(label,panel,region)=>{
+      for(const [width,theme] of [[1440,'light'],[768,'dark'],[320,'light'],[390,'dark']]){
+        await page.setViewportSize({width,height:900});
+        const toggle=page.getByRole('button',{name:'Switch to '+theme+' appearance'});
+        if(await toggle.count())await toggle.first().click();
+        assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme||
+          (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')),theme);
+        if(label==='sales'){
+          const totals=panel.getByRole('region',{name:'Totals across all matching groups'});
+          assert.equal(await totals.getByRole('table').count(),1);
+          assert.ok(await totals.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        }
+        await region.focus();
+        assert.ok(await region.evaluate(el=>el===document.activeElement&&el.tabIndex===0));
+        if(await region.evaluate(el=>el.scrollWidth>el.clientWidth)){
+          await region.evaluate(el=>el.scrollLeft=0);
+          await page.keyboard.press('ArrowRight');
+          await page.waitForFunction(el=>el.scrollLeft>0,await region.elementHandle(),{timeout:2000});
+          await region.evaluate(el=>el.scrollLeft=0);
+        }
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+        if(process.env.CRM_BROWSER_EVIDENCE_DIR){
+          await panel.screenshot({path:path.join(process.env.CRM_BROWSER_EVIDENCE_DIR,label+'-'+width+'.jpg'),type:'jpeg',quality:80});
+        }
+      }
+      await page.setViewportSize({width:1440,height:900});
+    };
+    await report('analytics','analytics',{query:JSON.stringify(requests.compare)});
+    const comparison=page.locator('.analytics-comparison');
+    assert.match(await comparison.innerText(),/250,000 → 100,000/);
+    const groups=page.getByRole('region',{name:'Changes by returned group'});
+    assert.match(await groups.innerText(),/\+253\.09%/);
+    await inspect('sales',comparison,groups);
+    await report('analytics','intelligence',{days:'30'});
+    const cohort=page.locator('.analytics-line').filter({hasText:'Repeat subscription rate by cohort month'});
+    assert.deepEqual(await cohort.locator('svg text[x="84"]').allTextContents(),['0%','50%','100%']);
+    const disclosure=cohort.locator('summary').first();
+    await disclosure.focus();await page.keyboard.press('Enter');
+    const counts=cohort.locator('.chart-exact-table');
+    assert.match(await counts.innerText(),/100% \(1 of 1\)/);
+    await inspect('repeat',cohort,counts);
+    await report('campaigns','commercial_quote',{query:JSON.stringify(requests.quote)});
+    const preflight=page.locator('.campaign-panel').filter({has:page.getByRole('heading',{name:'Audience and operational preflight'})});
+    assert.match(await preflight.innerText(),/Observed deliverable/);
+    assert.match(await preflight.innerText(),/Launch authorized\s+No/);
+    const markers=preflight.getByText('Overlapping operational markers',{exact:true});
+    await markers.focus();await page.keyboard.press('Enter');
+    assert.ok(await preflight.getByText(/has_unresolved/).first().isVisible());
+    await inspect('preflight',preflight,preflight.getByRole('region',{name:'Audience overlap'}));
+    const sensitivity=page.getByRole('region',{name:'Offer sensitivity'});
+    assert.match(await sensitivity.innerText(),/75\.00%/);
+    await inspect('offer',sensitivity.locator('..'),sensitivity);
+    console.log('OWNER_DECISION_BROWSER_PASS authenticated sales, cohort and scenario evidence at 1440/768/320/390, keyboard and page width');
     assert.deepEqual(errors,[]);
     console.log('OWNER_ALLOWANCE_UNIT_BROWSER_PASS actual partial and known quantities, converted axes and exact tables, independent byte/second values, narrow and desktop');
     console.log('OWNER_VISUAL_CHART_BROWSER_PASS actual multi-source chart, independent values, applied UTC dates, missing observations, narrow and dark layout');

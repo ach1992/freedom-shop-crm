@@ -411,6 +411,76 @@ class OperationContractTests(unittest.TestCase):
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,text=True,capture_output=True,check=True).stdout)
         self.assertEqual(result["checks"],46)
 
+    def test_owner_comparison_evidence(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $coverage=['financial_date_coverage_complete'=>true];
+        $comparison=['previous_coverage'=>$coverage,'equal_elapsed_duration'=>true,'overlapping_windows'=>false];
+        $totals=['net_toman'=>['previous'=>'9223372036854775808','current'=>'18446744073709551617'],
+            'positive_events'=>['previous'=>1,'current'=>2]];
+        $wide=growthOwnerSalesDrivers($totals,$coverage,$comparison);
+        $blocked=[];
+        foreach ([['equal_elapsed_duration'=>false],['overlapping_windows'=>true],['previous_coverage'=>[]]] as $change)
+            $blocked[]=growthOwnerSalesDrivers($totals,$coverage,$change+$comparison);
+        $blocked[]=growthOwnerSalesDrivers($totals,[],$comparison);
+        foreach (['current','previous'] as $side) {
+            $zero=$totals;$zero['positive_events'][$side]=0;
+            $blocked[]=growthOwnerSalesDrivers($zero,$coverage,$comparison);
+        }
+        $metrics=['net_toman'=>0,'retained_units'=>['known'=>3,'unknown_quantity_events'=>2],
+            'gap_net_pearson'=>-0.25,'distinct_known_accounts'=>['observed'=>1,'exact'=>null]];
+        $row=['dimensions'=>(object)['route'=>'<bad>'],'metrics'=>$metrics,'previous_metrics'=>$metrics,
+            'change'=>(object)['net_toman'=>['absolute'=>0,'relative'=>null,'contribution_to_total_change'=>null],
+                'retained_units'=>['known'=>['absolute'=>-2,'relative'=>-0.4,'contribution_to_total_change'=>1.5]],
+                'gap_net_pearson'=>['absolute'=>-0.25]]];
+        $groups=growthOwnerAnalyticsTable([$row]);
+        echo growthJson(compact('wide','blocked','groups'));
+        """
+        r=json.loads(subprocess.check_output(["php","-r",php],text=True,cwd=ROOT))
+        self.assertIn("+9,223,372,036,854,775,808",r["wide"])
+        self.assertIn("<strong>+1</strong>",r["wide"])
+        for html in r["blocked"]:
+            self.assertIn("Breakdown unavailable",html)
+            self.assertNotIn("Event count effect",html)
+        visible=r["groups"].split("<details",1)[0]
+        self.assertEqual(visible.count('class="unknown"'),2)
+        for label in ("&lt;bad&gt;","-40%","+150%","Not additive","Not applicable","Unknown quantity events","Exact record"):
+            self.assertIn(label,r["groups"])
+        self.assertNotIn("<bad>",r["groups"])
+
+    def test_owner_cohort_rate_gaps_and_quote_boundaries(self):
+        php=r"""
+        require 'src/owner_web.php';
+        $rows=[];
+        foreach ([1=>0,2=>1,3=>null,4=>1,6=>1] as $month=>$n)
+            $rows[]=['month_utc'=>'2026-0'.$month,'registered_accounts'=>3,'windows'=>[
+                ['days'=>7,'mature_eligible'=>$n===null?0:3,'observed_positive_buy'=>$n??0,
+                 'observed_positive_buy_rate'=>$n===null?null:$n/3]]];
+        $html=growthOwnerAnalyticsIntelligence(['registration_cohorts'=>$rows],[7]);
+        $chart=explode('</figure>',explode('First purchase rate by cohort month (%)',$html)[1])[0];
+        $rates=[];
+        foreach ([['attainable','at_least',1235],['attainable','at_most',1234],['any_rate',null,null],
+            ['unattainable',null,null],['attainable','at_least',0],['attainable','at_most',10000]] as [$status,$dir,$bps])
+            $rates[]=growthOwnerQuoteSensitivity(['break_even'=>['status'=>$status,'direction'=>$dir,
+                'feasible_integer_bps'=>$bps,'conversion_bps'=>1234.3],'whole_scope_quote_coverage'=>true]);
+        $partial=growthOwnerQuoteSensitivity(['whole_scope_quote_coverage'=>false,'break_even'=>null,'sensitivity'=>[
+            ['offer_conversion_bps'=>0,'expected_conversions'=>0,'expected_contribution_toman'=>null,
+             'incremental_contribution_toman'=>-3.5,'incremental_vs_no_action_toman'=>6,'capacity_headroom_conversions'=>0]]]);
+        echo growthJson(compact('chart','rates','partial'));
+        """
+        r=json.loads(subprocess.check_output(["php","-r",php],text=True,cwd=ROOT))
+        chart=r["chart"]
+        self.assertEqual(chart.count('class="analytics-point"'),4)
+        self.assertEqual(chart.count('class="analytics-series"'),1)
+        for label in (">0%<",">50%<",">100%<","0% (0 of 3)","33.33% (1 of 3)","Not available"):
+            self.assertIn(label,chart)
+        for text,html in zip(("At least 12.35% (1,235 bps)","At most 12.34% (1,234 bps)","Any rate","Unattainable",
+                              "At least 0.00%","At most 100.00%"),r["rates"],strict=True):
+            self.assertIn(text,html)
+            self.assertIn("No sensitivity scenarios supplied",html)
+        for label in ("Incomplete quote coverage","Not available","0.00%","<td>-3.5</td><td>+6</td><td>0</td>"):
+            self.assertIn(label,r["partial"])
+
     def test_owner_analytics_native_evidence_visible(self):
         php=r"""
         require 'src/owner_web.php';

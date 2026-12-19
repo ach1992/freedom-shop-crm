@@ -369,6 +369,90 @@ function growthOwnerAnalyticsSourceTrend(array $result): string {
     return growthOwnerChartTrend('Retained service net by source (Toman)',$time,$series,$basis[2],
         growthOwnerAnalyticsWindow($basis[1]).' · Separate retained observations, no cross-source deduplication. Cutoffs: '.implode('; ',$cutoffs));
 }
+// Use the API's component registry for both scopes. The page can omit groups
+// that contribute to the totals, including groups with the opposite sign.
+function growthOwnerComparisonTable(array $records,array $metrics,array $dimensions=[],bool $groups=true): string {
+    $specs=growthAnalyticsComparisonComponents($metrics);
+    if (!$specs) return '';
+    $label=$groups?'Changes by returned group':'Totals across all matching groups';
+    $columns=['Previous','Current','Change','Relative'];
+    $html='<div class="table-wrap analytics-table comparison-values'.($groups?'':' comparison-totals').'" role="region" aria-label="'.$label.'" tabindex="0"><table><thead><tr>';
+    foreach ($dimensions as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerDataLabel($key)).'</th>';
+    $html.='<th scope="col">Metric</th>';
+    foreach ($columns as $heading) $html.='<th scope="col" class="numeric-heading">'.$heading.'</th>';
+    if ($groups) $html.='<th scope="col" class="numeric-heading">Share of change</th><th scope="col">Details</th>';
+    $html.='</tr></thead>';
+    foreach ($records as $record) {
+        $row=(array)$record;$span=' rowspan="'.count($specs).'"';
+        $html.='<tbody>';$first=true;
+        foreach ($specs as $spec) {
+            $key=$spec['metric'];$part=$spec['component'];
+            $read=static function($values)use($key,$part) {
+                $v=((array)$values)[$key]??null;
+                return $part===null?$v:(((array)$v)[$part]??null);
+            };
+            $v=(array)$read($groups?$row['change']:$row);
+            $current=$groups?$read($row['metrics']):($v['current']??null);
+            $previous=$groups?$read($row['previous_metrics']):($v['previous']??null);
+            $title=$key==='retained_units'?'Retained units':growthOwnerAnalyticsMetricLabel($key);
+            if ($part!==null) $title.=' · '.match($part) {
+                'finite_total'=>'Observed finite subtotal','exact_finite_total'=>'Exact finite total',
+                default=>growthOwnerDataLabel($part)
+            };
+            $html.='<tr>';
+            if ($first) foreach ($dimensions as $dim)
+                $html.='<th scope="rowgroup"'.$span.'>'.growthOwnerDisplayValue(((array)$row['dimensions'])[$dim]??null,$dim).'</th>';
+            $html.='<th scope="row">'.growthOwnerEscape($title).'</th>';
+            $values=[growthOwnerDecisionNumber($previous),growthOwnerDecisionNumber($current),
+                growthOwnerDecisionNumber($v['absolute']??null,true),
+                $spec['relative']?growthOwnerDecisionNumber($v['relative']??null,true,true):'Not applicable'];
+            foreach ($values as $i=>$cell)
+                $html.='<td>'.($groups?'':'<small aria-hidden="true">'.$columns[$i].'</small>').$cell.'</td>';
+            if ($groups) {
+                $html.='<td>'.($spec['additive']?growthOwnerDecisionNumber($v['contribution_to_total_change']??null,true,true):'Not additive').'</td>';
+                if ($first) $html.='<td'.$span.'>'.growthOwnerDetails('Exact record',$row).'</td>';
+            }
+            $first=false;$html.='</tr>';
+        }
+        $html.='</tbody>';
+    }
+    return $html.'</table></div>';
+}
+
+function growthOwnerSalesDrivers(array $totals,array $coverage,array $comparison): string {
+    if (!isset($totals['net_toman'],$totals['positive_events'])) return '';
+    $money=(array)$totals['net_toman'];$events=(array)$totals['positive_events'];
+    $n0=$events['previous']??null;$n1=$events['current']??null;
+    $v0=$money['previous']??null;$v1=$money['current']??null;
+    $html='<h4>What changed in retained sales?</h4>';
+    $reason=match(true) {
+        ($coverage['financial_date_coverage_complete']??null)!==true||
+        (((array)($comparison['previous_coverage']??[]))['financial_date_coverage_complete']??null)!==true
+            =>'Both windows need complete retained financial date coverage.',
+        ($comparison['equal_elapsed_duration']??null)!==true||($comparison['overlapping_windows']??null)!==false
+            =>'Use equal, non-overlapping windows.',
+        $n0<=0||$n1<=0||$v0===null||$v1===null=>'Each window needs positive events and known retained net.',
+        default=>null
+    };
+    if ($reason!==null) return $html.'<p class="muted">Breakdown unavailable. '.$reason.'</p>';
+    // Keep a common denominator N0. Cancel exact products before rounding,
+    // including when a one-Toman difference is smaller than a float ULP.
+    $count=growthEconomicProductSum([[$n1,$v0],[-1,$n0,$v0]]);
+    $value=growthEconomicProductSum([[$n0,$v1],[-1,$n1,$v0]]);
+    $divide=static function($a,$b,$signed=false) {
+        if ((string)$b==='1') return growthOwnerDecisionNumber($a,$signed);
+        // For quotients beyond reliable display precision, show the exact fraction.
+        if (abs((float)$a)>9007199254740991||$b>9007199254740991)
+            return growthOwnerDecisionNumber($a,$signed).' / '.growthOwnerFormatNumber($b);
+        return growthOwnerDecisionNumber($a/$b,$signed);
+    };
+    return $html.'<div class="analytics-report-stats"><div><span>Mean net per event · Toman</span><strong>'.
+        $divide($v0,$n0).' → '.$divide($v1,$n1).'</strong><small>Previous → current</small></div>'.
+        '<div><span>Event count effect · Toman</span><strong>'.$divide($count,$n0,true).'</strong><small>At the previous mean</small></div>'.
+        '<div><span>Mean value effect · Toman</span><strong>'.$divide($value,$n0,true).'</strong><small>At the current event count</small></div></div>'.
+        '<p class="muted">The two effects add to the net change before rounding. This describes the arithmetic, not the cause.</p>';
+}
+
 function growthOwnerAnalyticsTable(array $rows): ?string {
     if (!$rows) return null;
     $dimensions=[];$metrics=[];
@@ -376,6 +460,10 @@ function growthOwnerAnalyticsTable(array $rows): ?string {
         $row=(array)$row;if (!isset($row['dimensions'],$row['metrics'])) return null;
         foreach ((array)$row['dimensions'] as $key=>$v) $dimensions[$key]=true;
         foreach ((array)$row['metrics'] as $key=>$v) $metrics[$key]=true;
+    }
+    if (isset(((array)$rows[0])['previous_metrics'])) {
+        $comparison=growthOwnerComparisonTable($rows,array_keys($metrics),array_keys($dimensions));
+        if ($comparison!=='') return '<p class="muted">Relative change uses the previous value. Share divides each group change by the full change for that metric. A zero or unknown denominator has no percentage. Offsetting changes can yield negative shares or shares over 100%.</p>'.$comparison;
     }
     $html='<div class="table-wrap analytics-table" role="region" aria-label="Exact analytical data" tabindex="0"><table><thead><tr>';
     foreach (array_keys($dimensions) as $key) $html.='<th scope="col">'.growthOwnerEscape(growthOwnerDataLabel($key)).'</th>';
@@ -385,11 +473,7 @@ function growthOwnerAnalyticsTable(array $rows): ?string {
         $row=(array)$row;$html.='<tr>';
         foreach (array_keys($dimensions) as $key) $html.='<td>'.growthOwnerDisplayValue(((array)$row['dimensions'])[$key]??null,$key).'</td>';
         foreach (array_keys($metrics) as $key) {
-            $value=((array)$row['metrics'])[$key]??null;$comparison=isset($row['previous_metrics']);
-            $html.='<td>'.($comparison?'<small class="muted">Current</small>':'').growthOwnerAnalyticsTableCells($value);
-            if ($comparison) $html.='<small class="muted analytics-metric-label">Comparison</small>'.growthOwnerAnalyticsTableCells(((array)$row['previous_metrics'])[$key]??null).
-                '<small class="muted analytics-metric-label">Change</small>'.growthOwnerAnalyticsTableCells(((array)($row['change']??[]))[$key]??null);
-            $html.='</td>';
+            $html.='<td>'.growthOwnerAnalyticsTableCells(((array)$row['metrics'])[$key]??null).'</td>';
         }
         $html.='<td>'.growthOwnerDetails('Exact record',$row).'</td></tr>';
     }
@@ -454,18 +538,22 @@ function growthOwnerAnalyticsReport(array $route,string $csrf,?array $request,st
         growthOwnerAnalyticsExact($data['matched_observations']??null).'</strong></div><div><span>'.($aggregate?'Returned groups':'Returned rows').'</span><strong>'.
         growthOwnerAnalyticsExact($page['returned']??null).'</strong>'.(isset($page['total'])?' <small>of '.growthOwnerAnalyticsExact($page['total']).'</small>':'').'</div></div>';
     if (isset($data['comparison'])) {
-        $c=(array)$data['comparison'];
+        $c=(array)$data['comparison'];$totals=(array)($c['additive_totals']??[]);
+        $summary=growthOwnerComparisonTable([$totals],array_keys($totals),[],false);
         $html.='<div class="analytics-comparison"><h3>Comparison window</h3><p class="muted">'.growthOwnerEscape(growthOwnerAnalyticsWindow((array)($c['previous_window']??[]))).'</p>'.
             '<p class="muted">'.(($c['equal_elapsed_duration']??null)===true?'Equal elapsed duration.':'Unequal or unknown elapsed duration.').' '.(($c['overlapping_windows']??false)?'Windows overlap. ':'').'Same-source observed comparison, not causal attribution.</p>'.
             (array_key_exists('native_evidence_support',$data)?
                 '<p class="analytics-coverage muted">Comparison retained records before filters: '.growthOwnerAnalyticsExact(((array)($c['previous_coverage']??[]))['retained_records_in_window']??null).
                 ' · Matched observations: '.growthOwnerAnalyticsExact($c['previous_matched_observations']??null).'. Same Native proof limitations apply.</p>':'').
             growthOwnerAnalyticsCoverage((array)($c['previous_coverage']??[]),$dataset).
+            ($summary===''?'':'<h4>Totals across all matching groups</h4>'.$summary).
+            ($dataset==='purchase_events'?growthOwnerSalesDrivers($totals,$coverage,$c):'').
             growthOwnerDetails('Exact additive comparison totals',$c['additive_totals']??null).'</div>';
     }
     if ($aggregate) $html.=growthOwnerAnalyticsCharts($rows,$data);
     $html.=growthOwnerAnalyticsCoverage($coverage,$dataset,false);
-    $html.='<h3>Report results</h3><p class="muted">Exact values · '.growthOwnerEscape($aggregate?'Groups':'Projected records').' · no cross-source deduplication</p>';
+    $html.='<h3>Report results</h3><p class="muted">'.(isset($data['comparison'])?'Rounded estimates, exact records available':'Exact values').
+        ' · '.growthOwnerEscape($aggregate?'Groups':'Projected records').' · no cross-source deduplication</p>';
     if (!$rows) $html.='<p class="muted analytics-empty">No matching retained observations in this page and scope.</p>';
     else $html.=($aggregate?growthOwnerAnalyticsTable($rows):null)??growthOwnerAnalyticsRecordTable($rows,growthOwnerAnalyticsColumns($rows));
     if (($page['row_exceeds_byte_budget']??false)===true) $html.=growthOwnerNotice('A single row exceeds the requested byte budget; the exact row is retained.');
@@ -499,13 +587,19 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null,stri
         $rows=(array)($data[$key]??[]);$flat=[];$points=[];
         $denominator=$signup?'mature_eligible':'mature_buyers';
         $observed=$signup?'observed_positive_buy':'observed_repeat_subscription';
-        $totals=[];$rateRows=[];
+        $rateKey=$signup?'observed_positive_buy_rate':'observed_repeat_rate';
+        $totals=[];$rateRows=[];$trends=[];
         foreach ($rows as $row) {
             $row=(array)$row;$metric=$key==='registration_cohorts'?'registered_accounts':'observed_first_buy_accounts';
             $points[]=[$row['month_utc']??'Unknown',$row[$metric]??null];
             foreach ((array)($row['windows']??[]) as $w) {
                 $w=(array)$w;$flat[]=array_diff_key($row,['windows'=>true])+$w;
                 $d=$w['days'];
+                $rate=$w[$denominator]>0?($w[$rateKey]??null):null;
+                $trends[$d]['label']=$d.' days';
+                $trends[$d]['points'][]=[$row['month_utc'],$rate===null?null:100*$rate,
+                    'display'=>$rate===null?'Not available':growthOwnerDecisionNumber($rate,false,true).' ('.
+                        growthOwnerFormatNumber($w[$observed]).' of '.growthOwnerFormatNumber($w[$denominator]).')'];
                 if (!isset($totals[$d])) $totals[$d]=['eligible'=>0,'observed'=>0];
                 $totals[$d]['eligible']=growthPurchaseAddExact($totals[$d]['eligible'],$w[$denominator]);
                 $totals[$d]['observed']=growthPurchaseAddExact($totals[$d]['observed'],$w[$observed]);
@@ -523,6 +617,9 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null,stri
         }
         $html.='</div><div class="analytics-visuals">'.(count($rateRows)>1?growthOwnerChartColumns($label.' · observed rate (%)',['Observed rate (%)'],$rateRows,
             'Same cohort endpoint; eligible denominator may vary by horizon. No mature denominator is unknown.',1,null,true):'').
+            growthOwnerChartTrend(($signup?'First purchase':'Repeat subscription').' rate by cohort month (%)','month',array_values($trends),'UTC',
+                (count($days)===1?$days[0].'-day follow-up. ':'Follow one horizon across months. ').
+                'Rates use '.($signup?'mature eligible registrations':'mature first buyers').'. No mature denominator means unknown.',true).
             growthOwnerAnalyticsLine($label.' · accounts by cohort month','month',$points,'UTC','Observed cohort sizes, independent of the chosen follow-up horizon.').'</div>'.
             growthOwnerReportEvidence('Exact cohort windows · '.count($flat).' rows',growthOwnerAnalyticsRecordTable($flat,growthOwnerAnalyticsColumns($flat),'No retained cohort windows returned.')).'</section>';
     }
