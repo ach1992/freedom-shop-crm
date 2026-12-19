@@ -609,7 +609,7 @@ function growthOwnerAnalyticsIntelligence(array $data,?array $horizons=null,stri
             ($signup?'From registration to first observed positive purchase.':'From first observed purchase to repeat subscription.').'</p><div class="overview-kpis analytics-kpis">';
         foreach ($days as $d) {
             $t=$totals[$d]??null;
-            $rate=$t!==null&&$t['eligible']>0?growthOwnerDecisionNumber($t['observed']/$t['eligible'],false,true):'Not available';
+            $rate=$t!==null&&$t['eligible']>0?number_format(100*(float)$t['observed']/(float)$t['eligible'],1).'%':'Not available';
             $rateRows[]=[$d.' days',[$t!==null&&$t['eligible']>0?100*(float)$t['observed']/(float)$t['eligible']:null]];
             $caption=$t===null?'No cohort observations':growthOwnerAnalyticsExact($t['observed']).' of '.growthOwnerAnalyticsExact($t['eligible']).' mature eligible accounts';
             $html.=growthOwnerMetricCard($d.'-day observed rate',null,$rate,$caption,
