@@ -219,10 +219,14 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         caps=ok(request("capabilities",auth=TOKEN,extra_query={"query":json.dumps({"command":"operations"})}))["commands"]["operations"]
         assert caps["operation_methods"]["inspect"]=="GET" and caps["operation_methods"]["execute"]=="POST"
         before=source_digest(),peer_digest()
-        q=segment("Fixture durable segment")
+        q=segment("Fixture بازگشت ۱۴۰۵ 🎁")
         i=prepare(q);assert i["state"]=="ready" and i["request"]==q and i["receipt"] is None,i
         assert before==(source_digest(),peer_digest())
         assert i==prepare(q)==inspect(i)
+        for filters in ({}, {"search":"بازگشت"}, {"search":"fixture"}, {"search":i["operation_id"]}):
+            items=ok(operation(dict(action="list",**filters)))["items"]
+            assert any(row["operation_id"]==i["operation_id"] and row["title"]==q["draft"]["title"]
+                       for row in items),items
         assert i==ok(cli(dict(action="inspect",operation_id=i["operation_id"])))["intent"]
         conflict=copy.deepcopy(q);conflict["draft"]["title"]="Different"
         assert not operation(dict(action="prepare",request=conflict))["ok"]
@@ -354,7 +358,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
                 operation_id=uuid.uuid4().hex,change="upsert",
                 record=dict(behaviors=["single"],min_elapsed_days_exclusive=1200,max_elapsed_days_inclusive=1201))
         first_id,second_id,independent_id=p1["operation_id"],p2["operation_id"],p4["operation_id"]
-        plan_req=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Fixture dependent plan",steps=[
+        plan_req=dict(action="plan_prepare",plan_id=uuid.uuid4().hex,title="Fixture dependent plan آزمایشی",steps=[
             dict(operation_id=first_id,request=p1),
             dict(operation_id=second_id,request=p2,depends_on=[first_id],bindings=[dict(from_=first_id,target="id")]),
             dict(operation_id=p3,request=None,depends_on=[second_id],missing_input="Select final CRM proposal"),
@@ -423,7 +427,7 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         assert no_effect==(source_digest(),peer_digest(),sql("SELECT * FROM growth_operation ORDER BY operation_id",CRM))
         plans=ok(operation(dict(action="plan_list",limit=1)))["items"]
         assert any(row["plan_id"]==plan_id for row in plans)
-        completed=ok(operation(dict(action="plan_list",state="completed",search="Fixture dependent plan")))["items"]
+        completed=ok(operation(dict(action="plan_list",state="completed",search="آزمایشی")))["items"]
         assert any(row["plan_id"]==plan_id and row["state"]=="completed" and row["completed_steps"]==row["total_steps"] for row in completed),completed
         assert not ok(operation(dict(action="plan_list",state="in_progress",search=plan_id)))["items"]
         assert not operation(dict(action="plan_list",state="invalid"))["ok"]
