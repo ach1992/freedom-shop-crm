@@ -219,10 +219,14 @@ def qualify_durable(work,env,payload,sql,source_digest,peer_digest,native_result
         caps=ok(request("capabilities",auth=TOKEN,extra_query={"query":json.dumps({"command":"operations"})}))["commands"]["operations"]
         assert caps["operation_methods"]["inspect"]=="GET" and caps["operation_methods"]["execute"]=="POST"
         before=source_digest(),peer_digest()
-        q=segment("Fixture durable segment")
+        q=segment("Fixture بازگشت ۱۴۰۵ 🎁")
         i=prepare(q);assert i["state"]=="ready" and i["request"]==q and i["receipt"] is None,i
         assert before==(source_digest(),peer_digest())
         assert i==prepare(q)==inspect(i)
+        for filters in ({}, {"search":"بازگشت"}, {"search":"fixture"}):
+            items=ok(operation(dict(action="list",**filters)))["items"]
+            assert any(row["operation_id"]==i["operation_id"] and row["title"]==q["draft"]["title"]
+                       for row in items),items
         assert i==ok(cli(dict(action="inspect",operation_id=i["operation_id"])))["intent"]
         conflict=copy.deepcopy(q);conflict["draft"]["title"]="Different"
         assert not operation(dict(action="prepare",request=conflict))["ok"]
