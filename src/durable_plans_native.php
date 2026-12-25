@@ -201,7 +201,7 @@ function growthPlanList(mysqli $crm,array $ctx,array $q,int $owner): array {
         $types.='sss';array_push($params,$cursor['created_at'],$cursor['created_at'],$cursor['plan_id']);
     }
     if (isset($q['search'])) {
-        $where.=" AND (LOCATE(?,p.plan_id)>0 OR LOCATE(?,LOWER(JSON_UNQUOTE(JSON_EXTRACT(p.definition,'$.title'))))>0)";
+        $where.=" AND (LOCATE(BINARY ?,p.plan_id)>0 OR LOCATE(?,LOWER(JSON_UNQUOTE(JSON_EXTRACT(p.definition,'$.title'))))>0)";
         $types.='ss';array_push($params,$q['search'],strtolower($q['search']));
     }
     // Summary is based on retained receipts, not the presence of prepared

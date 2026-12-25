@@ -93,7 +93,7 @@ function growthIntentList(mysqli $crm,array $ctx,array $q,int $owner): array {
         NULLIF(JSON_UNQUOTE(JSON_EXTRACT(intent_payload,'$.record_id')),'null'),
         NULLIF(JSON_UNQUOTE(JSON_EXTRACT(intent_payload,'$.proposal_id')),'null'),CONVERT(CONCAT(mode,' ',operation_action) USING utf8mb4))";
     if (isset($q['search'])) {
-        $where.=" AND (LOCATE(?,operation_id)>0 OR LOCATE(?,LOWER(".$title."))>0)";
+        $where.=" AND (LOCATE(BINARY ?,operation_id)>0 OR LOCATE(?,LOWER(".$title."))>0)";
         $types.='ss';array_push($params,$q['search'],strtolower($q['search']));
     }
     if (isset($q['mode'])) {$where.=' AND mode=?';$types.='s';$params[]=$q['mode'];}
