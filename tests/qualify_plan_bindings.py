@@ -269,6 +269,15 @@ def qualify_plan_bindings(sql,operation,cli,native,source_digest,peer_digest,nat
         d["config"]["segments"]=[sid]
         if mode=="gift":d["code"]="PLAN_FIXTURE_LIFECYCLE_GIFT"
         lifecycle(mode,preview(d),("pause","enable","end","archive"),check_promotion)
+    sql("""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,
+           price,descr,active,date,provider_group_ids)
+           VALUES (77003,1,2,'Plan trial',86400,1073741824,0,'fixture',1,'fixture','[1]')""")
+    trial=draft("trial",title="Fixture lifecycle trial")
+    trial["terms"].update(name=trial["title"],group_id=sid,server_id=2,plan_id=77003,
+                          volume_bytes=104857600,duration_seconds=86400)
+    lifecycle("trial",preview(trial,"apply"),("resume","pause","regrant"),
+        lambda value,verb:check_equal(sql(f"SELECT CONCAT(status,':',current_round) FROM trial_offers WHERE id={value}").strip(),
+                    {"resume":"open:1","pause":"paused:1","regrant":"paused:2"}[verb]))
     lifecycle("segment",preview(draft("segment",title="Fixture lifecycle independent segment",
         definition={"kind":"users","ids":[74002]}),"apply"),("archive","restore"),
         lambda value,verb:check_equal(sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={value}").strip(),

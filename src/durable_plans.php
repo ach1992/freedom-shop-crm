@@ -32,6 +32,7 @@ function growthPlanBindingKind(stdClass $request,string $target): string {
         if ($target==='saved_key') return 'draft_key';
         if ($target==='saved_revision') return 'draft_revision';
         $mode=$request->draft->mode??null;
+        if ($mode==='trial'&&$target==='draft.terms.group_id') return 'segment_id';
         if ($mode==='broadcast'&&$target==='draft.group') return 'segment_group';
         if (in_array($mode,['campaign','coupon','gift','topup','reward'],true)&&
             preg_match('/^draft\.config\.segments\.(0|[1-9][0-9]*)$/D',$target)) return 'segment_id';
