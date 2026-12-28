@@ -9,7 +9,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from build_release import build, predecessor
+from build_release import _build_assets as build, predecessor
 from runtime_package import archive_contents, member_digest
 
 class ReleasePackageTests(unittest.TestCase):

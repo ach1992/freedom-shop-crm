@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from planning_fixture import policy_command, economic_command
 import subprocess
+import re
 import sys
 import time
 from native_fixture import optional_insert_fields
@@ -257,6 +258,35 @@ def qualify(native, scale=False, api=False, intelligence_only=False, customers_o
         # Old installation settings must neither override the release nor block upgrades.
         cfg["instances"]["third"]["qualified_native_sha256"]="obsolete"
         assert call("refresh","third")["third"]["source"]["native_reference"]=="release_reference_unavailable"
+        # For a Stable source, exercise the actual packaged code against the
+        # cached snapshot and a changed reference in the isolated package.
+        tag=subprocess.run(["git","describe","--tags","--exact-match","--match","v[0-9]*"],
+                           cwd=native,capture_output=True,text=True)
+        if tag.returncode==0 and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",tag.stdout.strip()):
+            import zipfile
+            sys.path.insert(0,str(ROOT/"scripts"))
+            from build_release import build
+            assets=work/"ref-assets"
+            manifest=build("v0.1.0","HEAD",assets,native=native)
+            app=work/"ref-app"
+            with zipfile.ZipFile(assets/manifest["archive"]["name"]) as archive:
+                archive.extractall(app)
+            ref=app/"src/native_reference.json"
+            evidence=json.loads(ref.read_bytes())
+            assert manifest["qualified_native_commits"]==[evidence["commit"]]
+            assert evidence["digests"]["lifecycle"]==first["alpha"]["source"]["native"]["sha256"]
+            def reference():
+                raw=subprocess.check_output(["php",str(app/"scripts/growth.php"),str(config),"status","third"],env=env)
+                return json.loads(raw)["instances"]["third"]["source"]["native_reference"]
+            assert reference()=="matches_release_reference"
+            evidence["digests"]["lifecycle"]="0"*64
+            ref.write_text(json.dumps(evidence))
+            assert reference()=="changed_from_release_reference"
+            ref.write_text("{")
+            assert reference()=="release_reference_unavailable"
+            ref.unlink()
+            assert reference()=="release_reference_unavailable"
+            print("RELEASE_REFERENCE_PASS cached snapshot, stale setting, match, drift, malformed and missing evidence")
         cfg["instances"]["third"].pop("qualified_native_sha256")
         print("PASS configuration-only third instance, empty source, repeated refresh and isolation")
 

@@ -69,7 +69,6 @@ function growthValidateInstance(string $key,mixed $instance,array $analytics): v
     foreach (['lifecycle_timeout_seconds','segment_timeout_seconds'] as $field)
         if (array_key_exists($field,$instance) && (!is_int($instance[$field]) || $instance[$field]<0))
             throw new RuntimeException('config_invalid_statement_timeout');
-
 }
 
 function growthValidateConnection(array $c): void {

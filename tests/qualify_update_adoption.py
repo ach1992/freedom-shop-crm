@@ -9,7 +9,7 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from build_release import build
+from build_release import _build_assets as build
 
 def qualify_update_adoption(work,env,cfg,payload,sql):
     assets=work/"adoption-assets";m=build("v0.1.0","HEAD",assets)

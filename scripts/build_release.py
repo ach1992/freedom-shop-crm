@@ -67,7 +67,7 @@ def native_reference(native, members):
             path=root/name
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(data)
-        source=git("archive","--format=zip",commit,"src",root=native)
+        source=git("archive","--format=zip",commit,"src","messages",root=native)
         with zipfile.ZipFile(io.BytesIO(source)) as z:
             z.extractall(root/"native")
         code=r'''
@@ -87,7 +87,14 @@ def native_reference(native, members):
     return dict(commit=commit,version=tag,digests=digests)
 
 
-def build(version, revision, output, root=ROOT, native=None):
+def build(version, revision, output, *, native, root=ROOT):
+    if native is None:
+        raise ValueError("Stable packaging requires qualified Native source")
+    return _build_assets(version,revision,output,root,native)
+
+
+def _build_assets(version, revision, output, root=ROOT, native=None):
+    """Synthetic updater tests can exercise unqualified archive fixtures."""
     if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",version):
         raise ValueError("Stable version must be vMAJOR.MINOR.PATCH")
     # Resolve once. A subsequent ref movement cannot change the package.
