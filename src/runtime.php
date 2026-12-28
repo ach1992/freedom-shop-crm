@@ -69,10 +69,6 @@ function growthValidateInstance(string $key,mixed $instance,array $analytics): v
     foreach (['lifecycle_timeout_seconds','segment_timeout_seconds'] as $field)
         if (array_key_exists($field,$instance) && (!is_int($instance[$field]) || $instance[$field]<0))
             throw new RuntimeException('config_invalid_statement_timeout');
-    if (isset($instance['qualified_native_sha256']) &&
-        (!is_string($instance['qualified_native_sha256']) ||
-            !preg_match('/^[a-f0-9]{64}$/D',$instance['qualified_native_sha256'])))
-        throw new RuntimeException('config_invalid_native_fingerprint');
 }
 
 function growthValidateConnection(array $c): void {

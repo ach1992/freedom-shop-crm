@@ -15,7 +15,7 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from build_release import build
+from build_release import _build_assets as build
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()

@@ -23,7 +23,7 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         subprocess.run(cli+[name],input=schema,env=env,check=True,capture_output=True,timeout=45)
         sql(f"CREATE USER '{name}_reader'@'localhost' IDENTIFIED BY 'fixture-only'")
         for t in tables:sql(f"GRANT SELECT ON {name}.{t} TO '{name}_reader'@'localhost'")
-        i=copy.deepcopy(cfg["instances"]["alpha"]);i.pop("qualified_native_sha256",None)
+        i=copy.deepcopy(cfg["instances"]["alpha"])
         i.update(name=key,source=dict(i["source"],database=name,user=name+"_reader"))
         custom["instances"][key]=i
     now=int(time.time())-3600

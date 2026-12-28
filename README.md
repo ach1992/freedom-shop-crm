@@ -17,6 +17,8 @@ The current CLI/API application (API 3.6.0) supports durable prepared operations
 
 Download the managed runtime ZIP, manifest and SHA256SUMS from an [official Stable release](https://github.com/ach1992/freedom-shop-crm/releases/latest); do not deploy GitHub's automatic source archive as the managed package. Use PHP 8.2+ with mysqli/mysqlnd and MariaDB, plus a trusted compatible Native installation. See [installation and operation](docs/INSTALL.md) for configuration, schema initialization, HTTP deployment, CLI and API contracts, backup and recovery, and manual qualification. The example JSON files are synthetic templates, not live records. Release manifests record the exact qualified Native commits; see the [qualification and reproduction steps](docs/INSTALL.md#reproduce-the-qualified-baseline). These are evidence, not mandatory runtime version locks.
 
+Managed releases compare Native report dependencies automatically with the qualified Stable source. See [release preparation](docs/INSTALL.md#build-release-assets-developmentmaintainer).
+
 See the [product specification](docs/PROJECT-SPEC.md) for architectural boundaries and planned development, and [contributor guidance](AGENTS.md) for qualification and release preparation.
 
 ## Development and roadmap
