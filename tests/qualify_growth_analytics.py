@@ -176,7 +176,9 @@ def qualify_analytics(invoke, detail, user, pay, operation, sql, writer, custom,
                 wallet_invoice_sha256,invoice_expires_at,issued_at_us,local_verified_at_us,created_at)
                 VALUES({pid},'{provider}','{ref}',{quote_amount},'{currency}','https://fixture.invalid/{ref}','done','',{now-3*DAY},
                 {(now-4*DAY)*1000000},{(now-2*DAY)*1000000},FROM_UNIXTIME({now-4*DAY}))""",db)
-            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+            # Ledger DATETIMEs are UTC even on hosts using local system time.
+            sql(f"""SET SESSION time_zone='+00:00';
+                INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
                 VALUES('payment_credit','{pid}',0,{seq_owner},{uid},100,1000,1100,9001,FROM_UNIXTIME({now-DAY}))""",db)
             pin=subprocess.run(["php","-r", "require 'src/Finance/PaymentCredit.php';$db=new mysqli('localhost','customer_fixture_reader','fixture-only','customer_fixture',0,$argv[1]);$id=(int)$argv[2];$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$id]);$a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=?','i',[$id]);echo achbotCreditInvoiceFingerprint($p,$a);",str(work/"mysql.sock"),str(pid)],cwd=native,env=env,check=True,text=True,capture_output=True,timeout=10).stdout
             assert len(pin)==64 and all(c in "0123456789abcdef" for c in pin),pin

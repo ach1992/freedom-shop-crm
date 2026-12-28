@@ -51,6 +51,7 @@ if (in_array($mode,['analytics_events','analytics_sequences'],true)) {
     $purchaseProjection=growthAnalyticsProjectionInput(json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR));
 }
 $customerMode=in_array($mode,['customers','customer_detail'],true);
+$trialOfferField=$customerMode?'IF('.predicate(['kind'=>'trial_offer_received'],$now).',1,0) trial_offer_delivered,':'';
 $customerScoped=$mode==='customer_detail';
 if ($customerMode||$purchaseMode) require_once dirname(__DIR__,2).'/scripts/customer_queries.php';
 foreach ($sources as $source=>$s) {
@@ -173,7 +174,7 @@ f AS (
  IF(COALESCE(u.isAdmin,0)<>0,1,0) admin,IF(COALESCE(u.is_agent,0)=1,1,0) agent,
  IF($marketing,1,0) enabled,
  $registration registered,
- IF(u.freetrial='used',1,0) trial_marker,IF($trial,1,0) trial_delivered,IF($abandoned,1,0) abandoned30,
+ IF(u.freetrial='used',1,0) trial_marker,IF($trial,1,0) trial_delivered,$trialOfferField IF($abandoned,1,0) abandoned30,
  COALESCE(u.wallet,0) wallet,
  COALESCE(e.positive_events,0) positive_events,COALESCE(e.buys,0) buys,COALESCE(e.renews,0) renews,
  COALESCE(e.volumes,0) volumes,COALESCE(e.times,0) times,COALESCE(e.volumes90,0) volumes90,COALESCE(e.times90,0) times90,

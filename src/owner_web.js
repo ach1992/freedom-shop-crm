@@ -94,6 +94,8 @@
         items.append(fragment.content);
         if (items.lastElementChild?.matches('details.stage-editor')) items.lastElementChild.open = true;
         repeat.dataset.next = String(next + 1);
+        if (items.lastElementChild?.matches('.stage-editor'))
+          items.lastElementChild.dispatchEvent(new CustomEvent('trialstage',{bubbles:true,detail:add.trialReminder}));
         const last = items.lastElementChild;
         (last?.querySelector('textarea[name$="[title][_text]"]') || last?.querySelector('select,input,textarea,button'))?.focus();
       } else if (remove) {
@@ -107,6 +109,205 @@
       const stage = title?.closest('.stage-editor');
       if (stage) stage.querySelector('[data-stage-title]').textContent = title.value.trim() || 'New or untitled stage';
     });
+    // The actual Native JSON remains the submitted control. The picker only
+    // edits a destination when the operator selects it explicitly.
+    function enhanceTrials(editor) {
+      const catalog = key => editor.querySelector('template[data-trial-catalog="'+key+'"]')?.content.firstElementChild.cloneNode(true);
+      const field = (node, key) => node.querySelector('input[name$="['+key+']"]');
+      for (const [key, target] of [['trial_groups','group_id'],['trial_plans','plan_id']]) {
+        const label = catalog(key), input = field(editor, target);
+        if (!label || !input) continue;
+        const select = label.querySelector('select');
+        input.closest('label').before(label);
+        select.value = input.value;
+        select.addEventListener('change', () => {
+          if (!select.value) return;
+          input.value = select.value;
+          if (target === 'plan_id') field(editor,'server_id').value = select.selectedOptions[0].dataset.server;
+        });
+        input.addEventListener('input', () => { select.value = input.value; });
+      }
+      // Keep the Native integer as the only submitted value. Switching display
+      // units cannot round or rewrite it, including on untouched edit forms.
+      for (const [key, units] of [['volume_bytes',{MiB:1048576,GiB:1073741824}],['duration_seconds',{hours:3600,days:86400}]]) {
+        const input=field(editor,key);
+        if (!input) continue;
+        const unitLabel=document.createElement('label'), unit=document.createElement('select');
+        unitLabel.className='field';unitLabel.textContent=key==='volume_bytes'?'Volume unit':'Duration unit';
+        const raw=key==='volume_bytes'?'bytes':'seconds';
+        for (const name of [raw,...Object.keys(units)]) unit.add(new Option(name,name));
+        unitLabel.append(unit);
+        const row=input.closest('label'), label=row.querySelector('span');
+        const output=document.createElement('small');output.className='help';row.append(output);
+        const value=document.createElement('input');value.type='number';value.step='any';
+        input.after(value);row.after(unitLabel);
+        const show=()=>{
+          const scale=units[unit.value];
+          value.hidden=!scale;value.disabled=!scale;value.required=!!scale;
+          input.type=scale?'hidden':'number';
+          label.textContent=(key==='volume_bytes'?'Volume':'Duration')+' ('+unit.value+') *';
+          if (scale) value.value=input.value?String(Number(input.value)/scale):'';
+          output.textContent=scale&&input.value?input.value+' '+raw:'';
+          value.setCustomValidity('');
+        };
+        value.addEventListener('input',()=>{
+          const result=Number(value.value)*units[unit.value];
+          const ok=Number.isSafeInteger(result)&&result>0;
+          value.setCustomValidity(ok||!value.value?'':'Enter an amount that converts to whole '+raw+', or use '+raw+' directly.');
+          input.value=ok?String(result):'';
+          output.textContent=ok?input.value+' '+raw:'';
+        });
+        unit.addEventListener('change',show);show();
+      }
+      if (!catalog('trial_offers')) return;
+      const benefit = editor.querySelector('[data-trial-benefit] textarea');
+      const buttonText = '🎁 دریافت تست رایگان';
+      const read = input => JSON.parse(input.value || 'null', (key,value) => {
+        if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('Use exact JSON for non-integer or large numeric values.');
+        return value;
+      });
+      const target = select => {
+        const option = select.selectedOptions[0];
+        if (!option?.value) return null;
+        const id = Number(option.value), round = Number(option.dataset.round);
+        if (!Number.isSafeInteger(id) || !Number.isSafeInteger(round)) throw new Error('Use exact JSON for this ID.');
+        return {offer_id:id,round};
+      };
+      const cta = (value, text=buttonText) => value.offer_id ?
+        {kind:'trial',text,offer_id:value.offer_id,offer_round:value.round} : {kind:'trial',text};
+      const description = (id, round) => !id ? 'Public trial' : 'Offer #'+id+' · '+(round ? 'round '+round : 'historical unpinned destination');
+      function picker(input, isBenefit) {
+        const box = document.createElement('fieldset');
+        box.className='draft-group wide';
+        const legend=document.createElement('legend'), label=catalog('trial_offers'), select=label.querySelector('select');
+        legend.textContent=isBenefit?'Trial benefit':'Trial button';
+        const status=document.createElement('p');
+        status.className='help';
+        status.setAttribute('role','status');
+        box.append(legend,label,status);
+        const update = () => {
+          box.querySelectorAll('button').forEach(button=>button.remove());
+          const run = (title, fn) => {
+            const button=document.createElement('button');
+            button.type='button';button.className='secondary';button.textContent=title;
+            button.addEventListener('click', () => {
+              try {
+                const value=target(select);
+                if (!value && !isBenefit) throw new Error('Choose a destination first.');
+                fn(value);
+                input.dispatchEvent(new Event('input',{bubbles:true}));
+              } catch (error) { status.textContent=error.message; }
+            });
+            box.append(button);
+          };
+          try {
+            const data=read(input);
+            if (isBenefit) {
+              status.textContent=(data?description(data.offer_id,data.round):'No trial benefit')+'. New stages inherit the selected destination. Existing buttons stay unchanged.';
+              const current=Array.from(select.options).find(o=>o.value===String(data?.offer_id)&&o.dataset.round===String(data?.round));
+              select.value=current?.value||'';
+              if (data&&!current) status.textContent+=' Reselect a current destination before activation.';
+              return;
+            }
+            const rows=data??[];
+            const named=[];
+            if (!Array.isArray(rows)||rows.some(row=>!Array.isArray(row))) throw new Error('Edit the exact button rows below.');
+            rows.forEach((row,i)=>row.forEach((b,j)=>{
+              if (b?.kind!=='trial') return;
+              named.push(description(b.offer_id,b.offer_round));
+              run('Replace button '+(i+1)+' · '+(j+1), value=>{
+                const next={...b};delete next.offer_id;delete next.offer_round;
+                row[j]={...next,...cta(value,b.text)};
+                input.value=JSON.stringify(rows);
+              });
+            }));
+            status.textContent=named.length?named.join(' / '):'No trial button. Adding a custom layout replaces the implicit default.';
+            run('Add trial button',value=>{input.value=JSON.stringify([...rows,[cta(value)]]);});
+          } catch (_) {status.textContent='Use exact JSON to repair this definition.';}
+        };
+        if (isBenefit) {
+          select.options[0].textContent='No trial benefit';
+          select.addEventListener('change',()=>{
+            try {input.value=select.value?JSON.stringify(target(select)):'';input.dispatchEvent(new Event('input',{bubbles:true}));}
+            catch (error) {status.textContent=error.message;}
+          });
+        }
+        input.addEventListener('input',update);
+        const advanced=input.closest('details.field-group');
+        if (advanced?.querySelector(':scope > summary')?.textContent.startsWith('Buttons')) advanced.before(box);
+        else input.closest('label,details').before(box);
+        update();
+      }
+      if (benefit) picker(benefit,true);
+      const activeBenefit=()=>benefit && !benefit.matches(':disabled') ? read(benefit) : null;
+      const enhanceStage = (stage, fresh=false, reminder=null) => {
+        const input=stage.querySelector('textarea[name$="[buttons]"]');
+        if (!input) return;
+        if (fresh) {
+          try {
+            const value=reminder?.target||activeBenefit();
+            if (value) input.value=JSON.stringify([[cta(value)]]);
+          } catch (_) { /* The exact benefit remains editable. */ }
+        }
+        picker(input,false);
+        if (reminder) {
+          const section=stage.querySelector('[data-schema-path$="[conditions]"]');
+          const select=section.querySelector('[data-union-select]');
+          select.selectedIndex=select.options.length-1;
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+          const json=section.querySelector('[data-union-branch]:not([disabled]) > label > textarea');
+          json.value=JSON.stringify({kind:'all',conditions:[{kind:'stage_ack',stage:reminder.key},
+            {kind:'trial_claimed',offer_id:reminder.target.offer_id,round:reminder.target.round,negated:true,follow_button:true}]});
+          stage.querySelector('select[name$="[purpose]"]').value='"marketing"';
+          const note=document.createElement('p');note.className='notice';
+          note.textContent='Reminder requires acknowledged delivery of the earlier stage and excludes claims for this round. Set a later time and enter the reminder text.';
+          stage.querySelector('summary').after(note);
+        }
+        const stageKey=stage.querySelector('[data-stage-key]');
+        if (!stageKey) return;
+        const actions=document.createElement('div');actions.className='actions';
+        stageKey.closest('details').before(actions);
+        const refresh=()=>{
+          actions.replaceChildren();
+          if (!stage.isConnected) return;
+          try {
+            const pinned=new Map();
+            for (const b of (read(input)||[]).flat()) {
+              if (b.kind==='trial'&&b.offer_id&&b.offer_round) pinned.set(b.offer_id+':'+b.offer_round,b);
+            }
+            const configured=activeBenefit();
+            if (configured && !(read(input)||[]).flat().some(b=>b?.kind==='trial'&&
+                (b.offer_id??0)===configured.offer_id&&(b.offer_round??0)===configured.round)) {
+              const warning=document.createElement('p');
+              warning.className='notice';warning.setAttribute('role','status');
+              warning.textContent='This stage has no button matching the trial benefit. Review the delivered destination separately.';
+              actions.append(warning);
+            }
+            for (const b of pinned.values()) {
+              const add=stage.closest('[data-repeat]').querySelector(':scope > [data-repeat-add]');
+              if (!add) continue;
+              const button=document.createElement('button');button.className='secondary';button.type='button';
+              button.textContent='Add reminder · '+description(b.offer_id,b.offer_round);
+              button.addEventListener('click',()=>{
+                add.trialReminder={target:{offer_id:b.offer_id,round:b.offer_round},key:stageKey.value};
+                add.click();delete add.trialReminder;
+              });
+              actions.append(button);
+            }
+          } catch (_) { /* Invalid JSON has no inferred destination. */ }
+        };
+        input.addEventListener('input',refresh);
+        stage.addEventListener('trialrefresh',refresh);
+        refresh();
+      };
+      const refreshStages=()=>editor.querySelectorAll('.stage-editor').forEach(stage=>stage.dispatchEvent(new Event('trialrefresh')));
+      benefit?.addEventListener('input',refreshStages);
+      editor.addEventListener('change',event=>{if (event.target.matches('[data-union-select]')) refreshStages();});
+      for (const stage of editor.querySelectorAll('.stage-editor')) enhanceStage(stage);
+      for (const input of editor.querySelectorAll('textarea[name$="[buttons]"]')) if (!input.closest('.stage-editor')) picker(input,false);
+      editor.addEventListener('trialstage', event=>enhanceStage(event.target,true,event.detail));
+    }
+    document.querySelectorAll('.draft-editor').forEach(enhanceTrials);
     // Friendly common choices progressively enhance the existing exact
     // one-value-per-line input. No customer state is stored in the browser.
     for (const filter of document.querySelectorAll('[data-list-filter]')) {
@@ -142,8 +343,8 @@
       const draft = form.querySelector('[data-campaign-draft]');
       const sync = () => {
         const drafts = mode.value === '"drafts"';
-        archive.hidden = drafts;
-        archive.querySelector('select').disabled = drafts;
+        archive.hidden = drafts || mode.value === '"trial"';
+        archive.querySelector('select').disabled = archive.hidden;
         draft.hidden = !drafts;
         draft.querySelector('select').disabled = !drafts;
       };

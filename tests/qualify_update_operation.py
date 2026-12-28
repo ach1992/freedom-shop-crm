@@ -114,7 +114,7 @@ def qualify_update_operation(work,env,app,conf,config,base_manifest,base_archive
         try:yield
         finally:moved.rename(source)
 
-    changed=base["src/api_contract.php"].replace(b"'version'=>'3.5.0'",b"'version'=>'9.1.0'")
+    changed=base["src/api_contract.php"].replace(b"'version'=>'3.6.0'",b"'version'=>'9.1.0'")
     assert changed!=base["src/api_contract.php"]
     first=synthetic_release(work,base,"v0.3.0",401,{"src/api_contract.php":changed,
         "src/fixture_update_marker.php":b"<?php return 'synthetic target';\n"})

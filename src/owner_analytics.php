@@ -768,6 +768,9 @@ function growthOwnerAnalyticsWorkspace(array $config,array $principal,array $rou
     }
     $html='<div class="page-heading"><div><h1>Analytics</h1><p class="muted">Explore retained evidence with explicit source scope, time window and units.</p></div></div>'.
         growthOwnerWorkspaceTabs($route,'Analytics',growthOwnerWorkspaces()['analytics'][2]);
+    $source=$route['instance']??array_key_first($principal['instances']);
+    if (is_string($source)) $html.='<div class="actions">'.growthOwnerCampaignCall($csrf,$source,['operation'=>'list','mode'=>'trial'],'Trial reports · '.$source).
+        growthOwnerLink('Compare experiments',['view'=>'campaigns','command'=>'experiment_review','instance'=>$source]).'</div>';
     $loaded=($result['ok']??false)===true;
     $form=growthOwnerAnalyticsConfiguration($config,$principal,$route,$csrf,$request,$submitted,$loaded);
     $results=growthOwnerAnalyticsResults($route,$csrf,$request,$result,$requestFailed);

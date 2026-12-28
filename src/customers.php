@@ -8,7 +8,7 @@ const GROWTH_CUSTOMER_FILTER_LISTS=['cohorts','behaviors','paid_recencies','obse
 const GROWTH_CUSTOMER_FILTER_NUMBERS=['min_spend_toman','max_spend_toman','min_spend90_toman','max_spend90_toman',
     'min_subscription_count','max_subscription_count','min_last_paid_days','max_last_paid_days','min_observed_last_paid_days','max_observed_last_paid_days','min_registration_days','max_registration_days',
     'last_server_id','last_plan_id','min_wallet_toman'];
-const GROWTH_CUSTOMER_FILTER_FLAGS=['locally_valid','marketing_enabled','has_unresolved','history_review','has_addons'];
+const GROWTH_CUSTOMER_FILTER_FLAGS=['locally_valid','marketing_enabled','has_unresolved','history_review','has_addons','trial_delivered','trial_offer_delivered','any_trial_delivered'];
 
 function growthCustomerInput(string $command,mixed $raw=null): array {
     if ($raw===null) $raw=new stdClass();
@@ -109,6 +109,8 @@ function growthCustomerProfile(array $row,int $cutoff): array {
         'expiring7_orders'=>$r['expiring7'],'expiring7_auto_orders'=>$r['expiring7_auto'],'auto_on_orders'=>$r['auto_on'],
         'marketing_preference'=>$preference,'marketing_enabled'=>$r['enabled']===1,'blocked'=>$r['blocked']===1,'banned'=>$r['banned']===1,
         'staff'=>$r['admin']===1,'agent'=>$r['agent']===1,'trial_marker'=>$r['trial_marker']===1,'trial_delivered'=>$r['trial_delivered']===1,
+        'trial_offer_delivered'=>$r['trial_offer_delivered']===1,
+        'any_trial_delivered'=>$r['trial_delivered']===1||$r['trial_offer_delivered']===1,
         'abandoned30'=>$r['abandoned30']===1,'unresolved_markers'=>$r['unresolved'],
         'unknown_native_sales'=>$r['unknown_sales'],'unknown_event_dates'=>$r['unknown_event_dates'],'unknown_recent_plan_duration'=>$r['unknown_duration']];
 }
@@ -126,6 +128,7 @@ function growthCustomerMatches(array $p,array $f): bool {
         'has_unresolved'=>$p['unresolved_markers']>0,
         'history_review'=>$p['unknown_native_sales']>0||$p['unknown_event_dates']>0||!$p['identity_known'],
         'has_addons'=>$p['volume_count']>0||$p['time_count']>0];
+    $flags+=array_intersect_key($p,array_flip(['trial_delivered','trial_offer_delivered','any_trial_delivered']));
     foreach ($flags as $key=>$value) if (isset($f[$key])&&$f[$key]!==$value) return false;
     return true;
 }

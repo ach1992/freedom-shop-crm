@@ -17,7 +17,7 @@ SOURCE_TABLES = ("discount_redemptions", "orders_list", "payment_attempts", "pay
                  "payment_followup_intents", "payment_transactions", "pays", "referral_awards",
                  "server_plans", "service_effects", "service_mutations", "service_operations",
                  "users", "wallet_entries")
-CUSTOMER_TABLES = ("server_info", "server_categories", "broadcast_recipients", "broadcast_ad_entries", "broadcast_ad_attributions", "send_list")
+CUSTOMER_TABLES = ("trial_claims", "server_info", "server_categories", "broadcast_recipients", "broadcast_ad_entries", "broadcast_ad_attributions", "send_list")
 
 
 def qualify(native, scale=False, api=False, intelligence_only=False, customers_only=False):

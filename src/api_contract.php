@@ -33,6 +33,8 @@ function growthApiAudienceVocabulary(): array {
             'net_spend'=>['kind'=>'net_spend','operator'=>'at_least','amount'=>100000,'days'=>90],
             'referred'=>['kind'=>'referred'],
             'trial_received'=>['kind'=>'trial_received'],
+            'trial_offer_received'=>['kind'=>'trial_offer_received','offer_id'=>1,'round'=>1],
+            'trial_claimed'=>['kind'=>'trial_claimed','offer_id'=>1,'round'=>1],
             'abandoned_buy'=>['kind'=>'abandoned_buy','days'=>30],
             'subscription'=>['kind'=>'subscription','status'=>'no_valid'],
             'segment_ref'=>['kind'=>'segment_ref','segments'=>[12]]
@@ -369,7 +371,7 @@ function growthApiOperationSchemas(): array {
     $str=['type'=>'string'];$id=growthApiInteger(1);$num=growthApiInteger();
     $opId=['type'=>'string','pattern'=>'^[a-f0-9]{32}$'];
     $approval=['type'=>'string','pattern'=>'^[a-f0-9]{64}$'];
-    $mode=growthApiEnum(['segment','campaign','coupon','gift','topup','reward','broadcast']);
+    $mode=growthApiEnum(['segment','campaign','coupon','gift','topup','reward','broadcast','trial']);
     $intent=['operation_id'=>$opId,'draft'=>['type'=>'object','description'=>'Complete Native definition returned by prepare; retain identity/revision fields.'],
         'action'=>growthApiEnum(['save','apply','activate']),'saved_key'=>$opId,'saved_revision'=>$opId,
         'copy_source'=>growthApiObject(['mode'=>growthApiEnum(['campaign','broadcast','dispatch']),'id'=>$id,
@@ -432,7 +434,8 @@ function growthApiOperationSchemas(): array {
             $schema('list',['mode'=>growthApiEnum(['segment','broadcast','dispatch']),'after'=>$num,
                 'search'=>$str,'archived'=>['type'=>'boolean']],['mode']),
             $schema('list',['mode'=>growthApiEnum(['drafts']),'draft_mode'=>$mode,'search'=>$str,
-                'cursor'=>growthApiObject(['draft_key'=>$opId,'updated_at'=>$str],['draft_key','updated_at'])],['mode'])
+                'cursor'=>growthApiObject(['draft_key'=>$opId,'updated_at'=>$str],['draft_key','updated_at'])],['mode']),
+            $schema('list',['mode'=>growthApiEnum(['trial']),'search'=>$str],['mode'])
         ],'description'=>'All current and historical Native records unless archived is explicit; draft listing is actor-private.'],
         'detail'=>$schema('detail',['mode'=>growthApiEnum([...$mode['enum'],'dispatch']),'id'=>$id],['mode','id'])+
             ['description'=>'Inspect persisted Native object, including ended/archived records. No experiment registration or authoring role.'],
@@ -444,7 +447,8 @@ function growthApiOperationSchemas(): array {
                 'since'=>$id,'until'=>$id,'route'=>$str,'server'=>$id,'plan'=>$id,
                 'audience'=>['oneOf'=>[$id,$str]]],['kind','id']),
             $schema('report',['kind'=>growthApiEnum(['dispatch']),'id'=>$id],['kind','id']),
-            $schema('report',['kind'=>growthApiEnum(['rule']),'id'=>$id,'after'=>$num],['kind','id'])
+            $schema('report',['kind'=>growthApiEnum(['rule']),'id'=>$id,'after'=>$num],['kind','id']),
+            $schema('report',['kind'=>growthApiEnum(['trial']),'id'=>$id,'round'=>$id,'days'=>$id],['kind','id','round'])
         ],'description'=>'Exact Native promotion/Wallet report, individual dispatch attribution or paged scheduled occurrences. Null windows or conversion means not measurable. Do not sum distinct occurrences as unique conversions.'],
         'history'=>$schema('history',['after_operation_id'=>$opId,'limit'=>$id,'state'=>growthApiEnum(['all','unconfirmed','completed'])]),
         'retry'=>$schema('retry',['operation_id'=>$opId],['operation_id']),
@@ -471,6 +475,7 @@ function growthApiOperations(): array {
             'select'=>'Send select with customer_ids, customers query, decision_intelligence query or reservation arm. Result selection is the handle; put it in segment draft.definition using segment_selection_definition. Counts/digest are not eligibility.',
             'plan'=>'Registry preview: kind, record_id, change, record (upsert only), fresh operation_id. Use registry_records. Allocation uses approved proposal, campaign_id, seed and treatment_basis_points. Execute by changing action to execute and adding preview.approval after explicit authorization.',
             'author'=>'Prepare returns draft. Preserve its mode/id/revision and all fields; edit only intended Native terms. For new segment apply; new campaign/coupon/gift/topup/reward/broadcast activate; existing edit apply; save stores a working draft only. For saved drafts send saved_key and saved_revision from prepare.',
+            'trial'=>'Use mode trial with save or apply. Apply leaves the offer paused. Preview resume separately. Regrant starts a new paused round. Named buttons pin offer_id and offer_round. Campaign config.trial uses offer_id and round. Public buttons omit both fields.',
             'promotion'=>'Use a named segment ID in draft.config.segments. Explicit schedule replacement uses schedule_changed=true, start/end epoch seconds. Preserve retained immutable fields. For service pricing use commercial_quote; sample is only for Wallet gift/recharge benefit arithmetic.',
             'broadcast'=>'Use group=seg_<segment id>, content type=text with text and text_html for text drafts; preserve other content fields. buttons can be [[{"kind":"buy","text":"View offer"}]]. Null schedule is immediate admission; scheduled mode schedule or condition uses start_at, period_seconds, grace_seconds, cooldown_seconds. Native owns eligibility and delivery.',
             'execute'=>'Send preview with draft, action, fresh random 32-hex operation_id. Check preview.scope, facts and approval; after explicit authorization resend unchanged except operation=execute and approval. Receipt id is Native object identity, not delivery. Use prepare(mode,id) to reread actual persisted editable terms.',
@@ -632,7 +637,7 @@ function growthApiOpenApi(): array {
             'content'=>['application/json'=>['schema'=>['oneOf'=>[...array_values($commands['campaign_operations']['operations']),...array_values(array_filter($commands['operations']['operations'],static fn($action)=>growthIntentMethod(['action'=>$action])==='POST',ARRAY_FILTER_USE_KEY)),...array_map(static fn($name)=>$commands[$name]['parameters']['query']['json_schema'],['analytics','commercial_quote','audience_preview'])]]]]];
         $paths['/api.php'][strtolower($method)]=$op;
     }
-    return ['openapi'=>'3.0.3','info'=>['title'=>'AChBot CRM','version'=>'3.5.0','description'=>'Private instance-scoped analytical and explicitly authorized campaign operations.'],
+    return ['openapi'=>'3.0.3','info'=>['title'=>'AChBot CRM','version'=>'3.6.0','description'=>'Private instance-scoped analytical and explicitly authorized campaign operations.'],
         'servers'=>[['url'=>'.']],'paths'=>$paths,'components'=>['securitySchemes'=>['bearerAuth'=>['type'=>'http','scheme'=>'bearer']]],
         'x-ach-crm-commands'=>$commands];
 }

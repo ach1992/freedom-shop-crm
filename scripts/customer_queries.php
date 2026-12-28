@@ -86,7 +86,7 @@ subprofile AS (
 SELECT u.id customer_id,u.userid uid,c.cohort,c.registered,c.positive_events,c.buys,c.renews,c.volumes,c.times,
  c.spend,c.spend90,c.last_paid,c.last_buy,c.last_auto,c.unknown_event_dates,c.unknown_sales,c.unresolved,
  c.wallet,c.valid_orders,c.any_future_order,c.stored_expired,c.last_expiry,c.expiring7,c.expiring7_auto,c.auto_on,
- c.latest_projected,c.unknown_duration,c.enabled,c.blocked,c.banned,c.admin,c.agent,c.trial_marker,c.trial_delivered,c.abandoned30,
+ c.latest_projected,c.unknown_duration,c.enabled,c.blocked,c.banned,c.admin,c.agent,c.trial_marker,c.trial_delivered,c.trial_offer_delivered,c.abandoned30,
  CASE WHEN u.marketing_consent=1 THEN 'explicit_on' WHEN u.marketing_reenabled_by IS NOT NULL THEN 'staff_restored'
  WHEN u.marketing_consent=0 THEN 'off' ELSE 'default_on' END marketing_preference,
  COALESCE(s.subscription_count,0) subscription_count,COALESCE(s.first_sub,0) first_sub,

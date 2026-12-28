@@ -13,6 +13,7 @@ require_once dirname(__DIR__).'/durable_intents_native.php';
 require_once dirname(__DIR__).'/durable_plans_native.php';
 require_once dirname(__DIR__).'/operation_compatibility.php';
 require_once dirname(__DIR__).'/native_campaign_drafts.php';
+require_once dirname(__DIR__).'/native_trials.php';
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 
 function growthOpError(Throwable $e,string $stage): array {
@@ -32,7 +33,7 @@ function growthOpCanonical(mixed $v): mixed {
 }
 
 function growthOpMode(mixed $mode): string {
-    if (!in_array($mode,['segment','campaign','coupon','gift','topup','reward','broadcast'],true))
+    if (!in_array($mode,['segment','campaign','coupon','gift','topup','reward','trial','broadcast'],true))
         throw new RuntimeException('operation_mode_invalid');
     return $mode;
 }
@@ -55,7 +56,7 @@ function growthOpWorking(mysqli $db,array $ctx,array $q,int $owner): array {
     growthNativeRequireReward($db,(string)($draft['mode']??''));
     [$mode,$id]=achbotPromotionDraftIdentity($draft);
     $action=$q['action'];
-    $nativeAction=$action==='save'?($mode==='segment'||$id!==null?'apply':'activate'):$action;
+    $nativeAction=$action==='save'?(in_array($mode,['segment','trial'],true)||$id!==null?'apply':'activate'):$action;
     if ($mode==='broadcast'&&$nativeAction!==($id===null?'activate':'apply'))
         throw new RuntimeException('operation_broadcast_action_invalid');
     $key=$q['saved_key']??substr(hash('sha256',growthJson(['crm-native',$ctx['source_id'],$ctx['instance'],$ctx['actor']['actor'],$owner,$q['operation_id']])),0,32);
@@ -63,7 +64,7 @@ function growthOpWorking(mysqli $db,array $ctx,array $q,int $owner): array {
     $working=['working_key'=>$key,'working_revision'=>$revision,'saved_revision'=>$q['saved_revision']??null,
         'draft'=>$draft,'baseline'=>achbotPromotionWorkingHash($draft)];
     $kind=$action==='save'?'draft':match($mode) {
-        'segment'=>'segment',
+        'trial'=>'trial','segment'=>'segment',
         'broadcast'=>($draft['schedule']??null)===null?'dispatch':'rule',
         default=>'promotion'
     };
@@ -97,7 +98,12 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
     if (achbotPromotionDraftActor($db,$actor,$primary,false)!==$owner)
         throw new DomainException('operation_actor_changed');
     [$w,$draftOnly]=growthOpValidatedWorking($db,$ctx,$spec,$now);
-    if ($draftOnly) {
+    if ($spec['mode']==='trial') {
+        [$token,$group]=growthTrialProof($db,$spec,$now,false);
+        $scope=growthCampaignScopeEvidence($db,$group['definition'],$now,$policy,null);
+        $detail=['terms'=>$w['draft']['terms'],'saved_status'=>'paused','group_revision'=>$group['revision']];
+        $sample=null;
+    } elseif ($draftOnly) {
         if ($spec['sample']!==null) throw new RuntimeException('operation_sample_mode_invalid');
         $token=growthOpCopySaveToken($w,$owner);$scope=null;$sample=null;
         $detail=['draft_only'=>true,'business_validation_pending'=>true,'copy_source'=>$spec['copy_source'],
@@ -108,6 +114,7 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
         if ($spec['sample']!==null) throw new RuntimeException('operation_sample_mode_invalid');
         $token=$facts['token'];$scope=$facts['scope'];$detail=['scheduled'=>$facts['scheduled']];
         $sample=null;
+        $definition=$facts['audience_definition'];
     } else {
         $facts=achbotPromotionWorkingFacts($db,$actor,$primary,$w,$spec['native_action'],$now);
         $token=$facts['token'];
@@ -124,6 +131,10 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
             'targets'=>$facts['targets'],'remaining'=>$facts['display_remaining'],'dependencies'=>$facts['dependencies']];
         if (array_key_exists('stage_plan',$facts)&&$facts['stage_plan']!==null)
             $detail['campaign_stages']=growthOpStagePreview($facts['stage_plan']);
+    }
+    if (isset($definition) && in_array($spec['mode'],['campaign','broadcast'],true)) {
+        $destinations=growthTrialDestinations($db,$w['draft'],$definition,$now);
+        if ($destinations) $detail['trial_destinations']=$destinations;
     }
     $fingerprint=hash('sha256',growthJson(growthNativeIncludedFiles()));
     // Counts may naturally change before admission. Bind the definition,
@@ -194,6 +205,7 @@ function growthOpReadback(mysqli $db,array $ctx,array $receipt,string $mode,int 
         return ['present'=>$r!==null,'current_revision'=>$r['revision']??null,'state'=>$r['state']??null];
     }
     $id=$receipt['id'];
+    if ($receipt['kind']==='trial') return ['present'=>true,'current'=>growthTrialGet($db,$id)];
     if ($receipt['kind']==='segment') {
         $r=achbotSegmentAdminRecord($db,$id,$now);
         return ['present'=>$r!==null,'current'=>$r===null?null:array_diff_key($r,['definition'=>true])+
@@ -282,6 +294,17 @@ function growthOpApply(mysqli $db,array $ctx,array $spec,string $token,int $owne
             if (achbotPromotionDraftActor($db,$actor,$primary,true)!==$owner)
                 throw new DomainException('operation_actor_changed');
             [$w,$draftOnly]=growthOpValidatedWorking($db,$ctx,$spec,$now,true);
+            if ($spec['mode']==='trial') {
+                [$proof]=growthTrialProof($db,$spec,$now,true);
+                if (!hash_equals($proof,$token)) throw new DomainException('promotion_preview_stale');
+                achbotPromotionWorkingSaveLocked($db,$actor,$primary,$w);
+                if ($spec['action']==='apply') {
+                    $d=$w['draft'];
+                    $offer=achbotTrialOfferWriteLocked($db,$actor,$primary,$d['id'],$d['revision'],$d['terms'],$now);
+                    achbotPromotionDraftCompleteLocked($db,$w['working_key'],$w['working_revision'],'apply',$proof,(int)$offer['id']);
+                }
+                return;
+            }
             if ($draftOnly) {
                 if (!hash_equals(growthOpCopySaveToken($w,$owner),$token)) throw new DomainException('promotion_preview_stale');
                 achbotPromotionWorkingSaveLocked($db,$actor,$primary,$w);
@@ -475,7 +498,7 @@ function growthOpCommercialSourceContracts(mysqli $db): array {
 
 function growthOpSourceFeatures(mysqli $db): array {
     $stages=growthOpStageReadSupport($db);
-    return ['service_rewards'=>growthNativeRewardSupport($db),'campaign_stages'=>$stages,
+    return ['trial_offers'=>growthTrialSupport($db),'service_rewards'=>growthNativeRewardSupport($db),'campaign_stages'=>$stages,
         'campaign_copy'=>$stages==='supported'&&function_exists('achbotCampaignCopyDraft')&&function_exists('achbotCampaignCopyFingerprint')?'supported':($stages==='unsupported'?'unsupported':'unavailable'),
         'broadcast_copy'=>function_exists('achbotBroadcastCopyDraft')&&function_exists('achbotBroadcastCopyFingerprint')?'supported':'unsupported'];
 }
@@ -508,6 +531,12 @@ function growthOpCampaignStages(mysqli $db,int $id): array {
 
 function growthOpList(mysqli $db,array $ctx,array $q,int $now): array {
     $mode=$q['mode']??null;
+    if ($mode==='trial') {
+        $items=array_map('growthTrialRow',achbotTrialOfferList($db));
+        $search=trim($q['search']??'');
+        if ($search!=='') $items=array_values(array_filter($items,static fn($r)=>mb_stripos($r['name'],$search)!==false||(string)$r['id']===$search));
+        return ['mode'=>'trial','items'=>$items];
+    }
     if ($mode==='drafts') {
         $draftMode=isset($q['draft_mode'])?growthOpMode($q['draft_mode']):null;
         if ($draftMode!==null) growthNativeRequireReward($db,$draftMode);
@@ -592,11 +621,15 @@ function growthOpPreparedResult(mysqli $db,array $result): array {
             $result['stage_observations']=(object)$observations;
         }
     }
-    return ['ok'=>true]+$result+['source_contracts'=>growthOpCommercialSourceContracts($db)];
+    return ['ok'=>true]+$result+growthTrialChoices($db,$draft)+['source_contracts'=>growthOpCommercialSourceContracts($db)];
 }
 
 function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
     $id=$q['id'];$mode=$q['mode'];
+    if ($mode==='trial') {
+        $offer=growthTrialGet($db,$id);
+        return ['mode'=>'trial','offer'=>$offer,'audience'=>achbotTrialOfferAudiencePreview($db,$id,$now,$offer['revision'])];
+    }
     growthNativeRequireReward($db,$mode);
     if ($mode==='segment') {
         $r=achbotSegmentAdminRecord($db,$id,$now);
@@ -627,6 +660,7 @@ function growthOpDetail(mysqli $db,array $ctx,array $q,int $now): array {
 function growthOpReport(mysqli $db,array $ctx,array $q,int $now): array {
     $id=$q['id'];$kind=$q['kind'];
     return match($kind) {
+        'trial'=>growthTrialReport($db,$q),
         'promotion'=>achbotPromotionReport($db,$id,$q['since']??null,$q['until']??null,$q['route']??null,
             $q['server']??null,$q['plan']??null,$q['audience']??null),
         'dispatch'=>achbotAdReport($db,$id),
@@ -666,6 +700,10 @@ try {
     // Older compatible sources do not contain this optional owner.
     $stageOwner=getcwd().'/src/Broadcast/CampaignStages.php';
     if (is_file($stageOwner)) require_once $stageOwner;
+    foreach (['TrialOffers','TrialOfferPreview','TrialOfferReports'] as $file) {
+        $path=getcwd().'/src/Purchase/'.$file.'.php';
+        if (is_file($path)) require_once $path;
+    }
     $q=$ctx['query'];
     // Like the registered pilot reader, establish the source installation
     // context for Native-owned retained delivery evidence. Keep the configured
@@ -673,6 +711,9 @@ try {
     if (!($ctx['durable']??false)&&$q['operation']==='report' && in_array($q['kind'],['promotion','dispatch'],true) &&
         is_file(getcwd().'/baseInfo.php')) require getcwd().'/baseInfo.php';
     $db=growthConnect($ctx['registration']['source']);
+
+    if (($q['mode']??$q['kind']??$q['draft']['mode']??null)==='trial' && growthTrialSupport($db)!=='supported')
+        throw new DomainException('trial_offers_unavailable');
     $now=time();$actor=null;$primary=null;$owner=null;
     if (($ctx['durable']??false)||growthOperationCapability($q)==='coordinate') {
         $stage='operation_authority';

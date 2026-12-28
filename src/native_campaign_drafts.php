@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 function growthOpPrepare(mysqli $db,string $mode,?int $id,int $now,bool $stageOnly=false,bool $locked=false): array {
     growthNativeRequireReward($db,$mode);
+    if ($mode==='trial') return growthTrialDraft($db,$id);
     if ($mode==='segment') {
         if ($id===null) return ['mode'=>$mode,'id'=>null,'revision'=>null,'title'=>'','definition'=>['kind'=>'everyone']];
         $row=achbotSegmentRead($db,$id,$now,$locked);
@@ -133,6 +134,12 @@ function growthOpStageDrafts(array $stages,array $live,array $baseline,bool $dra
             achbotPromotionDraftIdentity($stage['message'])!==['broadcast',null,null]||$stage['message']['schedule']!==null)
             throw new DomainException('campaign_stage_message');
         growthOpContent($stage['message'],$original,$draftOnly);
+        if (is_array($stage['conditions']) && isset($baseline[$key]) && function_exists('achbotCampaignTrialRetarget')) {
+            $before=achbotCampaignTrialDestinations($baseline[$key]);
+            $after=achbotCampaignTrialDestinations($stage);
+            if (count($before)===1 && count($after)===1 && $before!==$after)
+                achbotCampaignTrialRetarget($stage['conditions'],$before[0],$after[0]);
+        }
         // Native terminal-stage equality is order-sensitive. Preserve the
         // actual stored definition verbatim when the exact values agree,
         // rather than letting CRM canonical JSON reorder Native structures.
@@ -167,7 +174,11 @@ function growthOpDraft(mysqli $db,array $draft,int $now,?array $saved=null,?arra
         $included=count(array_intersect($keys,array_column($draft['stages']??[],'key')));
         $draft['copy_stage_selection']=['included'=>$included,'omitted'=>$prior['omitted']+count($keys)-$included];
     }
-    if ($mode==='broadcast') {
+    if ($mode==='trial') {
+        if (!is_array($draft['terms']) || array_diff(array_keys($draft),array_keys($live)))
+            throw new DomainException('trial_offer_terms');
+        $draft['title']=$draft['terms']['name']??'';
+    } elseif ($mode==='broadcast') {
         growthOpContent($draft,$base,$draftOnly);
     } elseif ($mode!=='segment') {
         if (!is_array($draft['config'])||!is_bool($draft['schedule_changed'])||!is_bool($draft['remaining_changed']))

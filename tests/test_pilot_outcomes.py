@@ -254,6 +254,8 @@ class PilotTests(unittest.TestCase):
 
     def test_group_only_uses_frozen_exact_ids(self):
         self.generic()
+        # Compare the same closed observation window even across a clock tick.
+        self.manifest["days"]=3
         before=self.call()
         config=json.loads(self.fixture["rule"]["rule_config"])
         del config["audience"]
@@ -314,6 +316,50 @@ class PilotTests(unittest.TestCase):
             instance="custom",db="custom_db",primary_endpoint=endpoint,
             scope_server_ids=[843],binding="scheduled",admission_days=3,days=7)
         self.fixture["db"]="custom_db"
+
+    def test_trial_dispatch_scope_and_distinct_aggregates(self):
+        self.generic()
+        root=Path(self.tmp.name)
+        (root/"src/Broadcast/Buttons.php").write_text(
+            "<?php function achbotBroadcastButtonRows($job){return json_decode($job['button_definition'],true);}")
+        (root/"src/Purchase").mkdir()
+        (root/"src/Purchase/TrialOfferReports.php").write_text("""<?php
+function achbotTrialOfferReport($db,$id,$round){
+    if ($round===3) throw new RuntimeException("sensitive");
+    return ['offer_id'=>$id,'round'=>$round,'dispatches'=>[($round===1?70:71)=>[
+        'clicks'=>3,'customers'=>2,'claims'=>1,'provisioned'=>1,'paid_customers'=>1,
+        'paid_amount'=>75,'private'=>'sensitive']]];
+}
+""")
+        public=dict(kind="trial",text="Trial")
+        unpinned=dict(public,offer_id=15)
+        first=dict(unpinned,offer_round=1)
+        self.fixture["job"].update(type="text",button_definition=json.dumps(
+            [[public,unpinned,first,first,dict(first,offer_round=2),dict(first,offer_round=3)]]))
+        result=self.call()
+        self.assertNotIn("sensitive",json.dumps(result))
+        offers=result["native"]["trial_offers"]
+        self.assertEqual([a["status"] for a in offers],["unscoped","unscoped","reported","no_evidence","unavailable"])
+        self.assertIsNone(offers[1]["round"])
+        self.assertEqual(offers[2]["dispatch"]["eligible_entries"],3)
+        self.assertIsNone(offers[3]["dispatch"])
+        self.assertEqual(result["arms"]["treatment"]["assigned"],6)
+        program="""require 'src/trial_measurement.php';
+        $out=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+        $out['native']['trial_offers']=growthTrialMeasurementProject($out['native']['trial_offers']);
+        $out['source_id']='a';$a=['outcome'=>$out];
+        $out['source_id']='b';$b=['outcome'=>$out];
+        $out['native']['trial_offers'][2]['dispatch']['claims']=2;$conflict=['outcome'=>$out];
+        echo json_encode([growthTrialComparison([$a,$a,$b]),growthTrialComparison([$a,$b,$conflict])]);"""
+        output=subprocess.run(["php","-r",program],cwd=ADAPTER.parents[1],input=json.dumps(result),
+            capture_output=True,text=True,check=True,timeout=10)
+        self.assertEqual(output.stderr,"")
+        same,conflict=json.loads(output.stdout)
+        self.assertEqual(same["reported_destinations"],2)
+        self.assertEqual(same["observed_events"],dict(eligible_entries=6,claims=2,provisioned=2))
+        self.assertEqual(conflict["conflicting_snapshots"],1)
+        self.assertEqual(conflict["observed_events"]["claims"],1)
+        self.assertFalse(same["complete"])
 
     def test_generic_windows_and_endpoints(self):
         self.generic("unique_positive_completed_buy")
