@@ -82,5 +82,5 @@ function growthCampaignBroadcastPreview(mysqli $db,int $actor,int $primary,array
     if ($facts['count']!==$scope['observed_deliverable']['count'])
         throw new RuntimeException('campaign_scope_preview_mismatch');
     return ['working_key'=>$working['working_key'],'revision'=>$working['working_revision'],'token'=>$facts['token'],
-        'scheduled'=>$facts['config']!==null,'scope'=>$scope];
+        'scheduled'=>$facts['config']!==null,'scope'=>$scope,'audience_definition'=>$facts['snapshot']['definition']];
 }

@@ -11,6 +11,7 @@ function growthOwnerCampaignModes(): array {
 }
 function growthOwnerCampaignModeLabel(string $mode,bool $plural=false): string {
     return match($mode) {
+        'trial'=>$plural?'Trial offers':'Trial offer',
         'campaign'=>$plural?'Campaigns':'Campaign',
         'coupon'=>$plural?'Coupons':'Coupon',
         'gift'=>$plural?'Wallet gifts':'Wallet gift',
@@ -192,6 +193,8 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
             $type=$mode==='drafts'?($row['mode']??'drafts'):$mode;
             $linked=(array)($row['campaign_stage']??[]);
             $typeLabel=$linked?($mode==='dispatch'?'Stage occurrence':'Campaign stage'):growthOwnerCampaignModeLabel((string)$type);
+            if ($mode==='trial') $typeLabel='Round '.($row['current_round']??'—').' · Group #'.($row['group_id']??'—').' · '.
+                growthOwnerFormatNumber($row['volume_bytes']??null).' bytes · '.growthOwnerFormatNumber($row['duration_seconds']??null).' s';
             $date=$row['occurrence_at']??$row['updated_at']??$row['archived_at']??null;
             $html.='<tr><th scope="row"><strong>'.growthOwnerEscape($row['title']??'Untitled').'</strong><small class="reference">'.growthOwnerEscape($id??$key??'Unknown').'</small>'.
                 (isset($row['code'])&&$row['code']!==''?'<small class="muted">'.growthOwnerEscape($row['code']).'</small>':'').'</th><td>'.
@@ -204,6 +207,8 @@ function growthOwnerCampaignList(string $csrf,string $instance,array $q,array $l
                 try {
                     $target=growthUInt($id);
                     $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>$mode,'id'=>$target],'Inspect',$context);
+                    if ($mode==='trial'&&isset($row['current_round']))
+                        $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'report','kind'=>'trial','id'=>$target,'round'=>(int)$row['current_round']],'Report',$context);
                     if ($linked)
                         $html.=growthOwnerCampaignCall($csrf,$instance,['operation'=>'detail','mode'=>'campaign','id'=>$linked['campaign_id']],'View campaign',$context);
                     elseif ($coordinate&&in_array($mode,$prepareModes,true))
@@ -335,6 +340,7 @@ function growthOwnerCampaignStages(string $csrf,string $instance,array $projecti
 }
 function growthOwnerCampaignDetail(string $csrf,string $instance,array $q,array $detail,bool $coordinate,?array $context): string {
     $mode=(string)($q['mode']??$detail['mode']??'record');$id=$q['id']??null;
+    if ($mode==='trial') return growthOwnerTrialDetail($csrf,$instance,(int)$id,$detail,$coordinate,$context);
     $title=$detail['title']??((array)($detail['template_detail']??[]))['title']??growthOwnerCampaignModeLabel($mode).' #'.$id;
     $html='<div class="page-heading campaign-detail-heading"><div><h1>'.growthOwnerEscape($title).'</h1><p class="muted">'.growthOwnerEscape($instance).' · '.growthOwnerEscape(growthOwnerCampaignModeLabel($mode)).' · #'.growthOwnerEscape($id).'</p></div><div class="actions">'.
         growthOwnerCampaignState($mode,$detail);
@@ -414,9 +420,23 @@ function growthOwnerCampaignIntentReview(array $intent): ?string {
             $html.='<h4>Unresolved stage references</h4><p>Resolve missing or later prerequisites before activation. Saving the draft is still possible.</p>'.growthOwnerReadable($review['unresolved_prerequisites']);
         return $html.'</div>';
     }
+    if (($preview['result_kind']??null)==='trial'||(((array)($preview['definition']??[]))['mode']??null)==='trial')
+        return '<section class="campaign-panel"><h3>Trial offer review</h3><p>Applying stores paused terms. No service is issued.</p>'.growthOwnerReadable($facts).'</section>';
     $conditions=growthOwnerCampaignCommercialConditions((array)(((array)($facts['terms']??[]))['config']??[]));
     if ($conditions!=='') $conditions='<div class="campaign-panel"><h3>Reviewed eligibility conditions</h3>'.
         $conditions.'<details><summary>Native review evidence</summary>'.growthOwnerReadable($facts).'</details></div>';
+    foreach ($facts['trial_destinations']??[] as $destination) {
+        $d=(array)$destination;
+        $sources=array_map(static fn($x)=>$x==='benefit'?'Campaign benefit':'Message '.((int)$x+1),$d['sources']);
+        $conditions.='<section class="campaign-panel"><h3>Offer #'.growthOwnerEscape($d['offer_id']).' · '.
+            (isset($d['round'])?'Round '.growthOwnerEscape($d['round']):'Unpinned').'</h3>'.
+            growthOwnerCampaignState('trial',$d).'<p>'.growthOwnerEscape(implode(' / ',$sources)).'</p>';
+        if (isset($d['audience'])) $conditions.=growthOwnerCampaignFacts((array)$d['audience'],[
+            'eligible'=>'Eligible','overlap'=>'Overlapping','winner'=>'Winning offer','unknown'=>'Unknown','plan_available'=>'Plan available']).
+            '<p class="muted">Simulated within the defined audience, before consent and stage conditions. Confirmation rechecks eligibility.</p>';
+        else $conditions.='<p class="notice">No round-specific preview. Select a current destination to pin the button.</p>';
+        $conditions.='</section>';
+    }
     if (!isset($facts['campaign_stages'])) return $conditions===''?null:$conditions;
     $plan=(array)$facts['campaign_stages'];
     $html='<div class="campaign-panel"><h3>Reviewed campaign stages</h3><p class="muted">These are Native plan observations, not frozen recipients or proof of dispatch.</p><ol class="timeline">';
@@ -790,6 +810,7 @@ function growthOwnerCampaignComparisonOverview(array $rows,string $command): str
 function growthOwnerCampaignMeasurements(string $csrf,string $command,array $result): string {
     $rows=$result['campaigns']??[];
     $html='<p class="muted">'.(($result['complete']??false)?'Returned registry/report scope is complete.':'Some registered evidence is incomplete or unavailable.').' Independent source observations; do not pool campaigns.</p>';
+    $html.=growthOwnerTrialComparison($csrf,$result);
     if (!$rows) return $html.'<p class="muted">No registered campaigns or reserved arms in this scope.</p>';
     if ($command==='measurements') {
         $html.='<div class="table-wrap campaign-table" tabindex="0" role="region" aria-label="Registered measurements"><table><thead><tr><th scope="col">Campaign / source</th><th scope="col">Start (UTC)</th><th scope="col">Endpoint</th><th scope="col">Binding / status</th><th scope="col">Assigned arms</th><th scope="col">Evidence</th></tr></thead><tbody>';
@@ -840,6 +861,7 @@ function growthOwnerCampaignMeasurements(string $csrf,string $command,array $res
 function growthOwnerCampaignReport(string $csrf,string $instance,array $q,array $report,?array $context): string {
     $kind=$q['kind']??null;
     $html='<section class="campaign-panel"><h2>Native '.growthOwnerEscape(growthOwnerLabel((string)$kind)).' report</h2><p class="muted">Source: '.growthOwnerEscape($instance).' · ID '.growthOwnerEscape($q['id']??'Unknown').'</p></section>';
+    if ($kind==='trial') return $html.growthOwnerTrialReport($csrf,$instance,$q,$report,$context);
     if ($kind==='dispatch') {
         if (isset($report['outcome'])) $html.=growthOwnerCampaignDelivery((array)$report['outcome']);
         $html.='<section class="campaign-panel"><h2>Attribution evidence</h2><p class="muted">'.(($report['measurable']??false)?'Native tracking windows are available.':'Not measurable under the retained tracking windows.').'</p>'.
@@ -893,6 +915,8 @@ function growthOwnerCampaignWorkspace(array $config,array $principal,array $rout
         $heading.='<a class="button-link" href="'.growthOwnerEscape(growthOwnerHref(['view'=>'campaigns','command'=>'campaign_operations','subaction'=>'prepare']+(is_string($instance)?['instance'=>$instance]:[]))).'">Create draft</a>';
     $heading.='</div>'.growthOwnerWorkspaceTabs($route,'Campaigns',growthOwnerWorkspaces()['campaigns'][2]);
     if ($library) {
+        $source=$instance??array_key_first($principal['instances']);
+        if (is_string($source)) $heading.='<div class="actions">'.growthOwnerCampaignCall($csrf,$source,['operation'=>'list','mode'=>'trial'],'Trial offers · '.$source).'</div>';
         $html=$heading.'<section class="campaign-panel campaign-library"><h2>Campaign library</h2><p class="muted">Choose a source and record type. Active rules, working drafts and dispatches are separate Native records.</p>'.
             growthOwnerCampaignLibraryFilters($config,$principal,$route,$csrf,$request,$submitted);
         if ($result===null) $html.='<p class="muted">View records to browse the selected source.</p>';

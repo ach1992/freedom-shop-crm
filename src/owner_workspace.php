@@ -119,6 +119,13 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
             '<div><small>Working operation reference</small><span class="reference">'.growthOwnerEscape($values['operation_id']??'Not supplied').'</span></div></div>'.
             growthOwnerHidden(['instance'=>$instance]);
         $fields=(array)$schema['properties'];
+        $trialChoices=array_intersect_key($presentation??[],array_flip(['trial_offers','trial_groups','trial_plans']));
+        if ($trialChoices) $values['draft']['_trial_choices']=growthJson((object)$trialChoices);
+        if (isset($values['draft']['_native_base'])&&is_string($values['draft']['_native_base'])&&
+            (json_decode($values['draft']['_native_base'])->mode??null)==='trial') {
+            $fields['action']['enum']=['save','apply'];
+            unset($fields['sample']);
+        }
         if (isset($presentation['stage_template'])) $values['draft']['_stage_template']=growthJson($presentation['stage_template']);
         if (isset($presentation['stage_observations'])) $values['draft']['_stage_observations']=growthJson($presentation['stage_observations']);
         // The copy fingerprint and key map travel unchanged through the

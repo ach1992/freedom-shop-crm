@@ -9,14 +9,26 @@ const GROWTH_TRANSITION_ACTIONS=[
     'segment'=>['archive','restore'],'campaign'=>['enable','pause','end','archive'],
     'gift'=>['enable','pause','end','archive'],'topup'=>['enable','pause','end','archive'],
     'reward'=>['enable','pause','end','archive'],
-    'broadcast'=>['pause','resume','reapprove','end','archive'],'dispatch'=>['cancel'],'draft'=>['discard']
+    'broadcast'=>['pause','resume','reapprove','end','archive'],'dispatch'=>['cancel'],'draft'=>['discard'],
+    'trial'=>['pause','resume','regrant']
 ];
 function growthTransitionFacts(mysqli $db,array $ctx,array $q,int $now,bool $locked=false): array {
     $id=$q['id']??null;$mode=$q['mode'];$action=$q['transition'];$suffix=$locked?' FOR UPDATE':'';
     $actor=$ctx['actor']['actor'];$primary=$ctx['actor']['primary'];$dependencies=null;$definition=null;$purpose=null;$nativeExpected=null;
     growthNativeRequireReward($db,$mode);
     $facts=null;$allowed=[];
-    if ($mode==='segment') {
+    if ($mode==='trial') {
+        if ($locked) achbotTrialOfferGuardLocked($db);
+        $facts=growthTrialGet($db,$id,$locked);
+        $nativeExpected=$facts['revision'];
+        $allowed=[$facts['status']==='open'?'pause':'resume','regrant'];
+        if ($action==='resume') {
+            $group=achbotSegmentRead($db,$facts['group_id'],$now,$locked);
+            if (!$group) throw new DomainException('trial_offer_group_unavailable');
+            $definition=$group['definition'];
+            $dependencies=['revision'=>$group['revision'],'groups'=>$group['dependencies']??[]];
+        }
+    } elseif ($mode==='segment') {
         $r=achbotSegmentAdminRecord($db,$id,$now,$locked);
         if ($r!==null) {
             $facts=['id'=>$id,'title'=>$r['title'],'revision'=>$r['revision'],'state'=>$r['archived']?'archived':'active'];
@@ -118,6 +130,8 @@ function growthTransitionPreview(mysqli $db,array $ctx,array $q,int $owner,int $
     $approval=hash('sha256',growthJson(growthOpCanonical([$ctx['instance'],$ctx['source_id'],$ctx['actor'],$owner,
         growthCrmDigest($q),$facts,$f['native_expected'],$f['dependencies']===null?null:array_diff_key($f['dependencies'],['observed_deliverable'=>true]),$policy['summary']['sha256'],
         growthNativeIncludedFiles()])));
+    if ($q['mode']==='trial' && $q['transition']==='resume' && !$locked)
+        $f['current']['audience']=achbotTrialOfferAudiencePreview($db,$q['id'],$now,$f['native_expected']);
     return ['approval'=>$approval,'before'=>$f['current'],'transition'=>$q['transition'],'dependencies'=>$f['dependencies'],
         'scope'=>$scope,'launch_authorized'=>false,'native_expected'=>$f['native_expected'],
         'commit_evidence'=>'acknowledged_transaction_only','automatic_retry'=>false];
@@ -126,6 +140,9 @@ function growthTransitionApply(mysqli $db,array $ctx,array $q,array $p,int $now)
     $actor=$ctx['actor']['actor'];$primary=$ctx['actor']['primary'];$id=$q['id']??null;
     $expected=$p['native_expected'];$action=$q['transition'];
     switch ($q['mode']) {
+        case 'trial':
+            achbotTrialOfferTransitionLocked($db,$actor,$primary,$id,$expected,$action,$now);
+            break;
         case 'segment':
             if ($action==='restore') achbotSegmentRestoreLocked($db,$actor,$primary,$id,$expected,$now);
             else {

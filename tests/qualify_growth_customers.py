@@ -372,3 +372,48 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
 
     from qualify_growth_purchased import qualify_purchased
     qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,native,work,db,peer,empty,now,source_dump,api=api,scale=scale)
+    # Run after aggregate and scale oracles so additional trial evidence cannot
+    # change their independent customer populations or historical totals.
+    qualify_trial_customers(invoke, sql, user, peer)
+
+
+def qualify_trial_customers(invoke, sql, user, peer):
+    """Distinguish public receipts from group claims on the same source."""
+    public, group, pending, replaced = range(876581001, 876581005)
+    sql("""INSERT INTO trial_offers(id,name,group_id,plan_id,server_id,volume_bytes,
+           duration_seconds,eligibility,priority,status,revision)
+           VALUES(91,'Trial cohort',1,7,2,100,86400,'both',0,'paused',REPEAT('a',32));
+           INSERT INTO trial_offer_rounds(offer_id,round_no,created_by) VALUES(91,1,9001)""", peer)
+    for key, uid in enumerate((public, group, pending, replaced), start=91):
+        owner = user(uid, 30, peer)
+        kind, ref = "free_trial", f"trial:{uid}"
+        if uid != public:
+            kind, ref = "free_trial_offer", f"trial_offer:{uid}:{key}"
+            # A historic claim for a different physical owner must not transfer.
+            physical = owner if uid != replaced else owner + 10000
+            sql(f"""INSERT INTO trial_claims(id,offer_id,round_no,user_row_id,userid,snapshot)
+                    VALUES({key},91,1,{physical},{uid},'{{"offer_id":91,"round":1}}')""", peer)
+        state = "pending" if uid == pending else "acknowledged"
+        sql(f"""INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,operation_id,
+                reserved_count,effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,
+                remote_username,requested_expire,requested_bytes,request_sha256,state,provider_state)
+                VALUES({key},'{kind}','{ref}',{uid},1,LPAD('{key}',32,'0'),1,'create',2,'fixture',
+                REPEAT('b',64),7,'fixture{key}',1900000000,100,REPEAT('c',64),'local_recorded','linked');
+                INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,provider_effect_id)
+                VALUES({key},{uid},'',7,2,'fixture{key}',1900000000,'',0,1,'0',{key});
+                UPDATE service_effects SET order_id={key} WHERE id={key};
+                INSERT INTO payment_delivery_intents(ordinal,effect_id,order_id,user_id,source_digest,
+                sealed_payload,payload_sha256,state,part_count)
+                VALUES(1,{key},{key},{uid},REPEAT('e',64),'fixture',REPEAT('c',64),'{state}',1)""", peer)
+    expected = {"trial_delivered": {public}, "trial_offer_delivered": {group},
+                "any_trial_delivered": {public, group}}
+    for uid in (public, group, pending, replaced):
+        row = invoke("customer", "peer", dict(customer_id=uid, section="profile"))["customer"]
+        assert all(row[flag] is (uid in ids) for flag, ids in expected.items()), row
+    for flag, ids in expected.items():
+        found = invoke("customers", "peer", dict(filters={flag: True}))
+        assert found["matched"] == len(ids) and {r["customer_id"] for r in found["page"]["rows"]} == ids, found
+        assert all(r[flag] is True for r in found["page"]["rows"])
+    only_group = invoke("customers", "peer", dict(filters=dict(any_trial_delivered=True, trial_delivered=False)))
+    assert [r["customer_id"] for r in only_group["page"]["rows"]] == [group]
+    print("PASS public vs group trial delivery, pending and replaced account exclusions, Explorer filter parity", flush=True)

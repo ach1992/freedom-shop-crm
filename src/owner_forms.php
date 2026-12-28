@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/owner_trials.php';
 
 // Shared schema-driven Owner form presentation and exact request encoding.
 // No Native or CRM business rules are evaluated in this layer.
@@ -98,7 +99,10 @@ function growthOwnerPromotionConfigSchema(string $mode): array {
         if ($mode==='reward') $fields['reward_delivery']=growthApiEnum(['per_item'])+['description'=>'Omit for full successful operation; per item permits Native-verified partial completion.'];
         else $fields+=['volume'=>$exact,'days'=>$exact];
         $required=['routes','stack'];
-        if ($mode==='campaign') $fields['authoring']=$exact+['owner_advanced_field'=>true];
+        if ($mode==='campaign') {
+            $fields['trial']=$exact+['owner_label'=>'Trial benefit','owner_trial_benefit'=>true];
+            $fields['authoring']=$exact+['owner_advanced_field'=>true];
+        }
         else $fields['campaign_id']=$id;
     } else {
         $fields+=['audience'=>['type'=>'object','nullable'=>true,'owner_retained'=>true],'campaign_id'=>$id];
@@ -138,7 +142,9 @@ function growthOwnerFormPresentationSchema(array $schema): array {
         $kind('wallet',['operator'=>growthApiEnum($v['operators']),'amount'=>$num],['operator','amount']),
         $kind('net_spend',['operator'=>growthApiEnum($v['operators']),'amount'=>$num,'days'=>$num],['operator','amount']),
         $kind('referred',['referrer'=>$id]),
-        $kind('trial_received'),
+        $kind('trial_received')+['description'=>'Acknowledged public trial delivery only.'],
+        $kind('trial_offer_received',['offer_id'=>$id,'round'=>$id])+['description'=>'Acknowledged group trial delivery. Choose an offer before specifying a round. Combine with public trial using ANY for either source.'],
+        $kind('trial_claimed',['offer_id'=>$id,'round'=>$id],['offer_id','round'])+['description'=>'Includes claims awaiting service. Negate to exclude everyone who claimed that round.'],
         $kind('abandoned_buy',['days'=>$num]),
         $kind('subscription',['status'=>growthApiEnum($v['subscription_status']),'days'=>$id,
             'scope'=>$scope],['status']),
@@ -336,6 +342,7 @@ function growthOwnerStageSchema(?stdClass $template=null,array $observations=[])
 }
 function growthOwnerDraftPresentationSchema(stdClass $draft,?stdClass $stageTemplate=null,array $stageObservations=[]): array {
     $fields=[];$schedule=[];$promotion=growthOwnerDraftPromotion($draft);
+    if (($draft->mode??null)==='trial') return growthApiObject(['terms'=>growthOwnerTrialTerms()],['terms']);
     if (!empty($draft->stage_only)) return growthApiObject(['stages'=>growthOwnerStageSchema($stageTemplate,$stageObservations)],['stages']);
     $relative=$promotion&&isset($draft->relative_duration);
     foreach (get_object_vars($draft) as $key=>$value) {
@@ -398,6 +405,10 @@ function growthOwnerDraftFormValues(stdClass $draft,array $schema): array {
                 unset($projected->$key->end,$projected->$key->relative_duration);
                 $projected->$key->end_rule=(object)['kind'=>'relative','relative_duration'=>$draft->relative_duration];
             }
+        } elseif ($key==='terms'&&($draft->mode??null)==='trial') {
+            $projected->terms=(object)array_replace(['status'=>'paused','starts_at'=>null,'ends_at'=>null],(array)$draft->terms);
+            foreach (['server_id','plan_id','group_id','duration_seconds','volume_bytes'] as $id)
+                if (!isset($projected->terms->$id)) unset($projected->terms->$id);
         } else $projected->$key=$draft->$key;
     }
     return growthOwnerFormValue($schema,$projected);
@@ -421,6 +432,8 @@ function growthOwnerDraftFields(string $name,array $value): string {
         growthOwnerHidden([$name.'[_native_base]'=>$base]+($template===null?[]:[$name.'[_stage_template]'=>growthJson($template)])+
             ($observations?[$name.'[_stage_observations]'=>growthJson($observations)]:[])).
         '<p class="muted">Edit the working definition returned by Native. Preview prepares a durable operation, without applying it.</p>'.
+        growthOwnerTrialChoices($name,$value).
+        (($draft->mode??null)==='trial'?'<p class="notice">Apply stores this offer paused. Review and open it separately. Saving a working definition does not publish it.</p>':'').
         growthOwnerDraftGroupedFields($schema,$name.'[edits]',$edits).
         growthOwnerDetails('Original Native definition and identity',$draft).'</div>';
     return $html;
@@ -481,6 +494,10 @@ function growthOwnerDraftRead(array $value): stdClass {
         unset($changes->schedule_edit);
     }
     foreach (get_object_vars($changes) as $key=>$part) $draft->$key=$part;
+    if (($draft->mode??null)==='trial') {
+        $draft->title=$draft->terms->name;
+        $draft->field=null;
+    }
     return $draft;
 }
 /** Literal text escaping is the Native incomingHtml(text, []) contract;
@@ -599,6 +616,10 @@ function growthOwnerFormFields(array $schema,string $prefix,array $values=[],boo
         }
         if (growthOwnerFormNativeDraft($field)&&is_array($value)&&isset($value['_native_base'])) {
             $html.='<div class="field wide"'.$path.'>'.growthOwnerDraftFields($name,$value).'</div>';
+            continue;
+        }
+        if (!empty($field['owner_trial_benefit'])) {
+            $html.='<div class="field wide" data-trial-benefit><details><summary>Trial benefit JSON</summary><textarea rows="2" aria-label="Trial benefit JSON" name="'.growthOwnerEscape($name).'">'.growthOwnerEscape($value??'').'</textarea></details></div>';
             continue;
         }
         if (($field['owner_advanced_field']??false)) {

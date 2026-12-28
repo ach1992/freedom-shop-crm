@@ -176,7 +176,7 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
     def create(mode,**changes):
         draft=native_prepare(mode)
         draft.update(changes)
-        action="apply" if mode=="segment" else "activate"
+        action="apply" if mode in ("segment","trial") else "activate"
         intent=prepare(dict(operation="preview",operation_id=uuid.uuid4().hex,action=action,draft=draft))
         assert intent["state"]=="ready",intent
         result=operation(execution(intent))
@@ -203,6 +203,18 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
     assert campaign["code"]=="",campaign
     source=api_request("campaign_operations","fixture",method="POST",body={"operation":"capabilities","source":True})
     assert source["ok"],source
+    trial_case=None
+    if source["source_features"].get("trial_offers")=="supported":
+        sql("""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,
+            price,descr,active,date,provider_group_ids)
+            VALUES (77002,1,2,'Owner browser plan',86400,1073741824,0,'fixture',1,'fixture','[1]')""")
+        terms=dict(name="Owner browser trial",group_id=segments[0]["id"],plan_id=77002,server_id=2,
+                   volume_bytes=524288000,duration_seconds=43200,eligibility="both",priority=1,
+                   status="paused",starts_at=None,ends_at=None)
+        offer=create("trial",title=terms["name"],terms=terms)
+        terms["name"]="Replacement destination"
+        replacement=create("trial",title=terms["name"],terms=terms)
+        trial_case=dict(offer=offer["id"],replacement=replacement["id"],group=terms["group_id"],plan=terms["plan_id"])
     conditional_campaign=None
     if source["source_contracts"]["commercial_conditions"]["support"]=="supported":
         conditional_campaign=create("campaign",title="Owner exact commercial fixture",type="percent",amount=5,
@@ -273,6 +285,9 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
             assert actual==dict(previous,status=observed["status"]),(observed,previous,actual)
         assert before==(source_digest(),peer_digest())
         print("OWNER_CAMPAIGN_EXACT_SEARCH_PASS "+json.dumps(dict(search_result,verified_status_changes=len(observations))),flush=True)
+        if trial_case:
+            run_browser_fixture(runtime,"owner_trial_browser.cjs",base,json.dumps(trial_case))
+            assert before==(source_digest(),peer_digest())
         stdout=run_browser_fixture(runtime,"owner_draft_browser.cjs",base,
             json.dumps(dict(segments=segments,coupon=coupon,campaign=campaign,conditional_campaign=conditional_campaign)))
     observed=json.loads(next(line.removeprefix("DRAFT_BROWSER_RESULTS ")

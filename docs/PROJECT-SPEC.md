@@ -30,7 +30,7 @@ Simple self-service installation and upgrades using official public GitHub Stabl
 
 ### Native integration
 
-Integrate approved Native contracts as they become available; preserve Native domain ownership. The CRM operation foundation and independent functionality should not wait for undelivered upstream features. Deferred upstream ideas are not authorized by this specification. Track exact capability acceptance in the corresponding product work item.
+Target the latest Stable Native release. Preserve historical data and migration evidence without maintaining adapters for older releases. Integrate approved Native contracts as they become available; preserve Native domain ownership. The CRM operation foundation and independent functionality should not wait for undelivered upstream features. Deferred upstream ideas are not authorized by this specification. Track exact capability acceptance in the corresponding product work item.
 
 ## Engineering and acceptance
 

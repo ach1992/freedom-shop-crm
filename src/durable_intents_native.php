@@ -11,7 +11,7 @@ function growthIntentDescription(array $request): array {
         $mode=growthOpMode($request['draft']['mode']??null);
         $action=$request['action'];
         $kind=$action==='save'?'draft':match($mode) {
-            'segment'=>'segment','broadcast'=>($request['draft']['schedule']??null)===null?'dispatch':'rule',
+            'trial'=>'trial','segment'=>'segment','broadcast'=>($request['draft']['schedule']??null)===null?'dispatch':'rule',
             default=>'promotion'
         };
         return ['native',$mode,$action,$kind,null];

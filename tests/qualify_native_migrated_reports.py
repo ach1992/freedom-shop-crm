@@ -4,7 +4,6 @@ Use the selected Native source's own historical writer, restore and migration
 tools, not a second codec or migration implementation. No live credentials,
 databases, provider calls or Telegram delivery are involved.
 """
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -187,20 +186,13 @@ def run(native):
                 for table in tables:
                     assert owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,db))==owned.normalized_create_table(sql("SHOW CREATE TABLE "+table,name)),(name,table)
 
-            # The historical storage plans stop at the pre-adjacent schema.
-            # If this selected Native release declares another migration,
-            # qualify its real predecessor and use its own fixture helper.
-            transition_file=current/"update/transition.json"
-            transition=json.loads(transition_file.read_text()) if transition_file.is_file() else {}
-            if transition.get("migration") is not None:
-                predecessor=transition["predecessor"]
-                predecessor_schema=subprocess.check_output(["git","-C",str(native),"show",predecessor+":database/current-schema.sql"])
-                assert hashlib.sha256(predecessor_schema).hexdigest()==transition["predecessor_schema_sha256"]
-                assert_schema("growth_adjacent_predecessor_fixture",predecessor_schema)
-                # The Native helper checks before/after, original financial
-                # bytes, unknown historic clocks and new award baselines.
-                owned.apply_current_adjacent_migration(work,env,db)
-                print("PASS Native adjacent migration and preserved historical evidence",predecessor,flush=True)
+            # This writer stops before the original completion-clock transition.
+            # Keep the archived schema check separate from runtime support. Native
+            # owns both the historical financial proofs and the trial migrations.
+            owned.apply_v0190_migration(work,env,db)
+            intermediate=subprocess.check_output(["git","-C",str(native),"show","v0.19.1:database/current-schema.sql"])
+            assert_schema("growth_intermediate_schema_fixture",intermediate)
+            owned.apply_v0191_to_current_migration(work,env,db)
             # Actual current canonical schema, not merely report-compatible DDL.
             assert_schema("growth_current_fixture",(current/"database/current-schema.sql").read_bytes())
             converted=history.dump_database(work,env,db)

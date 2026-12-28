@@ -371,6 +371,24 @@ def run(archive, reward_measurement_only=False):
 
                 for metric in ("assigned","admitted","paid","refunded","net","scope_unique_positive_completed"):
                     assert g["arms"]["treatment"][metric]==t[metric]
+                if db=="synthetic_new_bot":
+                    # The actual retained button, never current campaign config,
+                    # determines which independent Native observation is shown.
+                    sql("""INSERT INTO trial_offers(id,name,group_id,plan_id,server_id,volume_bytes,
+                            duration_seconds,eligibility,priority,status,revision)
+                        VALUES(1,'Synthetic',5,7,2,100,86400,'both',0,'paused',REPEAT('a',32));
+                        INSERT INTO trial_offer_rounds(offer_id,round_no,created_by) VALUES(1,1,9001);
+                        INSERT INTO trial_interactions(update_id,user_row_id,offer_id,round_no,broadcast_id)
+                        VALUES(1001,101,1,1,70),(1002,101,1,1,70),(1003,102,1,1,71)""")
+                    trial=dict(kind="trial",text="Trial",offer_id=1,offer_round=1)
+                    sql(f"UPDATE send_list SET button_definition={literal([[trial,trial]])} WHERE id=70")
+                    observed=call(manifest=generic,config_mode=True)
+                    assert observed["assignment_sha256"]==g["assignment_sha256"]
+                    assert observed["native"]["trial_offers"]==[dict(kind="pinned",offer_id=1,round=1,
+                        status="reported",dispatch=dict(eligible_entries=2,unique_entrants=1,
+                            claims=0,provisioned=0,paid_customers=0,paid_amount=0))],observed["native"]
+                    sql(f"UPDATE send_list SET button_definition={buttons} WHERE id=70")
+                    print("PASS scoped trial observation, repeated CTA and immutable original assignment")
                 call("wrong_installation",dict(generic,db="wrong_schema"),config_mode=True)
                 call("scheduled_occurrence_mismatch",dict(generic,template_id=57),config_mode=True)
                 # Simulate the approved group-only mapping without rewriting

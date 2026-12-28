@@ -178,7 +178,7 @@ class OperationContractTests(unittest.TestCase):
             $schema=growthOwnerCampaignLibraryBranch($mode)['properties']->search;
             $base=['operation'=>'list','mode'=>$mode];
             if ($mode==='drafts') $base['draft_mode']='segment';
-            else $base['archived']=false;
+            elseif ($mode!=='trial') $base['archived']=false;
             $post=['instance'=>'fixture','form_complete'=>'1','ws'=>['mode'=>growthJson($mode),
                 'archived'=>'false','draft_mode'=>'"segment"']];
             foreach ($in as $text) {
@@ -212,6 +212,7 @@ class OperationContractTests(unittest.TestCase):
         result=json.loads(subprocess.run(["php","-r",php],cwd=ROOT,input=json.dumps(values),
             text=True,capture_output=True,check=True).stdout)
         self.assertIn("reward",result["modes"])
+        self.assertIn("trial",result["modes"])
         self.assertEqual(result["checks"],len(result["modes"])*(len(values)+2)+12)
 
     def test_owner_evidence_first_presentation(self):

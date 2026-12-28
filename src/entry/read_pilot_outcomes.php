@@ -413,6 +413,15 @@ try {
     pilotRequire($db->commit(),'snapshot_commit_unconfirmed');
     // Native advertising report owns its independent read snapshot.
     if($broadcast!==null)$result['advertising']=achbotAdReport($db,$broadcast);
+    if ($generic&&$broadcast!==null&&isset($j['button_definition'])) {
+        require_once dirname(__DIR__).'/trial_measurement.php';
+        try {
+            $offers=growthTrialDispatchEvidence($db,$j);
+            if ($offers) $result['native']['trial_offers']=$offers;
+        } catch (Throwable $e) {
+            $result['native']['trial_evidence_unavailable']=true;
+        }
+    }
     echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES).PHP_EOL;
 } catch(Throwable $e){
     if($db instanceof mysqli)try{$db->rollback();}catch(Throwable $ignored){}

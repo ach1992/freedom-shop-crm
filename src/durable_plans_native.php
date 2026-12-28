@@ -76,6 +76,7 @@ function growthPlanReceiptValue(array $row,string $kind,?string $draftMode=null)
             return $receipt[$kind==='draft_key'?'working_key':'revision'];
     } else {
         $expected=match($kind) {
+            'trial_id'=>['trial','trial'],
             'segment_id','segment_group'=>['segment','segment'],
             'campaign_id','gift_id','topup_id','reward_id'=>[substr($kind,0,-3),'promotion'],
             'commercial_rule_id'=>[['campaign','reward'],'promotion'],

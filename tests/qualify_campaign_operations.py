@@ -209,7 +209,7 @@ def qualify_subject_quotes(request, sql, source_digest, peer_digest, native):
     print("PASS N2 exact order identity: independent consent, exact clock, lower-bound unknown, remaining allowance/percent/before-end unknown without live provider observation, no writes",flush=True)
 
 
-def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result, commercial_contracts_only=False):
+def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer_initial, peer_schema, native_result, commercial_contracts_only=False, trial_only=False):
     app = work / "coord-api"
     app.mkdir()
     shutil.copy2(ROOT / "api.php", app / "api.php")
@@ -262,6 +262,40 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         def http(query, auth=TOKEN, status=200, instance="fixture", method="POST"):
             return request("campaign_operations", instance, method=method,
                            auth=auth, status=status, body=query)
+        def draft(mode, id=None, **changes):
+            query = dict(operation="prepare", mode=mode)
+            if id is not None:
+                query["id"] = id
+            prepared = ok(cli(query))["draft"]
+            prepared.update(changes)
+            return prepared
+        def preview(d, action, saved=None, sample=None):
+            query = dict(operation="preview", operation_id=uuid.uuid4().hex,
+                         draft=d, action=action)
+            if saved:
+                query.update(saved_key=saved["working_key"], saved_revision=saved["revision"])
+            if sample is not None:
+                query["sample"] = sample
+            before = source_digest()
+            p = ok(http(query))["preview"]
+            assert p["approval"] and not p["launch_authorized"] and not p["membership_frozen"], p
+            assert ok(cli(query))["preview"]["approval"] == p["approval"]
+            assert source_digest() == before, "preview wrote source"
+            return dict(query, operation="execute", approval=p["approval"]), p
+        def execute(query):
+            result = ok(http(query))
+            assert result["state"] == "native_committed" and result["readback"]["present"], result
+            again = ok(cli(query))
+            assert again["receipt"] == result["receipt"], (again, result)
+            assert again["first_readback"] == result["first_readback"] and result["first_readback"] is not None
+            return result["receipt"]
+        def trials():
+            before = peer_digest(), policy_state()
+            qualify_trials(http, cli, sql, draft, preview, execute, ok, source_digest)
+            assert (peer_digest(), policy_state()) == before
+        if trial_only:
+            trials()
+            return
         qualify_commercial_contracts(request,cli,pathlib.Path(payload["native"]),source_digest,peer_digest,
             lambda: (policy_state(),sql("SELECT COUNT(*) FROM growth_operation","growth_coord_fixture")))
         qualify_subject_quotes(request,sql,source_digest,peer_digest,pathlib.Path(payload["native"]))
@@ -576,33 +610,6 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         assert source_digest()==before and peer_digest()==peer_initial and policy_state()==crm_before
         assert sql("SELECT COUNT(*) FROM growth_operation","growth_coord_fixture")==journal_before
         print("PASS Native audience references/negation, qualified quote, scenario, complete pages, read-only HTTP/CLI and no writes",flush=True)
-        def draft(mode, id=None, **changes):
-            query = dict(operation="prepare", mode=mode)
-            if id is not None:
-                query["id"] = id
-            prepared = ok(cli(query))["draft"]
-            prepared.update(changes)
-            return prepared
-        def preview(d, action, saved=None, sample=None):
-            query = dict(operation="preview", operation_id=uuid.uuid4().hex,
-                         draft=d, action=action)
-            if saved:
-                query.update(saved_key=saved["working_key"], saved_revision=saved["revision"])
-            if sample is not None:
-                query["sample"] = sample
-            before = source_digest()
-            p = ok(http(query))["preview"]
-            assert p["approval"] and not p["launch_authorized"] and not p["membership_frozen"], p
-            assert ok(cli(query))["preview"]["approval"] == p["approval"]
-            assert source_digest() == before, "preview wrote source"
-            return dict(query, operation="execute", approval=p["approval"]), p
-        def execute(query):
-            result = ok(http(query))
-            assert result["state"] == "native_committed" and result["readback"]["present"], result
-            again = ok(cli(query))
-            assert again["receipt"] == result["receipt"], (again, result)
-            assert again["first_readback"] == result["first_readback"] and result["first_readback"] is not None
-            return result["receipt"]
         contract=ok(http({"operation":"capabilities"}))["contract"]
         assert {"select","allocation","registry","history","retry","transition"}<=set(contract["operations"])
         segment = draft("segment", title="API fixture scope", definition={"kind": "users", "ids": [1001, 1002]})
@@ -921,6 +928,7 @@ def qualify_operations(work, env, payload, sql, source_digest, peer_digest, peer
         print("PASS second registered Native installation unchanged throughout primary workflows",flush=True)
         qualify_operational_boundaries(http,sql,source_digest,peer_digest,peer_schema)
         qualify_commercial_scale(request,sql,source_digest,peer_digest,policy_state)
+        trials()
 
 
 def qualify_commercial_scale(request,sql,source_digest,peer_digest,policy_state):
@@ -1067,3 +1075,153 @@ def qualify_operational_boundaries(http,sql,source_digest,peer_digest,peer_schem
     assert records["fixture"][1]["operation_id"] not in history(SECOND_ACTOR_TOKEN,"fixture")
     assert (source_digest(),peer_digest())==sources_before
     print("PASS positive distinct actor/source ownership, source-bound selection, scoped registry and same-owner receipt recovery on two registered Native instances",flush=True)
+
+
+def qualify_trials(http, cli, sql, draft, preview, execute, ok, source_digest):
+    """Exercise real Native offer owners through both CRM transports, offline."""
+    sql("""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,
+           price,descr,active,date,provider_group_ids)
+           VALUES (77001,1,2,'Trial',86400,1073741824,0,'fixture',1,'fixture','[1]')""")
+    caps = ok(http(dict(operation="capabilities", source=True), auth=READ_TOKEN))
+    assert caps["source_features"]["trial_offers"] == "supported"
+    denied = http(dict(operation="prepare", mode="trial"), auth=READ_TOKEN, status=403)
+    assert denied["error"]["code"] == "capability_not_authorized"
+    group = draft("segment", title="Trial group", definition=dict(kind="users", ids=[1001, 1002]))
+    sid = execute(preview(group, "apply")[0])["id"]
+    offer = draft("trial", title="Fixture trial")
+    offer["terms"].update(name=offer["title"], group_id=sid, plan_id=77001, server_id=2,
+                          volume_bytes=524288000, duration_seconds=43200, eligibility="both",
+                          priority=10, status="paused", starts_at=None, ends_at=None)
+    saved = execute(preview(offer, "save")[0])
+    loaded = ok(http(dict(operation="prepare", saved_key=saved["working_key"])))
+    assert loaded["draft"] == offer and loaded["saved_revision"] == saved["revision"]
+    query, _ = preview(offer, "apply", saved)
+    assert not http(dict(query, approval="0"*64))["ok"]
+    receipt = execute(query)
+    oid = receipt["id"]
+    recover = dict(operation="recover", operation_id=query["operation_id"])
+    assert ok(http(recover))["receipt"] == receipt
+    assert int(sql("SELECT COUNT(*) FROM trial_offers WHERE name='Fixture trial'")) == 1
+
+    def detail():
+        return ok(http(dict(operation="detail", mode="trial", id=oid), auth=READ_TOKEN))["detail"]
+
+    def transition(action):
+        q = dict(operation="transition", action="preview", mode="trial", id=oid,
+                 transition=action, operation_id=uuid.uuid4().hex)
+        before = source_digest()
+        approval = ok(http(q))["preview"]["approval"]
+        assert source_digest() == before
+        q.update(action="execute", approval=approval)
+        r = ok(http(q))
+        assert r["receipt"]["native_commit_acknowledged"] and not r["retry_available"]
+        assert ok(cli(q))["receipt"] == r["receipt"]
+
+    result = detail()
+    assert result["offer"]["status"] == "paused" and result["audience"]["plan_available"]
+    rows = ok(http(dict(operation="list", mode="trial"), auth=READ_TOKEN))["list"]["items"]
+    assert any(r["id"] == oid and r["current_round"] == 1 for r in rows)
+    changed = draft("trial", oid)
+    changed["terms"]["priority"] += 1
+    assert execute(preview(changed, "apply")[0])["id"] == oid
+    assert detail()["offer"]["priority"] == 11
+    transition("resume")
+    transition("pause")
+    transition("resume")
+    assert detail()["offer"]["current_round"] == 1
+
+    def message(group, **destination):
+        button = dict(kind="trial", text="🎁 دریافت تست رایگان", **destination)
+        d = draft("broadcast", title="Trial message", group=group, purpose="marketing", buttons=[[button]])
+        d["content"].update(type="text", text="Trial message", text_html="Trial message")
+        return d
+
+    pin = dict(offer_id=oid, offer_round=1)
+    for destination in ({}, dict(offer_id=oid), pin):
+        msg = message("seg_"+str(sid), **destination)
+        saved = execute(preview(msg, "save")[0])
+        resumed = ok(http(dict(operation="prepare", saved_key=saved["working_key"])))["draft"]
+        assert resumed["buttons"] == msg["buttons"]
+        dispatch = execute(preview(resumed, "activate", saved)[0])
+        assert dispatch["kind"] == "dispatch"
+        assert json.loads(sql("SELECT button_definition FROM send_list WHERE id=%d" % dispatch["id"])) == msg["buttons"]
+
+    for amount in (0, 15):
+        stage = dict(key=uuid.uuid4().hex, revision=None, message=message("campaign", **pin),
+                     timing=dict(anchor="end", value=-500, grace_seconds=60), conditions=None)
+        exclusion = dict(kind="trial_claimed", offer_id=oid, round=1, negated=True, follow_button=True)
+        reminder = dict(key=uuid.uuid4().hex, revision=None, message=message("campaign", **pin),
+                        timing=dict(anchor="end", value=-30, grace_seconds=60),
+                        conditions=dict(kind="all", conditions=[dict(kind="stage_ack", stage=stage["key"]), exclusion]))
+        d = draft("campaign", title="Trial campaign", amount=amount, type="percent", start=0,
+                  end=None, relative_duration=600, remaining=9, stages=[stage, reminder])
+        d["config"] = dict(d["config"], segments=[sid], trial=dict(offer_id=oid, round=1))
+        campaign = execute(preview(d, "activate")[0])
+        read = draft("campaign", campaign["id"])
+        assert read["config"]["trial"] == d["config"]["trial"]
+        assert read["stages"][0]["message"]["buttons"] == stage["message"]["buttons"]
+        assert read["stages"][1]["conditions"] == reminder["conditions"]
+
+    # Only the generated exclusion follows the replacement. The identical
+    # hand-authored predicate intentionally keeps the original offer and round.
+    replacement = copy.deepcopy(offer)
+    replacement["title"] = replacement["terms"]["name"] = "Replacement trial"
+    other = execute(preview(replacement, "apply")[0])["id"]
+    assert other != oid
+    authored = copy.deepcopy(d)
+    manual = dict(kind="trial_claimed", offer_id=oid, round=1, negated=True)
+    authored["stages"][1]["conditions"]["conditions"].append(manual)
+    baseline = execute(preview(authored, "save")[0])
+    for saved in (None, baseline):
+        edited = (copy.deepcopy(authored) if saved is None else
+                  ok(http(dict(operation="prepare", saved_key=saved["working_key"])))["draft"])
+        edited["stages"][1]["message"]["buttons"][0][0]["offer_id"] = other
+        query, p = preview(edited, "activate", saved)
+        shown = p["definition"]["stages"][1]["conditions"]
+        assert shown == p["facts"]["campaign_stages"]["items"][1]["conditions"], p["facts"]
+        assert shown["conditions"] == [dict(kind="stage_ack", stage=stage["key"]),
+                                        dict(exclusion, offer_id=other), manual], shown
+        if saved:
+            stored = draft("campaign", execute(query)["id"])
+            assert stored["stages"][1]["conditions"] == shown
+
+    # The benefit reaches both users. Stage 0 reaches one of those users
+    # and stage 1 reaches a different group, outside the selected offer.
+    scoped = copy.deepcopy(d)
+    for index, uid in enumerate((1001, 1003)):
+        segment = draft("segment", title=f"Trial stage {index}", definition=dict(kind="users", ids=[uid]))
+        group_id = execute(preview(segment, "apply")[0])["id"]
+        scoped["stages"][index]["message"]["group"] = f"seg_{group_id}"
+        scoped["stages"][index]["conditions"] = None
+    scoped_query, p = preview(scoped, "activate")
+    destinations = p["facts"]["trial_destinations"]
+    for source, count in (("benefit", 2), (0, 1), (1, 0)):
+        rows = [r for r in destinations if source in r["sources"]]
+        assert len(rows) == 1 and rows[0]["offer_id"] == oid and rows[0]["round"] == 1, rows
+        assert rows[0]["status"] == "open" and rows[0]["audience"]["eligible"] == count, rows
+    scoped_id = execute(scoped_query)["id"]
+    # A terminal stage has no live Native snapshot. Even if the campaign
+    # still has an audience, no current eligible count can be inferred.
+    rule = ok(http(dict(operation="detail", mode="campaign", id=scoped_id)))["detail"]["campaign_stages"]["items"][0]["rule"]["id"]
+    end = dict(operation="transition", action="preview", mode="broadcast", id=rule,
+               transition="end", operation_id=uuid.uuid4().hex)
+    ok(http(dict(end, action="execute", approval=ok(http(end))["preview"]["approval"])))
+    current = draft("campaign", scoped_id)
+    current["stages"][1]["message"]["title"] = "Revised live stage"
+    _, p = preview(current, "apply")
+    assert p["facts"]["campaign_stages"]["items"][0]["terminal"]
+    assert all(r.get("audience") is None for r in p["facts"]["trial_destinations"] if 0 in r["sources"])
+
+    stale, _ = preview(d, "activate")
+    transition("regrant")
+    current = detail()["offer"]
+    assert current["current_round"] == 2 and current["status"] == "paused"
+    assert not http(stale)["ok"]
+    before = source_digest()
+    report_query = dict(operation="report", kind="trial", id=oid, round=1, days=5)
+    report = ok(http(report_query, auth=READ_TOKEN))["report"]
+    assert report == ok(cli(report_query, token=READ_TOKEN))["report"]
+    assert report["round"] == 1 and report["total"]["claims"] == report["total"]["paid_amount"] == 0
+    assert "5" in report["after_provision"]["windows"]
+    assert source_digest() == before
+    print("TRIAL_INTEGRATION_PASS offers, draft/receipt replay, scoped CTA, linked reminders, stale approval and reports", flush=True)

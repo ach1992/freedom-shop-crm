@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/planning_store.php';
 require_once __DIR__.'/native_source.php';
 require_once __DIR__.'/campaign_value.php';
+require_once __DIR__.'/trial_measurement.php';
 
 const GROWTH_MEASUREMENT_IDS=['rule_id','broadcast_id','automation_id','template_id'];
 function growthMeasurementDays(mixed $value): int {
@@ -268,6 +269,8 @@ function growthMeasurementProject(array $r): array {
         }
         $out['native']['promotion']=growthMeasurementNumeric($n['promotion'],['held','consumed','released','restored','unknown','funded','completed','recorded','acknowledged',
             'base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unique','audience_unknown','remaining','user_limit','available','bonus','pending','promised','partial']);
+        if (isset($n['trial_offers'])) $out['native']['trial_offers']=growthTrialMeasurementProject($n['trial_offers']);
+        if (($n['trial_evidence_unavailable']??false)===true) $out['native']['trial_evidence_unavailable']=true;
         if (isset($n['reward_claim_window'])) {
             $window=$n['reward_claim_window'];
             if ($mode!=='reward'||($window['basis']??null)!=='native_claim_held_at_current_ledger_state')
@@ -419,6 +422,9 @@ function growthMeasurementRun(array $config,string $command,?string $selected,?i
                 if ($report) {
                     $row['outcome']=growthMeasurementOutcome($config,$row,$days,$instance,$longHorizon,$journey);
                     $row['measurement_status']='reported';
+                    $native=$row['outcome']['native']??[];
+                    if (!empty($native['trial_evidence_unavailable'])||in_array('unavailable',array_column($native['trial_offers']??[],'status'),true))
+                        $complete=false;
                     if ($journey!==null) {
                         $r=$row['outcome']['journey']??null;
                         $row['journey_status']=$r===null||!$r['ok']?'error':($r['complete']?'reported':'partial');
@@ -434,7 +440,8 @@ function growthMeasurementRun(array $config,string $command,?string $selected,?i
         $records[]=$row;
     }
     if ($campaign!==null&&!$records) throw new RuntimeException('measurement_campaign_not_found');
-    return ['format_version'=>1,'command'=>$command,'ok'=>$ok,'complete'=>$complete,'observation_days'=>$report?$days:null,
+    $trials=$report?growthTrialComparison($records):null;
+    return ($trials===null?[]:['trial_comparison'=>$trials])+['format_version'=>1,'command'=>$command,'ok'=>$ok,'complete'=>$complete,'observation_days'=>$report?$days:null,
         'measurement_registry'=>$summary]+($isJourney?['journey_registry'=>growthJourneySummary($journeys,$rows)]:[])+['campaigns'=>$records,
         'limitations'=>['independent_campaign_source_snapshots','no_cross_campaign_sum','current_ledger_not_historical_asof',
             'observed_net_not_profit','no_launch_authority']];

@@ -45,7 +45,7 @@ function growthOwnerCustomerCohorts(): array {
         'paid_unknown_recency'=>'Paid · unknown recency',
         'never_paid_abandoned30'=>'Never paid · abandoned (30 days)',
         'never_paid_legacy_failed30'=>'Never paid · legacy failed (30 days)',
-        'never_paid_trial_delivered'=>'Never paid · trial delivered',
+        'never_paid_trial_delivered'=>'Never paid · public trial delivered',
         'never_paid_trial_marker'=>'Never paid · trial marker',
         'never_paid_signup30'=>'Never paid · signup (30 days)',
         'never_paid_other'=>'Never paid · other',
@@ -110,7 +110,8 @@ function growthOwnerCustomerFilterForm(array $config,array $principal,string $cs
         foreach (['behaviors'=>'Subscription behavior','observed_paid_recencies'=>'Observed paid recency',
             'min_spend90_toman'=>'Min 90-day spend (Toman)','max_spend90_toman'=>'Max 90-day spend (Toman)',
             'min_wallet_toman'=>'Min recorded wallet (Toman)','has_unresolved'=>'Unresolved payment / service',
-            'history_review'=>'History quality review','has_addons'=>'Has retained add-ons'] as $key=>$label)
+            'trial_delivered'=>'Public trial delivered','trial_offer_delivered'=>'Group trial delivered',
+            'any_trial_delivered'=>'Any trial delivered','history_review'=>'History quality review','has_addons'=>'Has retained add-ons'] as $key=>$label)
             if (isset($more[$key])) $more[$key]=['owner_label'=>$label]+$more[$key];
         $html.='<details class="customer-more-filters"'.(growthOwnerFormHasInput($moreValues)?' open':'').'><summary>More filters</summary>'.
             growthOwnerFormFields(growthApiObject($more),'ws[filters]',$moreValues).'</details>';
@@ -196,7 +197,9 @@ function growthOwnerCustomerContext(array $row): string {
         'last_paid_at'=>'Latest observed paid event','paid_recency'=>'Paid recency','observed_paid_recency'=>'Observed paid recency',
         'registered_at'=>'Registered','identity_known'=>'Known source identity','last_plan_id'=>'Last recorded plan ID',
         'last_server_id'=>'Last recorded server ID','expiring7_orders'=>'Local orders expiring within 7 days',
-        'auto_on_orders'=>'Local orders with auto-renew on'];
+        'auto_on_orders'=>'Local orders with auto-renew on',
+        'trial_delivered'=>'Public trial delivered','trial_offer_delivered'=>'Group trial delivered',
+        'any_trial_delivered'=>'Any trial delivered'];
     $html='<section class="customer-panel"><h2>Customer context</h2><dl class="facts customer-facts">';
     foreach ($metrics as $key=>$label) {
         $value=$row[$key]??null;
