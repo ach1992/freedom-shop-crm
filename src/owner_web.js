@@ -176,6 +176,32 @@
       const cta = (value, text=buttonText) => value.offer_id ?
         {kind:'trial',text,offer_id:value.offer_id,offer_round:value.round} : {kind:'trial',text};
       const description = (id, round) => !id ? 'Public trial' : 'Offer #'+id+' · '+(round ? 'round '+round : 'historical unpinned destination');
+      // A freshly authored reminder has no persisted baseline for the adapter
+      // to compare. Retarget only generated exclusions tied to this exact pin.
+      const followDestination=(stage, previous, next)=>{
+        if (!stage || !previous.offer_id || !previous.offer_round || !next.offer_id) return;
+        const conditions=stage.querySelector('[data-schema-path$="[conditions]"]');
+        if (!conditions) return;
+        function updateNode(node) {
+          if (node?.kind==='trial_claimed' && node.follow_button===true &&
+              node.offer_id===previous.offer_id && node.round===previous.offer_round) {
+            node.offer_id=next.offer_id;
+            node.round=next.round;
+            return true;
+          }
+          let changed=false;
+          if (Array.isArray(node?.conditions)) for (const child of node.conditions)
+            if (updateNode(child)) changed=true;
+          return changed;
+        }
+        const edits=[];
+        for (const json of conditions.querySelectorAll('[data-union-branch] > label > textarea')) {
+          if (json.matches(':disabled') || !json.value.includes('follow_button')) continue;
+          const node=read(json);
+          if (updateNode(node)) edits.push([json,JSON.stringify(node)]);
+        }
+        for (const [json, text] of edits) json.value=text;
+      };
       function picker(input, isBenefit) {
         const box = document.createElement('fieldset');
         box.className='draft-group wide';
@@ -216,6 +242,7 @@
               if (b?.kind!=='trial') return;
               named.push(description(b.offer_id,b.offer_round));
               run('Replace button '+(i+1)+' · '+(j+1), value=>{
+                followDestination(input.closest('.stage-editor'),b,value);
                 const next={...b};delete next.offer_id;delete next.offer_round;
                 row[j]={...next,...cta(value,b.text)};
                 input.value=JSON.stringify(rows);

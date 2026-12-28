@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const [modulePath, base, data] = process.argv.slice(2);
 const { chromium } = require(modulePath);
-const { offer, group, plan } = JSON.parse(data);
+const { offer, group, plan, replacement } = JSON.parse(data);
 
 (async () => {
   const browser = await chromium.launch({ headless:true });
@@ -61,6 +61,16 @@ const { offer, group, plan } = JSON.parse(data);
     const exclusion=JSON.parse(await stages.last().locator('[data-schema-path$="[conditions]"] [data-union-branch]:not([disabled]) > label > textarea').first().inputValue());
     assert.deepEqual(exclusion.conditions,[{kind:'stage_ack',stage:await stages.first().locator('[data-stage-key]').inputValue()},
       {kind:'trial_claimed',offer_id:offer,round:1,negated:true,follow_button:true}]);
+    const manual={kind:'trial_claimed',offer_id:offer,round:1,negated:true};
+    exclusion.conditions.push(manual);
+    const exact=stages.last().locator('[data-schema-path$="[conditions]"] [data-union-branch]:not([disabled]) > label > textarea').first();
+    await exact.evaluate((el, value)=>{el.value=value;},JSON.stringify(exclusion));
+    await stages.last().getByLabel('Destination',{exact:true}).selectOption(String(replacement));
+    await button('Replace button 1 · 1',stages.last()).click();
+    const revised=JSON.parse(await exact.inputValue());
+    assert.deepEqual(revised.conditions[1],{...exclusion.conditions[1],offer_id:replacement});
+    assert.deepEqual(revised.conditions[2],manual);
+    assert.deepEqual(await cta(stages.last()),{...expected,offer_id:replacement});
     await button('Add stage',editor).click();
     assert.deepEqual(await cta(stages.last()),{kind:'trial',text:expected.text});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));

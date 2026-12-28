@@ -1162,6 +1162,56 @@ def qualify_trials(http, cli, sql, draft, preview, execute, ok, source_digest):
         assert read["stages"][0]["message"]["buttons"] == stage["message"]["buttons"]
         assert read["stages"][1]["conditions"] == reminder["conditions"]
 
+    # Only the generated exclusion follows the replacement. The identical
+    # hand-authored predicate intentionally keeps the original offer and round.
+    replacement = copy.deepcopy(offer)
+    replacement["title"] = replacement["terms"]["name"] = "Replacement trial"
+    other = execute(preview(replacement, "apply")[0])["id"]
+    assert other != oid
+    authored = copy.deepcopy(d)
+    manual = dict(kind="trial_claimed", offer_id=oid, round=1, negated=True)
+    authored["stages"][1]["conditions"]["conditions"].append(manual)
+    baseline = execute(preview(authored, "save")[0])
+    for saved in (None, baseline):
+        edited = (copy.deepcopy(authored) if saved is None else
+                  ok(http(dict(operation="prepare", saved_key=saved["working_key"])))["draft"])
+        edited["stages"][1]["message"]["buttons"][0][0]["offer_id"] = other
+        query, p = preview(edited, "activate", saved)
+        shown = p["definition"]["stages"][1]["conditions"]
+        assert shown == p["facts"]["campaign_stages"]["items"][1]["conditions"], p["facts"]
+        assert shown["conditions"] == [dict(kind="stage_ack", stage=stage["key"]),
+                                        dict(exclusion, offer_id=other), manual], shown
+        if saved:
+            stored = draft("campaign", execute(query)["id"])
+            assert stored["stages"][1]["conditions"] == shown
+
+    # The benefit reaches both users. Stage 0 reaches one of those users
+    # and stage 1 reaches a different group, outside the selected offer.
+    scoped = copy.deepcopy(d)
+    for index, uid in enumerate((1001, 1003)):
+        segment = draft("segment", title=f"Trial stage {index}", definition=dict(kind="users", ids=[uid]))
+        group_id = execute(preview(segment, "apply")[0])["id"]
+        scoped["stages"][index]["message"]["group"] = f"seg_{group_id}"
+        scoped["stages"][index]["conditions"] = None
+    scoped_query, p = preview(scoped, "activate")
+    destinations = p["facts"]["trial_destinations"]
+    for source, count in (("benefit", 2), (0, 1), (1, 0)):
+        rows = [r for r in destinations if source in r["sources"]]
+        assert len(rows) == 1 and rows[0]["offer_id"] == oid and rows[0]["round"] == 1, rows
+        assert rows[0]["status"] == "open" and rows[0]["audience"]["eligible"] == count, rows
+    scoped_id = execute(scoped_query)["id"]
+    # A terminal stage has no live Native snapshot. Even if the campaign
+    # still has an audience, no current eligible count can be inferred.
+    rule = ok(http(dict(operation="detail", mode="campaign", id=scoped_id)))["detail"]["campaign_stages"]["items"][0]["rule"]["id"]
+    end = dict(operation="transition", action="preview", mode="broadcast", id=rule,
+               transition="end", operation_id=uuid.uuid4().hex)
+    ok(http(dict(end, action="execute", approval=ok(http(end))["preview"]["approval"])))
+    current = draft("campaign", scoped_id)
+    current["stages"][1]["message"]["title"] = "Revised live stage"
+    _, p = preview(current, "apply")
+    assert p["facts"]["campaign_stages"]["items"][0]["terminal"]
+    assert all(r.get("audience") is None for r in p["facts"]["trial_destinations"] if 0 in r["sources"])
+
     stale, _ = preview(d, "activate")
     transition("regrant")
     current = detail()["offer"]

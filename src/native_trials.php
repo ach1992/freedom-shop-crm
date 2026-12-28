@@ -62,19 +62,24 @@ function growthTrialReport(mysqli $db,array $q): array {
 
 // The advisory intersection uses the authored audience, before message
 // consent and stage-specific gates. Never substitute an offer's current round.
-function growthTrialDestinations(mysqli $db,array $draft,array $definition,int $now): array {
-    $out=[];$targets=[];
+function growthTrialDestinations(mysqli $db,array $draft,array $definition,int $now,array $items): array {
+    $out=[];$targets=[];$scopes=['benefit'=>$definition];
     if (!empty($draft['config']['trial']['offer_id'])) {
         $benefit=$draft['config']['trial'];
         $targets[]=['offer_id'=>$benefit['offer_id'],'offer_round'=>$benefit['round'],'source'=>'benefit'];
     }
     $messages=$draft['mode']==='broadcast'?[$draft]:array_column($draft['stages']??[],'message');
-    foreach ($messages as $index=>$message)
+    foreach ($messages as $index=>$message) {
+        $stage=$draft['stages'][$index]??null;
+        $plan=$stage===null?null:($items[$stage['key']]??null);
+        $scopes[$index]=$stage===null?$definition:(!empty($plan['terminal'])?null:($plan['snapshot']['definition']??null));
         foreach ($message['buttons']??[] as $row) foreach ($row as $button)
             if (($button['kind']??null)==='trial' && isset($button['offer_id']))
                 $targets[]=['offer_id'=>$button['offer_id'],'offer_round'=>$button['offer_round']??null,'source'=>$index];
+    }
     foreach ($targets as $target) {
-        $id=$target['offer_id'];$round=$target['offer_round'];$key=$id.':'.$round;
+        $id=$target['offer_id'];$round=$target['offer_round'];$scope=$scopes[$target['source']];
+        $key=$id.':'.$round.':'.$target['source'];
         if (!isset($out[$key])) {
             $item=['offer_id'=>$id,'round'=>$round,'sources'=>[],'status'=>'unpinned'];
             if ($round!==null) {
@@ -82,7 +87,7 @@ function growthTrialDestinations(mysqli $db,array $draft,array $definition,int $
                 if (!$r || (int)$r['current_round']!==$round) $item['status']='stale';
                 else {
                     $item['status']=$r['status'];
-                    $item['audience']=achbotTrialOfferAudiencePreview($db,$id,$now,$r['revision'],$definition);
+                    $item['audience']=$scope===null?null:achbotTrialOfferAudiencePreview($db,$id,$now,$r['revision'],$scope);
                 }
             }
             $out[$key]=$item;

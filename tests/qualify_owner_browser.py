@@ -212,7 +212,9 @@ def qualify_owner_draft_browser(work,env,app,operation,prepare,inspect,api_reque
                    volume_bytes=524288000,duration_seconds=43200,eligibility="both",priority=1,
                    status="paused",starts_at=None,ends_at=None)
         offer=create("trial",title=terms["name"],terms=terms)
-        trial_case=dict(offer=offer["id"],group=terms["group_id"],plan=terms["plan_id"])
+        terms["name"]="Replacement destination"
+        replacement=create("trial",title=terms["name"],terms=terms)
+        trial_case=dict(offer=offer["id"],replacement=replacement["id"],group=terms["group_id"],plan=terms["plan_id"])
     conditional_campaign=None
     if source["source_contracts"]["commercial_conditions"]["support"]=="supported":
         conditional_campaign=create("campaign",title="Owner exact commercial fixture",type="percent",amount=5,

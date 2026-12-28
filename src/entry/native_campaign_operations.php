@@ -132,8 +132,10 @@ function growthOpPreview(mysqli $db,array $ctx,array $spec,int $owner,int $now,a
         if (array_key_exists('stage_plan',$facts)&&$facts['stage_plan']!==null)
             $detail['campaign_stages']=growthOpStagePreview($facts['stage_plan']);
     }
+    if ($spec['mode']==='campaign' && isset($w['draft']['stages']))
+        $spec['public_draft']['stages']=$w['draft']['stages'];
     if (isset($definition) && in_array($spec['mode'],['campaign','broadcast'],true)) {
-        $destinations=growthTrialDestinations($db,$w['draft'],$definition,$now);
+        $destinations=growthTrialDestinations($db,$w['draft'],$definition,$now,$facts['stage_plan']['items']??[]);
         if ($destinations) $detail['trial_destinations']=$destinations;
     }
     $fingerprint=hash('sha256',growthJson(growthNativeIncludedFiles()));

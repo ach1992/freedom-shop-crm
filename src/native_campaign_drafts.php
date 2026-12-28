@@ -134,10 +134,12 @@ function growthOpStageDrafts(array $stages,array $live,array $baseline,bool $dra
             achbotPromotionDraftIdentity($stage['message'])!==['broadcast',null,null]||$stage['message']['schedule']!==null)
             throw new DomainException('campaign_stage_message');
         growthOpContent($stage['message'],$original,$draftOnly);
-        if (is_array($stage['conditions']) && isset($baseline[$key]) && function_exists('achbotCampaignTrialRetarget')) {
-            $before=achbotCampaignTrialDestinations($baseline[$key]);
+        if (is_array($stage['conditions']) && function_exists('achbotCampaignTrialRetarget')) {
+            $before=achbotCampaignTrialDestinations($baseline[$key]??[]);
             $after=achbotCampaignTrialDestinations($stage);
-            if (count($before)===1 && count($after)===1 && $before!==$after)
+            if (!isset($baseline[$key]) && count($after)===1)
+                achbotCampaignTrialRetarget($stage['conditions'],null,$after[0]);
+            elseif (count($before)===1 && count($after)===1 && $before!==$after)
                 achbotCampaignTrialRetarget($stage['conditions'],$before[0],$after[0]);
         }
         // Native terminal-stage equality is order-sensitive. Preserve the
