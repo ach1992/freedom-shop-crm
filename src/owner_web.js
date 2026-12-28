@@ -206,6 +206,7 @@
         const box = document.createElement('fieldset');
         box.className='draft-group wide';
         const legend=document.createElement('legend'), label=catalog('trial_offers'), select=label.querySelector('select');
+        select.dataset.trialDestination=isBenefit?'benefit':'button';
         legend.textContent=isBenefit?'Trial benefit':'Trial button';
         const status=document.createElement('p');
         status.className='help';

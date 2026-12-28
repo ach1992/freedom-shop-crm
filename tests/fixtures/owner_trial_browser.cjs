@@ -65,7 +65,7 @@ const { offer, group, plan, replacement } = JSON.parse(data);
     exclusion.conditions.push(manual);
     const exact=stages.last().locator('[data-schema-path$="[conditions]"] [data-union-branch]:not([disabled]) > label > textarea').first();
     await exact.evaluate((el, value)=>{el.value=value;},JSON.stringify(exclusion));
-    await stages.last().getByLabel('Destination',{exact:true}).selectOption(String(replacement));
+    await stages.last().locator('select[data-trial-destination="button"]').selectOption(String(replacement));
     await button('Replace button 1 · 1',stages.last()).click();
     const revised=JSON.parse(await exact.inputValue());
     assert.deepEqual(revised.conditions[1],{...exclusion.conditions[1],offer_id:replacement});
