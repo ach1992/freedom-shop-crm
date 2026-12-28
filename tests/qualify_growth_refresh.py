@@ -254,11 +254,9 @@ def qualify(native, scale=False, api=False, intelligence_only=False, customers_o
         call("refresh","third")
         assert call("lifecycle","third")["third"]["lifecycle"]["inventory"]["users"]==1
         assert call("lifecycle","alpha")["alpha"]["lifecycle"]==alpha
-        # Reference status is evidence, not a version allowlist.
-        cfg["instances"]["third"]["qualified_native_sha256"]=first["alpha"]["source"]["native"]["sha256"]
-        assert call("refresh","third")["third"]["source"]["native_reference"]=="matches_configured_reference"
-        cfg["instances"]["third"]["qualified_native_sha256"]="0"*64
-        assert call("refresh","third")["third"]["source"]["native_reference"]=="changed_from_configured_reference"
+        # Old installation settings must neither override the release nor block upgrades.
+        cfg["instances"]["third"]["qualified_native_sha256"]="obsolete"
+        assert call("refresh","third")["third"]["source"]["native_reference"]=="release_reference_unavailable"
         cfg["instances"]["third"].pop("qualified_native_sha256")
         print("PASS configuration-only third instance, empty source, repeated refresh and isolation")
 

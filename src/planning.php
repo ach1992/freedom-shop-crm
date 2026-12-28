@@ -199,7 +199,7 @@ function growthPlanningSource(array $instance,bool $profile,array $proposals,arr
         $summary=['source_cutoff'=>$cutoff,'source'=>['native'=>$native,'schema'=>$schema,
             'query_sha256'=>hash('sha256',growthJson($queries)),
             'server_version'=>$meta['server_version'],'session_time_zone'=>$meta['session_time_zone'],
-            'native_reference'=>growthNativeReference($instance,$native['sha256'])]];
+            'native_reference'=>growthNativeReference($native['sha256'],$opportunities?'opportunities':'planning')]];
         $summary['personal_offer_evidence']=$offerSummary;
         $candidates=[];$reports=[];$catalogue=null;
         if ($profile) {

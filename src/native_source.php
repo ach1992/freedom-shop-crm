@@ -89,9 +89,17 @@ function growthNativeRequireReward(mysqli $db,string $mode): void {
     if ($support!=='supported') throw new DomainException('service_rewards_'.$support);
 }
 
-function growthNativeReference(array $instance,string $digest): string {
-    return !isset($instance['qualified_native_sha256'])?'not_configured':
-        ($digest===$instance['qualified_native_sha256']?'matches_configured_reference':'changed_from_configured_reference');
+/** Evidence for the files actually loaded by this report. Never a usage gate. */
+function growthNativeReference(string $digest,string $scope='lifecycle'): string {
+    $path=__DIR__.'/native_reference.json';
+    if (!is_file($path)) return 'release_reference_unavailable';
+    $raw=@file_get_contents($path);
+    $ref=is_string($raw)?json_decode($raw,true):null;
+    $expected=$ref['digests'][$scope]??null;
+    if (!is_string($expected)||!preg_match('/^[a-f0-9]{64}$/D',$expected)||
+        !is_string($ref['commit']??null)||!preg_match('/^[a-f0-9]{40}$/D',$ref['commit']))
+        return 'release_reference_unavailable';
+    return $digest===$expected?'matches_release_reference':'changed_from_release_reference';
 }
 
 function growthNativeIdentity(array $bundles,string $root): array {
@@ -180,7 +188,7 @@ function growthExtract(array $instance,string &$stage): array {
                 'session_time_zone'=>$meta['session_time_zone'],
                 'query_sha256'=>hash('sha256',growthJson($queries)),
                 'compatibility'=>'runtime_contract_validated',
-                'native_reference'=>growthNativeReference($instance,$native['sha256']),
+                'native_reference'=>growthNativeReference($native['sha256']),
                 'qualification_note'=>'Runtime query and inventory checks are not a new native revision semantic qualification.'],
             'lifecycle'=>$lifecycle,'segments'=>(object)$counts,
             'limitations'=>['local_subscription_not_live_provider','marketing_flags_not_affirmative_consent',

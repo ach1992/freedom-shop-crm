@@ -74,7 +74,7 @@ function growthStatus(mysqli $db,string $key,array $instance,bool $includeResult
         $status['source']=$data->source;
         $status['last_success_at']=$data->published_at??($last==='success'?$status['attempt_finished']:null);
         if ($kind==='refresh')
-            $status['source']->native_reference=growthNativeReference($instance,$data->source->native->sha256);
+            $status['source']->native_reference=growthNativeReference($data->source->native->sha256);
         if ($includeResult) $status['result']=$data;
     }
     return $status;

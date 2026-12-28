@@ -32,13 +32,13 @@ class ReleasePackageTests(unittest.TestCase):
             # Current worktree is not the selected artifact source.
             (root/"api.php").write_text("<?php echo 'uncommitted';")
             first=Path(tmp)/"first";second=Path(tmp)/"second"
-            m=build("v0.1.0",rev,first,root,["a"*40])
-            n=build("v0.1.0",rev,second,root,["a"*40])
+            m=build("v0.1.0",rev,first,root)
+            n=build("v0.1.0",rev,second,root)
             self.assertEqual(m,n)
             self.assertEqual(m["commit"],rev)
             self.assertEqual(m["runtime_sha256"],member_digest(archive_contents(rev,root)))
             self.assertEqual(set(m["migrations"]),{"0001"})
-            self.assertEqual(m["qualified_native_commits"],["a"*40])
+            self.assertEqual(m["qualified_native_commits"],[])
             for file in first.iterdir():
                 self.assertEqual(file.read_bytes(),(second/file.name).read_bytes())
             with zipfile.ZipFile(first/m["archive"]["name"]) as z:

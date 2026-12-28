@@ -4,6 +4,8 @@ This is an offline build, not authorization to tag, publish or install.
 The installed updater will consume the manifest and official release identity.
 """
 import argparse
+import io
+import zipfile
 import hashlib
 import json
 from pathlib import Path
@@ -52,15 +54,58 @@ def predecessor(revision, output, root=ROOT):
     with output.open("xb") as f:f.write(raw)
     return manifest,sha256(raw)
 
-def build(version, revision, output, root=ROOT, qualified_native=()):
+def native_reference(native, members):
+    # Compile through the selected CRM generators using only committed Native
+    # code. No checkout config, credentials, source DB or network required.
+    commit=git("rev-parse","HEAD^{commit}",root=native).decode().strip()
+    tag=git("describe","--tags","--exact-match","--match","v[0-9]*",commit,root=native).decode().strip()
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",tag):
+        raise ValueError("Expected a qualified Native Stable tag")
+    with tempfile.TemporaryDirectory(prefix="crm-native-ref-") as temp:
+        root=Path(temp)
+        for name,data in members.items():
+            path=root/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(data)
+        source=git("archive","--format=zip",commit,"src",root=native)
+        with zipfile.ZipFile(io.BytesIO(source)) as z:
+            z.extractall(root/"native")
+        code=r'''
+        require 'src/runtime.php';
+        require 'src/native_source.php';
+        $root=realpath('native');
+        $out=[];
+        foreach (['lifecycle','planning','opportunities'] as $scope) {
+            $bundles=[growthBundle('generate_lifecycle_review_sql.php',$root,1700000000,$scope,null,
+                $scope==='lifecycle'?null:['rules'=>[],'groups'=>[]])];
+            if ($scope==='lifecycle') $bundles[]=growthBundle('generate_native_segment_preview.php',$root,1700000000);
+            $out[$scope]=growthNativeIdentity($bundles,$root)['sha256'];
+        }
+        echo growthJson($out);
+        '''
+        digests=json.loads(subprocess.check_output(["php","-r",code],cwd=root))
+    return dict(commit=commit,version=tag,digests=digests)
+
+
+def build(version, revision, output, root=ROOT, native=None):
     if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",version):
         raise ValueError("Stable version must be vMAJOR.MINOR.PATCH")
-    if any(not re.fullmatch(r"[0-9a-f]{40}",sha) for sha in qualified_native):
-        raise ValueError("Native qualification references must be exact Git commits")
     # Resolve once. A subsequent ref movement cannot change the package.
     commit=git("rev-parse","--verify",revision+"^{commit}",root=root).decode().strip()
     tree=git("rev-parse",commit+"^{tree}",root=root).decode().strip()
     archive,members=archive_bundle(commit,root)
+    qualified_native=[]
+    if native is not None:
+        reference=native_reference(native,members)
+        qualified_native=[reference["commit"]]
+        path="src/native_reference.json"
+        if path in members:
+            raise ValueError("Reserved generated release member")
+        members[path]=(json.dumps(reference,sort_keys=True)+"\n").encode()
+        buffer=io.BytesIO(archive)
+        with zipfile.ZipFile(buffer,"a") as z:
+            z.writestr(zipfile.ZipInfo(path),members[path])
+        archive=buffer.getvalue()
     name="freedom-shop-crm-"+version
     archive_name=name+".zip";manifest_name=name+".manifest.json"
     manifest={"format_version":1,"product":"freedom-shop-crm","version":version,
@@ -69,9 +114,7 @@ def build(version, revision, output, root=ROOT, qualified_native=()):
               "runtime_sha256":member_digest(members),
               "members":{f:{"size":len(data),"sha256":sha256(data)} for f,data in sorted(members.items())},
               "migrations":migration_manifest(members),
-              # Caller supplies independently verified qualification refs;
-              # they are evidence, not a new mandatory compatibility lock.
-              "qualified_native_commits":sorted(set(qualified_native))}
+              "qualified_native_commits":qualified_native}
     manifest_bytes=(json.dumps(manifest,sort_keys=True,indent=2,ensure_ascii=False)+"\n").encode()
     assets={archive_name:archive,manifest_name:manifest_bytes}
     assets["SHA256SUMS"]="".join(sha256(data)+"  "+name+"\n" for name,data in sorted(assets.items())).encode()
@@ -92,15 +135,16 @@ def main():
     mode.add_argument("--predecessor",action="store_true")
     parser.add_argument("--revision",required=True)
     parser.add_argument("--output",type=Path,required=True)
-    parser.add_argument("--qualified-native",action="append",default=[])
+    parser.add_argument("--native",type=Path)
     args=parser.parse_args()
     if args.predecessor:
-        if args.qualified_native:parser.error("--qualified-native is only for Stable build")
+        if args.native:parser.error("--native is only for Stable build")
         manifest,digest=predecessor(args.revision,args.output)
         print(json.dumps({"commit":manifest["commit"],"tree":manifest["tree"],
             "runtime_sha256":manifest["runtime_sha256"],"manifest_sha256":digest,"members":len(manifest["members"])}))
         return
-    manifest=build(args.version,args.revision,args.output,qualified_native=args.qualified_native)
+    if not args.native:parser.error("Stable packaging requires --native /path/to/qualified-tag")
+    manifest=build(args.version,args.revision,args.output,native=args.native)
     print(json.dumps({"version":manifest["version"],"commit":manifest["commit"],
         "tree":manifest["tree"],"members":len(manifest["members"]),"runtime_sha256":manifest["runtime_sha256"]}))
 
