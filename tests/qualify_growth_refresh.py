@@ -187,6 +187,10 @@ def qualify(native, scale=False, api=False, intelligence_only=False, customers_o
         # Simulate a last-good aggregate produced before the semantic
         # change. Keep its evidence and label it, then refresh atomically.
         assert snapshots["alpha"]["snapshot_semantics_current"] is True
+        sql("UPDATE growth_instance_state SET good_result=JSON_SET(good_result,'$.snapshot_semantics','native_completed_legacy_sales_v2') WHERE instance_key='alpha'","growth_fixture")
+        retained=call("lifecycle","alpha")["alpha"]
+        assert retained["freshness"]=="last_good_previous_semantics" and not retained["snapshot_semantics_current"]
+        assert retained["lifecycle"]==snapshots["alpha"]["lifecycle"]
         sql("UPDATE growth_instance_state SET good_result=JSON_REMOVE(good_result,'$.snapshot_semantics') WHERE instance_key='alpha'","growth_fixture")
         old=call("lifecycle","alpha")["alpha"]
         assert old["freshness"]=="last_good_previous_semantics" and old["snapshot_semantics_current"] is False
@@ -241,6 +245,31 @@ def qualify(native, scale=False, api=False, intelligence_only=False, customers_o
                         name,matched,local=line.split("\t")
                         assert segments[key]["segments"][name]=={"matched":int(matched),"permitted_by_local_flags":0 if local=="NULL" else int(local)}
         print("PASS lifecycle inventory, age, legacy/ledger/refund and native segment parity for Alpha/Beta")
+
+        # Commercial signals require a commercial order even with retained
+        # spend. This source has no grant on group trial claims.
+        sql("REVOKE SELECT ON sample_alpha_db.trial_claims FROM 'sample_alpha_db_reader'@'localhost'")
+        for table in ("discounts","customer_segments"):
+            sql(f"GRANT SELECT ON sample_alpha_db.{table} TO 'sample_alpha_db_reader'@'localhost'")
+        def opportunities():
+            single=dict(cfg,instances=dict(alpha=cfg["instances"]["alpha"]))
+            return call("opportunities","alpha",custom=single)["alpha"]["opportunity_signals"]
+        paid=opportunities()
+        sql("UPDATE orders_list SET amount=0 WHERE userid=103","sample_alpha_db")
+        unproven=opportunities()
+        for key in ("C1_current_expiring7_no_auto","D1_current_paid_volume90","D1_current_paid_time90"):
+            assert paid[key]["accounts"]==unproven[key]["accounts"]+1,key
+        call("refresh","alpha")
+        observed=call("lifecycle","alpha")["alpha"]["lifecycle"]["totals"]
+        for key in ("expiring7_no_auto","current_volume90","current_time90"):
+            assert observed[key]+1==alpha["totals"][key],key
+        assert observed["paid_no_valid"]==alpha["totals"]["paid_no_valid"]
+        sql("UPDATE orders_list SET amount=100 WHERE userid=103","sample_alpha_db")
+        call("refresh","alpha")
+        sql("GRANT SELECT ON sample_alpha_db.trial_claims TO 'sample_alpha_db_reader'@'localhost'")
+        for table in ("discounts","customer_segments"):
+            sql(f"REVOKE SELECT ON sample_alpha_db.{table} FROM 'sample_alpha_db_reader'@'localhost'")
+        print("PASS pre-coverage snapshot freshness and paid expiry/add-on signals without trial grants",flush=True)
 
         # Adding a third source needs only a config record. Empty is measured,
         # not treated as a failed extraction or unavailable snapshot.

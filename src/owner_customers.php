@@ -194,6 +194,9 @@ function growthOwnerCustomerMetric(string $label,?string $icon,mixed $value,stri
 function growthOwnerCustomerContext(array $row): string {
     $metrics=[
         'cohort'=>'Cohort','subscription_behavior'=>'Subscription behavior','valid_local_orders'=>'Valid local orders',
+        'valid_paid_orders'=>'Active paid orders (incl. proxies)','valid_paid_proxy_orders'=>'Of which: legacy amount only',
+        'valid_trial_orders'=>'Active trial orders','valid_unknown_orders'=>'Active orders of unknown type',
+        'paid_expiring7_orders'=>'Paid orders expiring within 7 days',
         'last_paid_at'=>'Latest observed paid event','paid_recency'=>'Paid recency','observed_paid_recency'=>'Observed paid recency',
         'registered_at'=>'Registered','identity_known'=>'Known source identity','last_plan_id'=>'Last recorded plan ID',
         'last_server_id'=>'Last recorded server ID','expiring7_orders'=>'Local orders expiring within 7 days',
@@ -261,7 +264,7 @@ function growthOwnerCustomerSectionDefinition(string $section): array {
         'history'=>['Retained service history','Positive retained service evidence, after recorded refunds. Not complete lifetime revenue or provider consumption.',
             ['request_at'=>'Observed date (UTC)','route'=>'Service route','net_toman'=>'Net (Toman)','source_kind'=>'Evidence source','current_owner_matches'=>'Current owner match','retained_quantity'=>'Retained quantity']],
         'orders'=>['Local subscription orders','Stored local records; validity, expiry and auto-renew flags do not establish live provider entitlement.',
-            ['order_id'=>'Order ID','locally_valid'=>'Local validity','current_plan_title'=>'Current catalogue plan','expire_date'=>'Stored expiry (UTC)','auto_renew'=>'Auto-renew','stored_amount_toman'=>'Stored amount (Toman)']],
+            ['order_id'=>'Order ID','coverage_type'=>'Subscription type','locally_valid'=>'Local validity','current_plan_title'=>'Current catalogue plan','expire_date'=>'Stored expiry (UTC)','auto_renew'=>'Auto-renew','stored_amount_toman'=>'Stored amount (Toman)']],
         'payments'=>['Payment records','Invoice and attempt observations are not paid proof. One invoice may have multiple retained attempts.',
             ['pay_row_id'=>'Payment row','request_date'=>'Requested (UTC)','requested_toman'=>'Requested (Toman)','purpose'=>'Purpose','invoice_state'=>'Invoice state','payment_observation'=>'Payment observation']],
         'operations'=>['Native service operations','Native operation stage and debit/refund evidence, not the CRM durable-operation journal.',
@@ -284,6 +287,8 @@ function growthOwnerCustomerCell(string $key,mixed $value): string {
         if (is_int($value)&&$value>0) return growthOwnerDisplayValue($value,'source_cutoff');
         return growthOwnerDisplayValue($value);
     }
+    if ($key==='coverage_type') return growthOwnerCustomerLabelValue($value,[
+        'legacy_amount_proxy'=>'Likely paid (stored amount only)','group_trial'=>'Group trial','public_trial'=>'Public trial']);
     if ($key==='locally_valid'&&in_array($value,[0,1],true))
         return '<span class="state-pill '.($value===1?'success':'neutral').'">'.($value===1?'Valid locally':'Not valid locally').'</span>';
     if ($key==='current_owner_matches'&&in_array($value,[0,1],true)) return $value===1?'Matches':'Does not match';

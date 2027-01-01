@@ -236,7 +236,9 @@ function growthDecisionProfileVisit(mysqli $db,string $query,?int $id,?array $id
 function growthDecisionProfileReport(mysqli $db,string $query,array $states,array $w,array $options,array $policy,
     ?int $id,int $cutoff,array $inventory,?string $pageQuery=null): array {
     $aux=growthDecisionAuxiliary($db,$id);$ranked=[];$comparison=null;$matched=0;$selected=['ids'=>[],'unknown'=>0];$seen=0;$back=growthDecisionBacktestInitial($w);
-    $totals=['current_accounts'=>0,'locally_valid_accounts'=>0,'known_paid_history_accounts'=>0,'known_native_paid_history_accounts'=>0,'legacy_proxy_paid_history_accounts'=>0,
+    $totals=['current_accounts'=>0,'locally_valid_accounts'=>0,
+        'valid_paid_accounts'=>0,'valid_trial_accounts'=>0,'valid_unknown_accounts'=>0,'valid_paid_proxy_accounts'=>0,
+        'known_paid_history_accounts'=>0,'known_native_paid_history_accounts'=>0,'legacy_proxy_paid_history_accounts'=>0,
         'paid_without_valid_local_order_accounts'=>0,'history_review_accounts'=>0,
         'current_observed_net_toman'=>0,'current_observed_paying_accounts'=>0,'current_financial_review_accounts'=>0];
     $counts=array_fill_keys(GROWTH_DECISION_SIGNALS,0);$risks=[];
@@ -251,6 +253,8 @@ function growthDecisionProfileReport(mysqli $db,string $query,array $states,arra
         ++$totals['current_accounts'];
         $risk=$h['retention']['risk'];$risks[$risk]=($risks[$risk]??0)+1;
         $totals['locally_valid_accounts']+=(int)($p['valid_local_orders']>0);
+        foreach (['paid','trial','unknown','paid_proxy'] as $kind)
+            $totals['valid_'.$kind.'_accounts']+=(int)($p['valid_'.$kind.'_orders']>0);
         $totals['known_paid_history_accounts']+=(int)($history['positive_events']>0);
         $totals['known_native_paid_history_accounts']+=(int)(($history['by_owner']['current']['positive_events']??0)>0);
         $totals['legacy_proxy_paid_history_accounts']+=(int)(($history['by_owner']['legacy_uid_only']['positive_events']??0)>0);

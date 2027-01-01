@@ -25,7 +25,7 @@ function growthPlanningQueries(string $prefix,int $now,string $marketing,bool $o
     $openDraft=growthOpenDraftSql($now);$pendingPayment=growthPendingPaymentSql();
     $nonterminalService=growthNonterminalServiceSql();$failedInvoice=growthFailedInvoiceMarkerSql("fp");
     $extra=$opportunities?", ".growthRegistrationAgeSql($now,'c.')." registration_age,
- c.trial_delivered,c.trial_marker,c.expiring7,c.expiring7_auto,c.volumes90,c.times90,
+ c.trial_delivered,c.trial_marker,c.paid_orders,c.paid_expiring7 expiring7,c.paid_expiring7_auto expiring7_auto,c.volumes90,c.times90,
  IF(c.registered>=$now-30*86400,1,0) signup30":"";
     $rows=$prefix.<<<SQL
 ,

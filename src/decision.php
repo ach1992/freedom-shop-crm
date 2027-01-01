@@ -192,9 +192,10 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
     $status=$timing['cadence'];
     $delayed=in_array($timing['timing_band'],['timing_overdue','timing_long_overdue'],true);
     $last=$history['last_subscription'];
-    $active=$p['valid_local_orders']>0;
-    $expiring=$active&&$p['expiring7_orders']===$p['valid_local_orders'];
-    $auto=$p['expiring7_auto_orders']>0;
+    $active=$p['valid_paid_orders']>0;
+    $expiring=$active&&$p['paid_expiring7_orders']===$p['valid_paid_orders'];
+    $auto=$p['paid_expiring7_auto_orders']>0;
+    $trialOnly=!$active&&$p['valid_trial_orders']>0&&$p['valid_unknown_orders']===0;
     $prior=$previous['retained_positive_service_net_toman'];
     $delta=$comparable?$current['retained_positive_service_net_toman']-$prior:null;
     // A prepaid cycle can span an entire reporting window. A historical
@@ -203,7 +204,8 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
     $declining=$live&&$delta!==null&&$delta<0&&$current['subscription_events']>0&&$previous['subscription_events']>0&&
         $current['mean_retained_net_per_subscription_event_toman']<$previous['mean_retained_net_per_subscription_event_toman'];
     $risk=match(true) {
-        $status==='history_uncertain'||$p['unresolved_markers']>0=>'review_evidence',
+        $status==='history_uncertain'||$p['unresolved_markers']>0||$p['valid_unknown_orders']>0=>'review_evidence',
+        $trialOnly=>'active_trial',
         !$timing['sample_occasions']=>'unassessed',
         $active&&!$expiring=>'covered',
         $auto=>'check_auto_renewal',
@@ -214,7 +216,12 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
         $timing['expected_purchase_at']===null=>'unassessed',
         default=>'within_tolerance'
     };
-    $reasons=[$status,$active?($expiring?'all_orders_expire_within_week':'active_coverage'):'no_valid_local_order'];
+    $reasons=[$status];
+    if ($active) $reasons[]=$expiring?'all_paid_orders_expire_within_week':'active_paid_coverage';
+    if (!$p['valid_local_orders']) $reasons[]='no_valid_local_order';
+    if ($p['valid_trial_orders']) $reasons[]='active_trial';
+    if ($p['valid_unknown_orders']) $reasons[]='unknown_order_coverage';
+    if ($p['valid_paid_proxy_orders']) $reasons[]='legacy_amount_proxy';
     if ($timing['expected_purchase_at']!==null&&$timing['last_recorded_term_seconds']>$timing['median_gap_seconds'])
         $reasons[]='longer_recorded_term';
     if ($auto) $reasons[]='automatic_renewal_enabled';
@@ -238,7 +245,7 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
                 $matched[$route]=true;
     }
     $plan=match(true) {
-        !$last||$risk==='review_evidence'||!$current['financial_coverage_complete']=>null,
+        !$last||$trialOnly||$risk==='review_evidence'||!$current['financial_coverage_complete']=>null,
         isset($matched['volume'],$matched['time'])=>'compare_duration_and_allowance',
         isset($matched['volume'])=>'compare_more_volume',
         isset($matched['time'])=>'compare_longer_term',
@@ -263,11 +270,11 @@ function growthDecisionHealth(array $p,array $s,array $windows,array $options,?i
     $mature=$p['registered_at']!==null&&$p['registered_at']<=$previous['start'];
     $sameComparable=$current['financial_coverage_complete']&&$previous['financial_coverage_complete']&&$mature;
     $signals=[];
-    if ($review||$p['registered_at']===null||array_sum(array_filter($aux['referrals']??[],static fn($k)=>str_contains($k,'_native_owner_unresolved_')||str_contains($k,'_native_owner_mismatch_'),ARRAY_FILTER_USE_KEY))>0) $signals[]='evidence_review';
+    if ($review||$p['valid_unknown_orders']>0||$p['registered_at']===null||array_sum(array_filter($aux['referrals']??[],static fn($k)=>str_contains($k,'_native_owner_unresolved_')||str_contains($k,'_native_owner_mismatch_'),ARRAY_FILTER_USE_KEY))>0) $signals[]='evidence_review';
     if ($p['unresolved_markers']>0) $signals[]='payment_service_review';
     if (($aux['support']['waiting_staff']??0)>0||($aux['support']['waiting_customer']??0)>0) $signals[]='support_review';
     if (array_sum(array_filter($aux['referrals']??[],static fn($k)=>str_ends_with($k,'_NEEDS_REVIEW'),ARRAY_FILTER_USE_KEY))>0) $signals[]='referral_reward_review';
-    if ($p['valid_local_orders']>0&&$p['expiring7_orders']>0) $signals[]='renewal_review';
+    if ($p['paid_expiring7_orders']>0) $signals[]='renewal_review';
     if (!$history['positive_events']&&!$p['valid_local_orders']&&!$review&&($p['abandoned30']||$p['cohort']==='never_paid_legacy_failed30'))
         $signals[]='abandoned_first_buy_review';
     if ($history['positive_events']>0&&$p['valid_local_orders']===0) $signals[]='winback_review';
@@ -275,11 +282,11 @@ function growthDecisionHealth(array $p,array $s,array $windows,array $options,?i
     if (!$current['purchased_volume_bytes']['retained_unit_evidence_complete']||!$previous['purchased_volume_bytes']['retained_unit_evidence_complete'])
         $signals[]='purchased_allowance_evidence_review';
     // A numeric comparison is over purchased allowance only, never usage.
-    if ($p['valid_local_orders']>0&&$sameComparable&&$cv!==null&&$pv!==null&&growthDecisionCompareExact($cv,$pv)>0)
+    if ($p['valid_paid_orders']>0&&$sameComparable&&$cv!==null&&$pv!==null&&growthDecisionCompareExact($cv,$pv)>0)
         $signals[]='purchased_allowance_expansion_review';
-    if ($p['valid_local_orders']>0&&$current['volume_addon_events']>0) $signals[]='volume_addon_review';
-    if ($p['valid_local_orders']>0&&$current['time_addon_events']>0) $signals[]='time_addon_review';
-    if ($p['valid_local_orders']>0&&$sameComparable&&$current['retained_positive_service_net_toman']<$previous['retained_positive_service_net_toman'])
+    if ($p['valid_paid_orders']>0&&$current['volume_addon_events']>0) $signals[]='volume_addon_review';
+    if ($p['valid_paid_orders']>0&&$current['time_addon_events']>0) $signals[]='time_addon_review';
+    if ($p['valid_paid_orders']>0&&$sameComparable&&$current['retained_positive_service_net_toman']<$previous['retained_positive_service_net_toman'])
         $signals[]='retained_value_decline_review';
     if (!$history['positive_events']&&!$p['valid_local_orders']&&!$review) $signals[]='first_buy_review';
     if ($history['subscription_events']>1) $signals[]='loyalty_review';

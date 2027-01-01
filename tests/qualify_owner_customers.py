@@ -96,10 +96,13 @@ def qualify_customer_views(web,cookie,token,api_request,cfg,save,populated=False
         assert result["peer_identity"]["coverage_complete"] is False
         if populated:
             assert a["customer"]["retained_positive_service_net_toman"]==373456
+            if section=="profile":
+                assert all(k in got for k in ("Active paid orders","Active trial orders","Active orders of unknown type"))
             if section=="history":
                 assert a["page"]["rows"][0]["net_toman"]==123456 and a["page"]["next_offset"]==1
                 assert "123,456" in got and "Next page" in got
             if section=="orders":
+                assert "Subscription type" in got and "Likely paid (stored amount only)" in got
                 assert a["page"]["rows"][0]["locally_valid"]==1 and "Valid locally" in got
             if section=="payments":
                 assert a["page"]["rows"][0]["requested_toman"]==123456 and "123,456" in got

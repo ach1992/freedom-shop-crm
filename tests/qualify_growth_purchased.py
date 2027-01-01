@@ -246,6 +246,44 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({test_uid},'fixture',7,2,'fixture',{now+3*DAY},'fixture',100,1,'{now}'{ov})",db)
     assert retention()["risk"]=="at_risk",retention()
     assert test_uid not in collect_selection(query_risk)["ids"]
+    # Same subscription history throughout. Change only the current order
+    # and its provenance, never the trial flag or current plan.
+    oid=int(sql(f"SELECT id FROM orders_list WHERE userid={test_uid}",db))
+    sql(f"UPDATE orders_list SET amount=0 WHERE id={oid}",db)
+    assert retention()["risk"]=="review_evidence"
+    sql(f"""INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,operation_id,
+          effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,
+          requested_expire,requested_bytes,request_sha256,state,order_id)
+          VALUES(99001,'free_trial','trial:{test_uid}',{test_uid},1,LPAD('99001',32,'0'),'create',2,'fixture',
+          REPEAT('b',64),7,'fixture99001',{now+DAY},100,REPEAT('c',64),'local_recorded',{oid});
+          UPDATE orders_list SET provider_effect_id=99001,autoRenew='on' WHERE id={oid};
+          INSERT INTO payment_delivery_intents(ordinal,effect_id,order_id,user_id,source_digest,
+          sealed_payload,payload_sha256,state,part_count)
+          VALUES(1,99001,{oid},{test_uid},REPEAT('e',64),'fixture',REPEAT('c',64),'acknowledged',1)""",db)
+    sim=row(decision(dict(customer_id=test_uid,days=30)))
+    assert sim["retention"]["risk"]=="active_trial" and sim["retention"]["plan_review"] is None,sim
+    assert not set(sim["signals"]) & {"renewal_review","first_renewal_review","winback_review",
+        "retention_at_risk","retention_overdue","time_addon_review","volume_addon_review"},sim
+    risk_query=dict(signals=["retention_at_risk"],days=30)
+    assert test_uid not in collect_selection(risk_query)["ids"]
+    sql(f"""INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc})
+        VALUES({test_uid},'fixture',7,2,'paid',{now+2*DAY},'',100,1,'{now}'{ov});
+        UPDATE orders_list SET expire_date={now+40*DAY} WHERE id={oid}""",db)
+    assert retention()["risk"]=="at_risk" and test_uid in collect_selection(risk_query)["ids"]
+    sql(f"UPDATE orders_list SET expire_date={now+DAY} WHERE id={oid}",db)
+    assert retention()["risk"]=="at_risk"  # Trial auto-renew is irrelevant.
+    sql(f"UPDATE orders_list SET expire_date=0 WHERE userid={test_uid} AND id<>{oid}",db)
+    assert retention()["risk"]=="covered"
+    sql(f"DELETE FROM orders_list WHERE userid={test_uid} AND id<>{oid}; UPDATE orders_list SET status=0 WHERE id={oid}",db)
+    assert retention()["risk"]=="overdue"
+    sql(f"UPDATE orders_list SET status=1,autoRenew='off' WHERE id={oid}",db)
+    renewal=pay(test_uid,1,50,kind="RENEW_ACCOUNT")
+    sql(f"UPDATE pays SET order_id={oid} WHERE id={renewal}",db)
+    assert detail(test_uid,"orders")["page"]["rows"][0]["coverage_type"]=="legacy_paid_renewal"
+    sql(f"""DELETE FROM pays WHERE id={renewal}; DELETE FROM payment_delivery_intents WHERE effect_id=99001;
+        UPDATE orders_list SET provider_effect_id=NULL,amount=100 WHERE id={oid};
+        DELETE FROM service_effects WHERE id=99001""",db)
+    print("PASS trial-only with prior purchases, unknown free orders, mixed expiries, selection and legacy conversion",flush=True)
     sql(f"UPDATE orders_list SET expire_date={now+100*DAY} WHERE userid={test_uid}",db)
     assert retention()["risk"]=="covered",retention()
     sql(f"DELETE FROM orders_list WHERE userid={test_uid}",db)
