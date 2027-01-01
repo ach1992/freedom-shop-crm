@@ -155,6 +155,15 @@ SQL:'';
  WHEN x.id IS NULL THEN 'unknown'
  WHEN x.source_kind='legacy_migration' AND x.effect_kind='adopt'
    AND x.actor_userid IS NULL AND x.pay_row_id IS NULL AND x.ordinal=1 AND x.reserved_count=0
+   AND x.order_id IS NULL AND x.plan_id=0 AND BINARY x.operation_id REGEXP '^[a-f0-9]{32}$'
+   AND BINARY x.provider_operation_marker=BINARY CONCAT('achbot:adopt:',x.operation_id)
+   AND BINARY SHA2(x.provider_snapshot,256)=BINARY x.request_sha256
+   AND CASE WHEN JSON_VALID(x.provider_snapshot) THEN
+       BINARY JSON_VALUE(x.provider_snapshot,'$.identity_mode')='historical_cutover'
+       AND BINARY JSON_EXTRACT(x.provider_snapshot,'$.migration.version')='1'
+       AND JSON_TYPE(JSON_EXTRACT(x.provider_snapshot,'$.migration.references'))='ARRAY'
+       AND JSON_CONTAINS(x.provider_snapshot,JSON_OBJECT('order_id',ob.id,'owner_id',ob.userid),'$.migration.references')
+       ELSE 0 END
    AND x.provider_reference_id=x.id AND x.provider_state IN ('linked','mutating')
    AND x.provider_remote_user_id=ob.provider_remote_user_id
    AND BINARY x.provider_remote_created_at=BINARY ob.provider_remote_created_at
@@ -166,10 +175,10 @@ SQL:'';
  ELSE 'unknown' END coverage_type
  FROM orders_list ob$scope JOIN users cu ON cu.userid=ob.userid
  LEFT JOIN service_effects x ON x.id=ob.provider_effect_id AND x.state='local_recorded'
- LEFT JOIN service_operations rn ON rn.id=(SELECT ro.id FROM service_operations ro
+ LEFT JOIN service_operations rn ON rn.id=(SELECT ro.id FROM service_operations ro FORCE INDEX (idx_service_subject_stage)
    WHERE ro.subject_order_id=ob.id AND ro.kind='RENEW' AND ro.stage='completed'
    ORDER BY COALESCE(ro.successful_at_us,UNIX_TIMESTAMP(ro.created_at)*1000000) DESC,ro.id DESC LIMIT 1)
- LEFT JOIN pays lr ON lr.id=(SELECT lp.id FROM pays lp WHERE lp.order_id=ob.id
+ LEFT JOIN pays lr ON lr.id=(SELECT lp.id FROM pays lp FORCE INDEX (idx_pays_order_ref_v1) WHERE lp.order_id=ob.id
    AND lp.checkout_operation_id IS NULL AND lp.type='RENEW_ACCOUNT'
    AND lp.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
    ORDER BY lp.request_date DESC,lp.id DESC LIMIT 1)

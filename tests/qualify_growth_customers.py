@@ -435,6 +435,18 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
            pay_row_id=NULL,provider_state='linked',provider_remote_user_id=72,provider_remote_created_at='fixture',
            provider_reference_id=id WHERE id=98709;
            UPDATE orders_list SET provider_remote_user_id=72,provider_remote_created_at='fixture' WHERE id=98709""",db)
+    check("unknown",0)
+    sql("""UPDATE service_effects SET plan_id=0,provider_operation_marker=CONCAT('achbot:adopt:',operation_id)
+           WHERE id=98709""",db)
+    def migrated(refs):
+        snap=json.dumps(dict(identity_mode="historical_cutover",migration=dict(version=1,references=[
+            dict(order_id=oid,owner_id=owner_id,plan_id=7) for oid,owner_id in refs])),separators=(",",":"))
+        sql(f"UPDATE service_effects SET provider_snapshot='{snap}',request_sha256=SHA2('{snap}',256) WHERE id=98709",db)
+    for refs in ([(98709,1)],[(98708,uid),(98709,1)]):
+        migrated(refs)
+        check("unknown",0)
+        assert not invoke("decision_intelligence","main",dict(customer_id=uid))["decision"]["signal_counts"]["renewal_review"]
+    migrated([(98708,1),(98709,uid)])
     check("legacy_amount_proxy",1)
     sql("UPDATE orders_list SET provider_remote_user_id=73 WHERE id=98709",db)
     check("unknown",0)
