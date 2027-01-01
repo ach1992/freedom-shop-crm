@@ -265,7 +265,17 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     long_query=dict(customer_id=test_uid,days=90)
     prepaid=row(decision(long_query))["retention"]
     assert prepaid["risk"]=="renewal_due" and prepaid["plan_review"]=="compare_last_plan" and prepaid["net_change_toman"]==-100,prepaid
-    sql(f"UPDATE orders_list SET autoRenew='on' WHERE userid={test_uid}",db)
+    # Moving from 30-day renewals to 120 days must not look overdue.
+    sql(f"DELETE FROM pays WHERE user_id={test_uid} AND request_date<{now-120*DAY}",db)
+    for age in (145,175):
+        pay(test_uid,age,100,days=30,volume=10)
+    switched=row(decision(long_query))["retention"]
+    assert switched["risk"]=="renewal_due" and switched["expected_purchase_at"]==now+5*DAY,switched
+    sql(f"UPDATE orders_list SET expire_date={now-DAY} WHERE userid={test_uid}",db)
+    sql(f"UPDATE pays SET request_date=request_date-6*86400 WHERE user_id={test_uid}",db)
+    assert row(decision(long_query))["retention"]["risk"]=="within_tolerance"
+    sql(f"UPDATE pays SET request_date=request_date+6*86400 WHERE user_id={test_uid}",db)
+    sql(f"UPDATE orders_list SET expire_date={now+5*DAY},autoRenew='on' WHERE userid={test_uid}",db)
     assert row(decision(long_query))["retention"]["risk"]=="check_auto_renewal"
     sql(f"UPDATE orders_list SET autoRenew='off' WHERE userid={test_uid}",db)
     sql(f"DELETE FROM pays WHERE user_id={test_uid} AND request_date<{now-120*DAY}",db)

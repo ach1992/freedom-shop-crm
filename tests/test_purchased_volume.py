@@ -20,8 +20,8 @@ class PurchasedVolumeTests(unittest.TestCase):
             foreach ([50,80,30,60,70,40,10,20,40] as $n) growthDecisionOccasion($days,$n*86400);
             echo growthJson([growthDecisionCadence($days,93*86400-1,false),
                 growthDecisionCadence($days,93*86400,false),growthDecisionCadence($days,100*86400,false),
-                growthDecisionCadence($days,100*86400,true),growthDecisionCadence([1,90000],100000,false),
-                growthDecisionCadence([1,86401,900001],1000000,false),growthDecisionCadence([],1000000,false)]);""")
+                growthDecisionCadence($days,100*86400,true),growthDecisionCadence(['days'=>[1,90000]],100000,false),
+                growthDecisionCadence(['days'=>[1,86401,900001]],1000000,false),growthDecisionCadence([],1000000,false)]);""")
         self.assertEqual(result[0]["sample_occasions"],7)
         self.assertEqual(result[0]["expected_purchase_at"],90*86400)
         self.assertEqual([r["timing_band"] for r in result[:3]],["timing_within_tolerance","timing_overdue","timing_long_overdue"])

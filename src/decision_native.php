@@ -77,7 +77,9 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
     if ($ts>=$cutoff-90*86400) $h['retained_net90_toman']=growthAdd($h['retained_net90_toman']??0,$f['net_toman']);
     if ($sub) {
         $s['occasions']??=[];
-        growthDecisionOccasion($s['occasions'],$ts);
+        $unit=$f['units'][$f['source_kind']==='legacy'?'purchased_duration_seconds':'effective_duration_seconds'];
+        $duration=$f['aggregation_quantity']===1&&$unit['state']==='finite'?$unit['per_unit']:null;
+        growthDecisionOccasion($s['occasions'],$ts,$duration);
         $h['first_subscription_at']=min($h['first_subscription_at']??$ts,$ts);
         $h['last_subscription']=growthDecisionLatestSubscription($h['last_subscription']??null,$f);
     } else $h[$f['route'].'_events']=growthAdd($h[$f['route'].'_events']??0,1);
@@ -87,7 +89,7 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
         if ($sub) {
             if ($ts<$win['start']) {
                 $s['prior_days'][$key]??=[];
-                growthDecisionOccasion($s['prior_days'][$key],$ts);
+                growthDecisionOccasion($s['prior_days'][$key],$ts,$duration);
             }
             if ($ts<$win['end_exclusive']) $s[$key]['last_subscription']=growthDecisionLatestSubscription($s[$key]['last_subscription']??null,$f);
             if (growthPurchaseInside($ts,$win)) $s['observed_subscription'][$key]=true;
@@ -146,7 +148,7 @@ function growthDecisionBacktestInitial(array $windows): array {
 function growthDecisionBacktestAdd(array &$backtests,array $p,array $s): void {
     foreach ($backtests as $key=>&$w) {
         $days=$s['prior_days'][$key]??[];
-        $prior=$days?max($days):null;
+        $prior=$days['last']??null;
         if (!$p['identity_known']||($s[$key]['subscription_uncertainty']??0)>0||
             ($prior!==null&&($p['registered_at']===null||$p['registered_at']>$prior))) {
             ++$w['prior_subscription_history_review'];continue;

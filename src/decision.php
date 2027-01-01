@@ -133,7 +133,12 @@ function growthDecisionCompareExact(int|string $a,int|string $b): int {
 }
 // Use a bounded, order-independent sample. Several checkouts on one UTC
 // date are a single buying occasion. Keep the most recent timestamp.
-function growthDecisionOccasion(array &$days,int $ts): void {
+function growthDecisionOccasion(array &$sample,int $ts,?int $duration=null): void {
+    if ($ts>($sample['last']??0)) {
+        $sample['last']=$ts;
+        $sample['duration']=$duration;
+    } elseif ($ts===$sample['last']&&$duration>($sample['duration']??0)) $sample['duration']=$duration;
+    $days=&$sample['days'];
     $day=intdiv($ts,86400);
     $days[$day]=max($ts,$days[$day]??0);
     if (count($days)>7) unset($days[min(array_keys($days))]);
@@ -145,8 +150,8 @@ function growthDecisionMedian(array $values): int {
     return count($values)%2?$values[$mid]:intdiv($values[$mid-1]+$values[$mid],2);
 }
 
-function growthDecisionCadence(array $days,int $cutoff,bool $review): array {
-    $times=array_values($days);
+function growthDecisionCadence(array $sample,int $cutoff,bool $review): array {
+    $times=array_values($sample['days']??[]);
     sort($times,SORT_NUMERIC);
     $gaps=[];
     for ($i=1;$i<count($times);++$i) $gaps[]=$times[$i]-$times[$i-1];
@@ -162,7 +167,10 @@ function growthDecisionCadence(array $days,int $cutoff,bool $review): array {
         $deviation=growthDecisionMedian(array_map(static fn($gap)=>abs($gap-$typical),$gaps));
         if ($typical<86400||2*$deviation>$typical) $status='irregular';
         else {
-            $expected=end($times)+$typical;
+            // A switch to a longer prepaid term is not a missed purchase.
+            // The original single-unit term is only a lower bound for
+            // timing guidance, never evidence that service is active.
+            $expected=growthAdd(end($times),max($typical,$sample['duration']??0));
             $late=max(0,$cutoff-$expected);
             // Allow for normal variation and whole-day reporting noise.
             $threshold=max(86400,(int)ceil($typical*0.30),2*$deviation);
@@ -170,6 +178,7 @@ function growthDecisionCadence(array $days,int $cutoff,bool $review): array {
     }
     $delayed=$late!==null&&$late>=$threshold;
     return ['cadence'=>$status,'sample_occasions'=>count($times),'median_gap_seconds'=>$typical,
+        'last_recorded_term_seconds'=>$sample['duration']??null,
         'median_absolute_deviation_seconds'=>$deviation,'expected_purchase_at'=>$expected,
         'delay_days'=>$late===null?null:intdiv($late,86400),'tolerance_seconds'=>$threshold,
         'timing_band'=>$expected===null?'timing_unknown':($delayed?($late>=$typical?'timing_long_overdue':'timing_overdue'):'timing_within_tolerance')];
@@ -206,6 +215,8 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
         default=>'within_tolerance'
     };
     $reasons=[$status,$active?($expiring?'all_orders_expire_within_week':'active_coverage'):'no_valid_local_order'];
+    if ($timing['expected_purchase_at']!==null&&$timing['last_recorded_term_seconds']>$timing['median_gap_seconds'])
+        $reasons[]='longer_recorded_term';
     if ($auto) $reasons[]='automatic_renewal_enabled';
     if ($delayed) $reasons[]='personal_interval_exceeded';
     if ($declining) $reasons[]='net_and_mean_subscription_value_declined';
