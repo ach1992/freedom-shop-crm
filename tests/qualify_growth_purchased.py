@@ -274,7 +274,10 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     sql(f"UPDATE orders_list SET expire_date={now-DAY} WHERE userid={test_uid}",db)
     sql(f"UPDATE pays SET request_date=request_date-6*86400 WHERE user_id={test_uid}",db)
     assert row(decision(long_query))["retention"]["risk"]=="within_tolerance"
-    sql(f"UPDATE pays SET request_date=request_date+6*86400 WHERE user_id={test_uid}",db)
+    sql(f"UPDATE pays SET request_date=request_date-4*86400 WHERE user_id={test_uid}",db)
+    delayed=row(decision(long_query))
+    assert "retention_overdue" in delayed["signals"] and "retention_long_overdue" not in delayed["signals"]
+    sql(f"UPDATE pays SET request_date=request_date+10*86400 WHERE user_id={test_uid}",db)
     sql(f"UPDATE orders_list SET expire_date={now+5*DAY},autoRenew='on' WHERE userid={test_uid}",db)
     assert row(decision(long_query))["retention"]["risk"]=="check_auto_renewal"
     sql(f"UPDATE orders_list SET autoRenew='off' WHERE userid={test_uid}",db)
