@@ -33,6 +33,7 @@ def qualify_review(cfg, call, sql, source_dump, work, now, mariadb, env):
     assert call("status","alpha")["alpha"]["source_cutoff"]==refreshed["source_cutoff"]
     live=call("decision_intelligence","alpha",options=('--query={"days":30,"limit":1}',))["alpha"]
     assert report["signal_counts"]==live["decision"]["signal_counts"]
+    assert report["retention_counts"]==live["decision"]["retention_counts"]
     assert report["population"]==live["decision"]["population"]
     for k in ("current","previous"):
         w=report["periods"][k];p=live["periods"][0][k]

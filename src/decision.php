@@ -9,7 +9,8 @@ require_once __DIR__.'/purchased_volume.php';
 const GROWTH_DECISION_SIGNALS=['evidence_review','payment_service_review','renewal_review',
     'support_review','referral_reward_review','purchased_allowance_evidence_review','abandoned_first_buy_review','winback_review','purchased_allowance_expansion_review',
     'volume_addon_review','time_addon_review','retained_value_decline_review','first_buy_review',
-    'loyalty_review','retention_at_risk','retention_overdue','retention_long_overdue','regular_repeat_review','no_specific_action'];
+    'loyalty_review','retention_at_risk','retention_overdue','retention_long_overdue','regular_repeat_review',
+    'first_renewal_review','repeat_abandoned_review','no_specific_action'];
 const GROWTH_DECISION_CONTEXT=['acquisition','economics','campaigns','plan_options'];
 
 function growthDecisionTerms(mixed $raw): array {
@@ -187,7 +188,11 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
     $auto=$p['expiring7_auto_orders']>0;
     $prior=$previous['retained_positive_service_net_toman'];
     $delta=$comparable?$current['retained_positive_service_net_toman']-$prior:null;
-    $declining=$delta!==null&&$delta<0;
+    // A prepaid cycle can span an entire reporting window. A historical
+    // comparison or a skipped window is not a current drop in ticket size.
+    $live=$current['end_exclusive']===$cutoff+1;
+    $declining=$live&&$delta!==null&&$delta<0&&$current['subscription_events']>0&&$previous['subscription_events']>0&&
+        $current['mean_retained_net_per_subscription_event_toman']<$previous['mean_retained_net_per_subscription_event_toman'];
     $risk=match(true) {
         $status==='history_uncertain'||$p['unresolved_markers']>0=>'review_evidence',
         !$timing['sample_occasions']=>'unassessed',
@@ -203,9 +208,9 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
     $reasons=[$status,$active?($expiring?'all_orders_expire_within_week':'active_coverage'):'no_valid_local_order'];
     if ($auto) $reasons[]='automatic_renewal_enabled';
     if ($delayed) $reasons[]='personal_interval_exceeded';
-    if ($declining) $reasons[]='comparable_net_decline';
+    if ($declining) $reasons[]='net_and_mean_subscription_value_declined';
     if ($p['unresolved_markers']>0) $reasons[]='unresolved_operation';
-    $blocked=$p['blocked']||$p['banned']||!$p['marketing_enabled']||$p['staff']||$reserved===true||$test===true;
+    $blocked=$p['blocked']||$p['banned']||!$p['marketing_enabled']||$p['staff']||$p['agent']||$reserved===true||$test===true;
     $action=match(true) {
         $risk==='review_evidence'=>'resolve_evidence_first',
         $blocked=>'no_outreach',
@@ -215,11 +220,17 @@ function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bo
         $risk==='overdue'=>'review_return_reminder',
         default=>'monitor'
     };
+    $matched=[];
+    if ($live&&$last&&$last['server_id']&&$last['plan_id']) {
+        foreach ($s['latest_addons']??[] as $route=>$addon)
+            if ($addon['at']>$last['request_at']&&$addon['pair']===[$last['server_id'],$last['plan_id']])
+                $matched[$route]=true;
+    }
     $plan=match(true) {
         !$last||$risk==='review_evidence'||!$current['financial_coverage_complete']=>null,
-        $current['volume_addon_events']>0&&$current['time_addon_events']>0=>'compare_duration_and_allowance',
-        $current['volume_addon_events']>0=>'compare_more_volume',
-        $current['time_addon_events']>0=>'compare_longer_term',
+        isset($matched['volume'],$matched['time'])=>'compare_duration_and_allowance',
+        isset($matched['volume'])=>'compare_more_volume',
+        isset($matched['time'])=>'compare_longer_term',
         $declining=>'compare_lower_cost',
         default=>'compare_last_plan'
     };
@@ -267,6 +278,14 @@ function growthDecisionHealth(array $p,array $s,array $windows,array $options,?i
     if (in_array($retention['risk'],['at_risk','overdue','long_overdue'],true))
         $signals[]='retention_'.$retention['risk'];
     if ($retention['loyalty']==='regular_repeat') $signals[]='regular_repeat_review';
+    if ($retention['risk']!=='review_evidence') {
+        if ($history['subscription_events']===1&&in_array($retention['risk'],['at_risk','renewal_due'],true))
+            $signals[]='first_renewal_review';
+        // The 30-day abandonment flag carries no event timestamp. Do not
+        // assume it happened after a purchase inside the same window.
+        if ($p['abandoned30']&&$history['subscription_events']>0&&$history['last_paid_at']<$cutoff-30*86400)
+            $signals[]='repeat_abandoned_review';
+    }
     if (!$signals) $signals[]='no_specific_action';
     // Keep multiple reasons, rank the first observed reason in the chosen
     // ordering. No score is interpreted as churn probability or uplift.

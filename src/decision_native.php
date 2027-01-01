@@ -103,7 +103,18 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
         if ($sub) {
             $period['subscriptions']=growthAdd($period['subscriptions']??0,1);
             $period['subscription_net']=growthAdd($period['subscription_net']??0,$f['net_toman']);
-        } else $period[$f['route']]=growthAdd($period[$f['route']]??0,1);
+        } else {
+            $route=$f['route'];
+            $period[$route]=growthAdd($period[$route]??0,1);
+            if ($key==='current') {
+                // Keep only the latest evidence per route. A tie between
+                // different plans cannot identify an upgrade target.
+                $last=$s['latest_addons'][$route]??null;
+                $pair=[$f['server_id'],$f['plan_id']];
+                if (!$last||$last['at']<$ts) $s['latest_addons'][$route]=['at'=>$ts,'pair'=>$pair];
+                elseif ($last['at']===$ts&&$last['pair']!==$pair) $s['latest_addons'][$route]['pair']=null;
+            }
+        }
         unset($period);
     }
 }

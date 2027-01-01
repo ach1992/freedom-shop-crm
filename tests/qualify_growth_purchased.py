@@ -234,6 +234,12 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     sql("UPDATE server_categories SET active=0 WHERE id=1",db)
     assert decision(plan_query,raw=True)["context"]["plan_options"]["comparison"] is None
     sql("DELETE FROM server_categories WHERE id=1",db)
+    sql("UPDATE server_info SET active=0 WHERE id=2",db)
+    pay(test_uid,0,20,plan=10,server=12,kind="INCREASE_DAY_1",days=2)
+    assert retention()["plan_review"]=="compare_more_volume"
+    newer=pay(test_uid,0,20,plan=10,server=12,kind="INCREASE_VOLUME_1",volume=2)
+    assert retention()["plan_review"]=="compare_last_plan"
+    sql(f"DELETE FROM pays WHERE id={newer}",db)
     assert not decision(dict(context=["plan_options"]),raw=True,ok=False)["ok"]
     query_risk=dict(signals=["retention_overdue"],days=30)
     assert test_uid in collect_selection(query_risk)["ids"]
@@ -244,11 +250,34 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     assert retention()["risk"]=="covered",retention()
     sql(f"DELETE FROM orders_list WHERE userid={test_uid}",db)
     pay(test_uid,1,100,volume=10,days=20)
+    assert retention()["plan_review"]=="compare_last_plan"
     assert retention()["risk"]=="within_tolerance"
     report=decision(dict(customer_id=test_uid,days=5,end_exclusive=now+1))["decision"]
     assert report["retention_counts"]=={"within_tolerance":1}
     before=report["backtest"]["retrospective_windows"]["current"]
     assert before["timing_within_tolerance"]["observed_next_subscription"]==1,before
+    sql(f"DELETE FROM pays WHERE user_id={test_uid}",db)
+    sql(f"DELETE FROM users WHERE userid={test_uid}",db)
+    user(test_uid,400)
+    for age in [115,235,355]:
+        pay(test_uid,age,100,days=120,volume=10)
+    sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({test_uid},'fixture',7,2,'fixture',{now+5*DAY},'fixture',100,1,'{now}'{ov})",db)
+    long_query=dict(customer_id=test_uid,days=90)
+    prepaid=row(decision(long_query))["retention"]
+    assert prepaid["risk"]=="renewal_due" and prepaid["plan_review"]=="compare_last_plan" and prepaid["net_change_toman"]==-100,prepaid
+    sql(f"UPDATE orders_list SET autoRenew='on' WHERE userid={test_uid}",db)
+    assert row(decision(long_query))["retention"]["risk"]=="check_auto_renewal"
+    sql(f"UPDATE orders_list SET autoRenew='off' WHERE userid={test_uid}",db)
+    sql(f"DELETE FROM pays WHERE user_id={test_uid} AND request_date<{now-120*DAY}",db)
+    assert "first_renewal_review" in row(decision(long_query))["signals"]
+    pay(test_uid,3,75,state="expired")
+    assert "repeat_abandoned_review" in row(decision(long_query))["signals"]
+    pay(test_uid,2,60,days=30,volume=10)
+    recovery=row(decision(long_query))
+    assert "repeat_abandoned_review" not in recovery["signals"]
+    assert recovery["retention"]["risk"]=="at_risk" and recovery["retention"]["plan_review"]=="compare_lower_cost",recovery["retention"]
+    assert row(decision(dict(long_query,end_exclusive=now)))["retention"]["risk"]=="renewal_due"
+    sql(f"DELETE FROM orders_list WHERE userid={test_uid}",db)
     sql(f"DELETE FROM pays WHERE user_id={test_uid}",db)
     sql(f"DELETE FROM users WHERE userid={test_uid}",db)
     print("PASS retention: selection, delayed repeat, add-on, renewal risk, coverage and recovery",flush=True)

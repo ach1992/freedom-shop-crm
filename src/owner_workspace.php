@@ -479,7 +479,7 @@ function growthOwnerRetention(array $r): string {
         '<br>Typical interval: '.$days($r['median_gap_seconds']).' · Tolerance: '.$days($r['tolerance_seconds']).
         '<br>Days past estimate: '.growthOwnerDisplayValue($r['delay_days']).
         '<br>Purchase dates sampled: '.growthOwnerDisplayValue($r['sample_occasions']).
-        ($r['legacy_proxy']?' (includes legacy UID evidence)':'').
+        ($r['legacy_proxy']?'<br>Subscription history includes legacy UID evidence':'').
         '<br>Loyalty: '.$label('loyalty').'<br>Net change (Toman): '.growthOwnerDisplayValue($r['net_change_toman']).
         '<br>Suggested review: '.$label('action').($r['plan_review']?'<br>Plan: '.$label('plan_review'):'').
         '</p><small class="muted">Based on purchases and local orders. No contact clearance.</small></details>';
