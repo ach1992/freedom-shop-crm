@@ -45,7 +45,8 @@ function growthReviewExtract(array $config,string $key,array $instance,string &$
     $d=$i['decision'];
     return ['format_version'=>GROWTH_FORMAT,'source_cutoff'=>$i['source_cutoff'],'source'=>$i['source'],
         'review'=>['days'=>$period['days'],'inventory'=>$i['inventory'],'coverage'=>$i['coverage'],
-            'population'=>$d['population'],'signal_counts'=>$d['signal_counts'],'auxiliary_evidence'=>$d['auxiliary_evidence'],
+            'population'=>$d['population'],'signal_counts'=>$d['signal_counts'],
+            'retention_counts'=>$d['retention_counts'],'auxiliary_evidence'=>$d['auxiliary_evidence'],
             'planning_policy'=>$read['planning_policy'],'planning_policy_error'=>$read['planning_policy_error'],
             'periods'=>['current'=>$current,'previous'=>$previous],'trend'=>$trend,
             'launch_authorized'=>false,'limitations'=>array_merge($read['limitations'],$d['limitations'],

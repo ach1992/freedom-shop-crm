@@ -208,7 +208,7 @@ function growthApiQuerySchemas(): array {
             'signals'=>growthApiList(growthApiEnum(GROWTH_DECISION_SIGNALS)),'priority'=>growthApiList(growthApiEnum(GROWTH_DECISION_SIGNALS)),
             'terms'=>growthApiObject(['ordinary'=>$terms,'offer'=>$terms],['ordinary','offer']),
             'context'=>growthApiList(growthApiEnum(GROWTH_DECISION_CONTEXT)),'campaign'=>$text,'view'=>growthApiEnum(['ranked','summary'])+['default'=>'ranked']])+
-            ['description'=>'Summary omits ranked rows; exact customer terms return decision.offer_comparison. Terms require customer_id; customer_id or costs require instance; campaign requires campaigns context. Omit unneeded context.'],
+            ['description'=>'Summary omits ranked rows; exact customer terms return decision.offer_comparison. Terms require customer_id; customer_id or costs require instance; campaign requires campaigns context. plan_options requires a ranked exact customer and compares stored plans, subject to a Native quote. Omit unneeded context.'],
         'analytics'=>growthAnalyticsSchema(),
         'catalogue'=>growthApiObject(['plan_id'=>$id,'server_id'=>$id,'category_id'=>$id,'active'=>$bool]+$page),
         ...growthApiCommercialSchemas()
@@ -267,7 +267,7 @@ function growthApiCommands(): array {
             'analytics'=>'instances[instance].analytics (coverage, matched_observations, result_sha256, page.rows)',
             'commercial_quote'=>'quote (native_summary, ordinary_prices, prospective_prices, audience, preflight, economic_comparison, result_sha256, optional page.rows)',
             'audience_preview'=>'scope (observed_members, observed_deliverable, unknown_membership, group_dependencies, protection counts)',
-            'decision_intelligence'=>'instances[instance].decision (population, signal_counts, page or summary, offer_comparison for exact terms)',
+            'decision_intelligence'=>'instances[instance].decision (population, signal_counts, page.rows[].retention or summary, offer_comparison for exact terms), context.plan_options',
             'experiment_review'=>'campaigns (detail: registered binding, outcome; learning: context, assigned, primary, exposure, long_value, limitations); check complete and each campaign',
             'measurements','outcomes','campaign_journey'=>'campaigns (registered binding, status, outcome); check complete and each campaign',
             default=>null
@@ -326,7 +326,14 @@ function growthApiSelectionSchema(): array {
             'arm'=>growthApiEnum(['treatment','control'])],['kind','campaign_id','arm'])];
     foreach (['customers','decision_intelligence'] as $kind) {
         $q=$query[$kind];unset($q['properties']->limit,$q['properties']->offset);
-        $forms[]=growthApiObject(['kind'=>growthApiEnum([$kind]),'query'=>$q],['kind']);
+        if ($kind==='decision_intelligence')
+            $q['properties']->context=growthApiList(growthApiEnum(array_values(array_diff(GROWTH_DECISION_CONTEXT,['plan_options']))));
+        $fields=['kind'=>growthApiEnum([$kind]),'query'=>$q];
+        if ($kind==='decision_intelligence')
+            $fields['split']=growthApiObject(['seed'=>['type'=>'string','minLength'=>1],
+                'arm'=>growthApiEnum(['treatment','control']),'treatment_basis_points'=>growthApiInteger()+['maximum'=>10000]],
+                ['seed','arm','treatment_basis_points'])+['description'=>'Optional deterministic arm over the complete matched population. Verify identical pool and assignment digests across arms. No conflict screen, reservation or contact clearance.'];
+        $forms[]=growthApiObject($fields,['kind']);
     }
     return ['oneOf'=>$forms,'description'=>'Select the complete matching set, not a page. A changed membership invalidates the source-bound handle.'];
 }

@@ -112,6 +112,20 @@ def qualify_ai_workflow(http,request,sql,source_digest,policy_state,policy_befor
     assert selection_preview["scope"]["uid_upper_bound"]["count"]==1
     assert selection_preview["definition"]["definition"]["selection"]==term_selection["selection"]
     print("PASS discovered API-only customer/catalogue/allowance evidence, compact exact offer comparison and typed selection round-trip",flush=True)
+    def select_arm(arm):
+        return call("select",selection=dict(kind="decision_intelligence",query=dict(filters=f),
+            split=dict(seed="fixture",arm=arm,treatment_basis_points=5000)))
+    split={arm:select_arm(arm) for arm in ("treatment","control")}
+    evidence=split["treatment"]["summary"]["evidence"]["split"]
+    assert evidence["assigned"]=={"treatment":2,"control":2} and not evidence["conflict_screened"],evidence
+    for k in ("pool_sha256","assignment_sha256"):
+        assert evidence[k]==split["control"]["summary"]["evidence"]["split"][k]
+    arms={arm:result["selection"] for arm,result in split.items()}
+    assert arms["treatment"]==select_arm("treatment")["selection"]
+    assert arms["treatment"]["membership_sha256"]!=arms["control"]["membership_sha256"]
+    # Use the actual registry preview without committing a reservation.
+    registry("reservation","fixture-decision-arms",arms,commit=False)
+    print("PASS deterministic decision selection arms and reservation preview",flush=True)
     # Real query-membership drift between an authentic approval and execute.
     # Setup changes an ordinary retained sale date, not the selection digest.
     recipe=dict(kind="customers",query=dict(filters=f))
@@ -129,6 +143,9 @@ def qualify_ai_workflow(http,request,sql,source_digest,policy_state,policy_befor
     assert approval
     sql("UPDATE pays SET request_date=%d WHERE hash_id='api-allocation-%d'"%(now-120*86400,uid))
     try:
+        for arm in arms.values():
+            stale=request("audience_preview",instance,method="POST",body={"selection":arm})
+            assert not stale["ok"] and stale["error"]["code"]=="selection_membership_changed",stale
         changed=call("select",selection=recipe)
         assert changed["summary"]["customer_count"]==3
         assert changed["selection"]["membership_sha256"]!=original["selection"]["membership_sha256"]

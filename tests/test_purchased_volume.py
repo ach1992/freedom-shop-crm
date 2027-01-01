@@ -14,6 +14,20 @@ class PurchasedVolumeTests(unittest.TestCase):
     def validate(self,q,selected="alpha"):
         return php("""$v=json_decode(stream_get_contents(STDIN));try{echo growthJson(['ok'=>true,'query'=>growthPurchaseInput($v->q,$v->selected)]);}
         catch(Throwable $e){echo growthJson(['ok'=>false,'error'=>growthError($e,'fixture')]);}""",dict(q=q,selected=selected))
+    def test_personal_cadence_boundaries(self):
+        result=php("""require_once 'src/decision.php';
+            $days=[];
+            foreach ([50,80,30,60,70,40,10,20,40] as $n) growthDecisionOccasion($days,$n*86400);
+            echo growthJson([growthDecisionCadence($days,93*86400-1,false),
+                growthDecisionCadence($days,93*86400,false),growthDecisionCadence($days,100*86400,false),
+                growthDecisionCadence($days,100*86400,true),growthDecisionCadence(['days'=>[1,90000]],100000,false),
+                growthDecisionCadence(['days'=>[1,86401,900001]],1000000,false),growthDecisionCadence([],1000000,false)]);""")
+        self.assertEqual(result[0]["sample_occasions"],7)
+        self.assertEqual(result[0]["expected_purchase_at"],90*86400)
+        self.assertEqual([r["timing_band"] for r in result[:3]],["timing_within_tolerance","timing_overdue","timing_long_overdue"])
+        self.assertEqual([r["cadence"] for r in result[3:]],["history_uncertain","insufficient_history","irregular","no_subscription_history"])
+        self.assertTrue(all(r["expected_purchase_at"] is None for r in result[3:]))
+
     def test_exact_window_and_scope(self):
         end=1796850000;start=end-30*86400
         cost=dict(start=start,end_exclusive=end,entries=dict(provisioning_toman=dict(value=0,kind="actual",evidence_ref="fixture")))

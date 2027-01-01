@@ -76,6 +76,10 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
     $h['last_paid_at']=max($h['last_paid_at']??0,$ts);
     if ($ts>=$cutoff-90*86400) $h['retained_net90_toman']=growthAdd($h['retained_net90_toman']??0,$f['net_toman']);
     if ($sub) {
+        $s['occasions']??=[];
+        $unit=$f['units'][$f['source_kind']==='legacy'?'purchased_duration_seconds':'effective_duration_seconds'];
+        $duration=$f['aggregation_quantity']===1&&$unit['state']==='finite'?$unit['per_unit']:null;
+        growthDecisionOccasion($s['occasions'],$ts,$duration);
         $h['first_subscription_at']=min($h['first_subscription_at']??$ts,$ts);
         $h['last_subscription']=growthDecisionLatestSubscription($h['last_subscription']??null,$f);
     } else $h[$f['route'].'_events']=growthAdd($h[$f['route'].'_events']??0,1);
@@ -83,7 +87,10 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
     foreach (['current','previous'] as $key) {
         $win=$w[$key];
         if ($sub) {
-            if ($ts<$win['start']) $s['prior_subscription'][$key]=max($s['prior_subscription'][$key]??0,$ts);
+            if ($ts<$win['start']) {
+                $s['prior_days'][$key]??=[];
+                growthDecisionOccasion($s['prior_days'][$key],$ts,$duration);
+            }
             if ($ts<$win['end_exclusive']) $s[$key]['last_subscription']=growthDecisionLatestSubscription($s[$key]['last_subscription']??null,$f);
             if (growthPurchaseInside($ts,$win)) $s['observed_subscription'][$key]=true;
         }
@@ -98,7 +105,18 @@ function growthDecisionObserve(array &$states,array $row,array $f,?int $uid,arra
         if ($sub) {
             $period['subscriptions']=growthAdd($period['subscriptions']??0,1);
             $period['subscription_net']=growthAdd($period['subscription_net']??0,$f['net_toman']);
-        } else $period[$f['route']]=growthAdd($period[$f['route']]??0,1);
+        } else {
+            $route=$f['route'];
+            $period[$route]=growthAdd($period[$route]??0,1);
+            if ($key==='current') {
+                // Keep only the latest evidence per route. A tie between
+                // different plans cannot identify an upgrade target.
+                $last=$s['latest_addons'][$route]??null;
+                $pair=[$f['server_id'],$f['plan_id']];
+                if (!$last||$last['at']<$ts) $s['latest_addons'][$route]=['at'=>$ts,'pair'=>$pair];
+                elseif ($last['at']===$ts&&$last['pair']!==$pair) $s['latest_addons'][$route]['pair']=null;
+            }
+        }
         unset($period);
     }
 }
@@ -117,10 +135,11 @@ function growthDecisionObserveUncertainty(array &$states,array $r,?int $ts,array
     $why=$r['reason'].($reason===null?'':'_'.$reason);
     growthDecisionIssue($s,$why,$ts,$sub,$reason===null||$uncertain,$w);
 }
+const GROWTH_DECISION_TIMING_BANDS=['timing_unknown','timing_within_tolerance','timing_overdue','timing_long_overdue'];
 function growthDecisionBacktestInitial(array $windows): array {
     $out=[];
     foreach (['previous','current'] as $key) {
-        $w=$windows[$key];$out[$key]=$w+['prior_recent'=>['accounts'=>0,'observed_next_subscription'=>0],
+        $w=$windows[$key];$out[$key]=$w+array_fill_keys(GROWTH_DECISION_TIMING_BANDS,['accounts'=>0,'observed_next_subscription'=>0])+['prior_recent'=>['accounts'=>0,'observed_next_subscription'=>0],
             'prior_older'=>['accounts'=>0,'observed_next_subscription'=>0],
             'prior_subscription_history_review'=>0,'no_observed_prior_subscription'=>0];
     }
@@ -128,20 +147,24 @@ function growthDecisionBacktestInitial(array $windows): array {
 }
 function growthDecisionBacktestAdd(array &$backtests,array $p,array $s): void {
     foreach ($backtests as $key=>&$w) {
-        $prior=$s['prior_subscription'][$key]??null;
+        $days=$s['prior_days'][$key]??[];
+        $prior=$days['last']??null;
         if (!$p['identity_known']||($s[$key]['subscription_uncertainty']??0)>0||
             ($prior!==null&&($p['registered_at']===null||$p['registered_at']>$prior))) {
             ++$w['prior_subscription_history_review'];continue;
         }
         if ($prior===null) {++$w['no_observed_prior_subscription'];continue;}
         $band=$w['start']-$prior<=$w['end_exclusive']-$w['start']?'prior_recent':'prior_older';
-        ++$w[$band]['accounts'];
-        if ($s['observed_subscription'][$key]??false) ++$w[$band]['observed_next_subscription'];
+        $timing=growthDecisionCadence($days,$w['start'],false);
+        foreach ([$band,$timing['timing_band']] as $group) {
+            ++$w[$group]['accounts'];
+            if ($s['observed_subscription'][$key]??false) ++$w[$group]['observed_next_subscription'];
+        }
     }
     unset($w);
 }
 function growthDecisionBacktestFinish(array $out): array {
-    foreach ($out as &$w) foreach (['prior_recent','prior_older'] as $band) {
+    foreach ($out as &$w) foreach (['prior_recent','prior_older',...GROWTH_DECISION_TIMING_BANDS] as $band) {
         $n=$w[$band]['accounts'];$k=$w[$band]['observed_next_subscription'];
         $w[$band]['observed_return_rate']=$n?$k/$n:null;
         $w[$band]['descriptive_interval_95']=growthExperimentWilson($n,$k);
@@ -216,16 +239,17 @@ function growthDecisionProfileReport(mysqli $db,string $query,array $states,arra
     $totals=['current_accounts'=>0,'locally_valid_accounts'=>0,'known_paid_history_accounts'=>0,'known_native_paid_history_accounts'=>0,'legacy_proxy_paid_history_accounts'=>0,
         'paid_without_valid_local_order_accounts'=>0,'history_review_accounts'=>0,
         'current_observed_net_toman'=>0,'current_observed_paying_accounts'=>0,'current_financial_review_accounts'=>0];
-    $counts=array_fill_keys(GROWTH_DECISION_SIGNALS,0);
+    $counts=array_fill_keys(GROWTH_DECISION_SIGNALS,0);$risks=[];
     $make=function(array $r) use ($states,$w,$options,$policy,$cutoff,$aux) {
         $p=growthCustomerProfile($r,$cutoff);$cid=growthUInt($r['customer_id']);$s=$states[$cid]??[];
         $a=['support'=>isset($aux['by_id']['support'])?($aux['by_id']['support'][$cid]??[]):null,
             'referrals'=>isset($aux['by_id']['referrals'])?($aux['by_id']['referrals'][$cid]??[]):null];
-        return growthDecisionHealth($p,$s,$w,$options,growthCustomerId($r['uid']),$policy,$a);
+        return growthDecisionHealth($p,$s,$w,$options,growthCustomerId($r['uid']),$policy,$cutoff,$a);
     };
-    growthDecisionProfileVisit($db,$query,$id,null,function(array $r) use (&$seen,&$ranked,&$matched,&$selected,&$totals,&$counts,&$back,&$comparison,$states,$options,$make,$cutoff) {
+    growthDecisionProfileVisit($db,$query,$id,null,function(array $r) use (&$seen,&$ranked,&$matched,&$selected,&$totals,&$counts,&$risks,&$back,&$comparison,$states,$options,$make,$cutoff) {
         ++$seen;$h=$make($r);$p=$h['customer'];$cid=growthUInt($r['customer_id']);$review=$h['retained_history_review'];$history=$h['observed_history'];
         ++$totals['current_accounts'];
+        $risk=$h['retention']['risk'];$risks[$risk]=($risks[$risk]??0)+1;
         $totals['locally_valid_accounts']+=(int)($p['valid_local_orders']>0);
         $totals['known_paid_history_accounts']+=(int)($history['positive_events']>0);
         $totals['known_native_paid_history_accounts']+=(int)(($history['by_owner']['current']['positive_events']??0)>0);
@@ -270,7 +294,7 @@ function growthDecisionProfileReport(mysqli $db,string $query,array $states,arra
             'observed_net_per_current_paying_account_toman'=>$paid?$net/$paid:null,
             'exact_current_account_net_toman'=>$totals['current_financial_review_accounts']===0?$net:null,
             'confirmed_churn_rate'=>null,'forecast_ltv_toman'=>null],
-        'signal_counts'=>(object)$counts,'auxiliary_evidence'=>$aux['evidence'],
+        'signal_counts'=>(object)$counts,'retention_counts'=>(object)$risks,'auxiliary_evidence'=>$aux['evidence'],
         'backtest'=>growthDecisionBacktestFinish($back),'matched'=>$matched,
         'page'=>$options['view']==='summary'?null:['limit'=>$options['limit'],'offset'=>$options['offset'],'returned'=>count($page),
             'next_offset'=>$next<$matched?$next:null,'rows'=>$page],

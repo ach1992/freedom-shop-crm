@@ -1,18 +1,30 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/allocation.php';
+
 // The exact set is derived from existing query/registry owners. Return only
 // the source-bound recipe and digest to the model, not thousands of IDs.
 function growthSelectionRead(array $ctx,array $selection): array {
     $kind=$selection['kind']??null;$instance=$ctx['instance'];$i=$ctx['registration'];$ids=[];$unknown=0;$evidence=null;
     $fields=match($kind) {
         'customer_ids'=>['customer_ids'],
-        'customers','decision_intelligence'=>['query'],
+        'customers'=>['query'],
+        'decision_intelligence'=>['query','split'],
         'reservation'=>['campaign_id','arm'],
         default=>throw new RuntimeException('selection_invalid_kind')
     };
     if (array_diff(array_keys($selection),['kind',...$fields]))
         throw new RuntimeException('selection_invalid_field');
+    $split=null;
+    if (array_key_exists('split',$selection)) {
+        $v=$selection['split'];
+        if (!is_array($v)||array_diff(array_keys($v),['seed','arm','treatment_basis_points'])||
+            !is_string($v['seed']??null)||$v['seed']===''||!in_array($v['arm']??null,['treatment','control'],true)||
+            !is_int($v['treatment_basis_points']??null)||$v['treatment_basis_points']<0||$v['treatment_basis_points']>10000)
+            throw new RuntimeException('selection_invalid_split');
+        $split=['seed'=>$v['seed'],'treatment_basis_points'=>$v['treatment_basis_points'],'arm'=>$v['arm']];
+    }
     if ($kind==='customer_ids') {
         $ids=array_keys(growthPlanningIds($selection['customer_ids']??null));
         $recipe=['kind'=>$kind,'customer_ids'=>$ids];
@@ -73,6 +85,19 @@ function growthSelectionRead(array $ctx,array $selection): array {
     $ids=array_keys(growthPlanningIds($ids));sort($ids,SORT_NUMERIC);
     if ($kind==='customer_ids') $recipe['customer_ids']=$ids;
     $digest=hash('sha256',growthJson([$instance,$ctx['source_id'],$ids,$unknown]));
+    if ($split!==null) {
+        // One stratum over the exact reviewed population. Selection is
+        // advisory and does not imply planning clearance or a reservation.
+        $pool=$digest;
+        $assignment=growthAllocationSplit(array_fill_keys($ids,'decision'),$ctx['source_id'],$split['seed'],$split['treatment_basis_points']);
+        $recipe['split']=$split;
+        $ids=$assignment['arms'][$split['arm']];
+        $evidence['split']=['arm'=>$split['arm'],'pool_sha256'=>$pool,
+            'assigned'=>array_map('count',$assignment['arms']),'comparison_available'=>$assignment['comparison_available'],
+            'assignment_sha256'=>hash('sha256',growthJson($assignment['arms'])),'conflict_screened'=>false];
+        // Invalidate both handles even if only the other arm changed.
+        $digest=hash('sha256',growthJson([$pool,$split,$ids]));
+    }
     return ['ids'=>$ids,'handle'=>['instance'=>$instance,'source_id'=>$ctx['source_id'],'selection'=>$recipe,
         'membership_sha256'=>$digest],
         'summary'=>['customer_count'=>count($ids),'unknown_identity_count'=>$unknown,'evidence'=>$evidence,

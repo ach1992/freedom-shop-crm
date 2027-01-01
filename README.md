@@ -4,7 +4,7 @@ A PHP and MariaDB companion for the latest Stable [Freedom Shop](https://github.
 
 ## Current capabilities
 
-- Lifecycle snapshots, audience and customer analysis, commercial facts, analytical datasets, and decision intelligence.
+- Lifecycle snapshots, audience and customer analysis, commercial facts, analytical datasets, and decision intelligence with [retention review](docs/INSTALL.md#retention-review).
 - Planning, economic scenarios, protected allocations, campaign measurement, journeys, and longitudinal value.
 - [Trial offers](docs/INSTALL.md#trial-offers), round-specific reminders, acknowledged group delivery filters and observed conversions alongside experiment outcomes.
 - Source-aware Native campaign, condition and service reward authoring, commercial quote exposure and retained reward evidence; explicit reward cost assumptions remain separate from actual credits.
