@@ -85,6 +85,7 @@ subprofile AS (
 )
 SELECT u.id customer_id,u.userid uid,c.cohort,c.registered,c.positive_events,c.buys,c.renews,c.volumes,c.times,
  c.spend,c.spend90,c.last_paid,c.last_buy,c.last_auto,c.unknown_event_dates,c.unknown_sales,c.unresolved,
+ c.paid_orders,c.proxy_orders,c.trial_orders,c.unknown_orders,c.paid_expiring7,c.paid_expiring7_auto,
  c.wallet,c.valid_orders,c.any_future_order,c.stored_expired,c.last_expiry,c.expiring7,c.expiring7_auto,c.auto_on,
  c.latest_projected,c.unknown_duration,c.enabled,c.blocked,c.banned,c.admin,c.agent,c.trial_marker,c.trial_delivered,c.trial_offer_delivered,c.abandoned30,
  CASE WHEN u.marketing_consent=1 THEN 'explicit_on' WHEN u.marketing_reenabled_by IS NOT NULL THEN 'staff_restored'
@@ -114,13 +115,15 @@ LEFT JOIN server_info si ON si.id=e.server_id
 WHERE e.route<>'other' AND (e.ts IS NULL OR e.ts<=$now)
 ORDER BY e.ts DESC,e.source_kind,e.event_id DESC
 SQL;
+    $coverage=growthOrderCoverageSql($sources,$now,' JOIN selected cs ON cs.uid=ob.userid',true);
     $orders=$selected.<<<SQL
+, order_coverage AS ($coverage)
 
-SELECT o.id order_id,o.server_id,o.fileid plan_id,o.expire_date,o.status local_status,CASE WHEN BINARY o.autoRenew IN ('on','off') THEN o.autoRenew ELSE 'other' END auto_renew,o.amount stored_amount_toman,
+SELECT o.id order_id,oc.coverage_type,o.server_id,o.fileid plan_id,o.expire_date,o.status local_status,CASE WHEN BINARY o.autoRenew IN ('on','off') THEN o.autoRenew ELSE 'other' END auto_renew,o.amount stored_amount_toman,
  IF(o.status=1 AND (o.expire_date=0 OR o.expire_date>$now),1,0) locally_valid,
  CASE WHEN o.date REGEXP '^[1-9][0-9]{0,18}$' AND CAST(o.date AS UNSIGNED)<=$now THEN CAST(o.date AS UNSIGNED) ELSE NULL END stored_created_epoch,
  si.title current_server_title,sp.title current_plan_title,sp.volume_bytes current_catalogue_volume_bytes,sp.duration_seconds current_catalogue_duration_seconds
-FROM orders_list o JOIN selected s ON s.uid=o.userid
+FROM orders_list o JOIN order_coverage oc ON oc.id=o.id
 LEFT JOIN server_plans sp ON sp.id=o.fileid AND sp.server_id=o.server_id LEFT JOIN server_info si ON si.id=o.server_id
 ORDER BY o.id DESC
 SQL;

@@ -47,9 +47,9 @@ function growthOpportunityAdd(array &$signals,array $r,int $id,string $recency,s
     if (in_array($c,['current_paid_history','current_no_paid_history'],true)) {
         if ($r['expiring7']>$r['expiring7_auto']) $keys[]='C1_current_expiring7_no_auto';
         if ($r['expiring7_auto']>0) $keys[]='C1_current_expiring7_auto';
-        if (in_array($behavior,['long_loyal','clustered_repeat','other_repeat'],true)) $keys[]='C2_current_repeat_subscription';
-        if ($c==='current_paid_history'&&$r['volumes90']>0) $keys[]='D1_current_paid_volume90';
-        if ($c==='current_paid_history'&&$r['times90']>0) $keys[]='D1_current_paid_time90';
+        if ($r['paid_orders']>0&&in_array($behavior,['long_loyal','clustered_repeat','other_repeat'],true)) $keys[]='C2_current_repeat_subscription';
+        if ($c==='current_paid_history'&&$r['paid_orders']>0&&$r['volumes90']>0) $keys[]='D1_current_paid_volume90';
+        if ($c==='current_paid_history'&&$r['paid_orders']>0&&$r['times90']>0) $keys[]='D1_current_paid_time90';
         if ($r['wallet_positive']) $keys[]='D2_current_wallet_positive';
     }
     if ($r['signup30']) {

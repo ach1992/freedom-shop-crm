@@ -170,9 +170,9 @@ function growthOwnerOverviewSales(array $rows,?string $selected): string {
     return $html.'<p class="chart-note muted">Retained dated positive service evidence after recorded refunds; not complete accounting revenue, external cash or profit. Source windows may end at different cutoffs. See Instance health for the actual cutoffs.</p></section>';
 }
 function growthOwnerOverviewSegmentLabels(): array {
-    return ['repeat_lapsed_38_91_proxy'=>'Lapsed repeat (38–91 day proxy)','expiring_7'=>'Expiring within 7 days',
+    return ['repeat_lapsed_38_91_proxy'=>'Lapsed repeat (38–91 day proxy)','expiring_7'=>'Any order expiring in 7 days with paid history',
         'abandoned_first_buy_30'=>'Abandoned first buy (30 days)','older_paid_lapsed_over91'=>'Older paid lapsed (over 91 days)',
-        'new_never_paid_3_30'=>'Never paid, registered 3–30 days ago','active_paid'=>'Active paid',
+        'new_never_paid_3_30'=>'Never paid, registered 3–30 days ago','active_paid'=>'Active order with paid history',
         'active_volume_buyers_90'=>'Active volume buyers (90 days)','active_time_buyers_90'=>'Active time buyers (90 days)',
         'verified_trial_no_purchase'=>'Verified trial, no purchase'];
 }

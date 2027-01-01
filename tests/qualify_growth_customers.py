@@ -42,10 +42,10 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         return n
     def order(uid,plan,expiry,server=2):
         sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({uid},'{PRIVATE}',{plan},{server},'{PRIVATE}',{expiry},'{PRIVATE}',100,1,'{now}'{ov})",db)
-    def operation(uid,owner,op,age,price,plan=8,volume=30,days=91,refund=0,valid=True,stage="completed",kind="BUY",source="checkout",quantity=1,cancelled=0,policy=None,subject=None):
+    def operation(uid,owner,op,age,price,plan=8,volume=30,days=91,refund=0,valid=True,stage="completed",kind="BUY",source="checkout",quantity=1,cancelled=0,policy=None,subject=None,order_id=1):
         # Use the real pure native quote builder, not a shortened JSON shape.
         # The target is synthetic but structurally follows the native adapter.
-        request=dict(kind=kind,variant="standard" if kind=="BUY" else "managed",plan_id=plan,price=price,quantity=quantity,server_id=2,order_id=0 if kind=="BUY" else 1,days=days,volume=volume,remark=PRIVATE)
+        request=dict(kind=kind,variant="standard" if kind=="BUY" else "managed",plan_id=plan,price=price,quantity=quantity,server_id=2,order_id=0 if kind=="BUY" else order_id,days=days,volume=volume,remark=PRIVATE)
         if policy is not None:request["policy"]=policy
         target=dict(provider="pasarguard",endpoint=hashlib.sha256(b"synthetic-endpoint").hexdigest(),physical="pg:"+PRIVATE,panel_id=2)
         if kind=="BUY":target["groups"]=[1]
@@ -374,10 +374,47 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
     qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,native,work,db,peer,empty,now,source_dump,api=api,scale=scale)
     # Run after aggregate and scale oracles so additional trial evidence cannot
     # change their independent customer populations or historical totals.
-    qualify_trial_customers(invoke, sql, user, peer)
+    qualify_trial_customers(invoke, sql, user, peer, now)
+    # A linked Native bulk purchase may allocate zero to an individual
+    # order. A renewal can also replace a trial without rewriting amount.
+    uid=876589001
+    owner=user(uid,400)
+    operation(uid,owner,98701,20,1,plan=7,quantity=2)
+    sql(f"""INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,operation_id,
+            effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,
+            requested_expire,requested_bytes,request_sha256,state,order_id)
+            VALUES(98701,'service_operation','98701',{uid},2,LPAD('98701',32,'0'),'create',2,'fixture',
+            REPEAT('b',64),7,'fixture98701',{now+86400},100,REPEAT('c',64),'local_recorded',98701);
+            INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,provider_effect_id)
+            VALUES(98701,{uid},'',7,2,'fixture98701',{now+86400},'',0,1,'0',98701)""",db)
+    def check(kind,paid):
+        result=detail(uid,"orders")
+        assert result["page"]["rows"][0]["coverage_type"]==kind,result
+        assert result["customer"]["valid_paid_orders"]==paid,result
+    check("paid_purchase",1)
+    sql("UPDATE service_effects SET actor_userid=1 WHERE id=98701",db)
+    check("unknown",0)
+    sql(f"""UPDATE service_effects SET source_kind='free_trial',source_ref='trial:{uid}',ordinal=1,
+           actor_userid={uid} WHERE id=98701;
+           INSERT INTO payment_delivery_intents(ordinal,effect_id,order_id,user_id,source_digest,
+           sealed_payload,payload_sha256,state,part_count)
+           VALUES(1,98701,98701,{uid},REPEAT('e',64),'fixture',REPEAT('c',64),'acknowledged',1)""",db)
+    check("public_trial",0)
+    operation(uid,owner,98702,10,100,kind="RENEW",order_id=98702)
+    check("public_trial",0)
+    operation(uid,owner,98703,8,100,kind="RENEW",order_id=98701)
+    check("paid_renewal",1)
+    operation(uid,owner,98704,7,100,kind="RENEW",order_id=98701,valid=False)
+    check("unknown",0)
+    operation(uid,owner,98705,5,100,kind="RENEW",source="automatic_renewal",order_id=98701)
+    check("paid_renewal",1)
+    operation(uid,owner,98706,3,100,kind="RENEW",order_id=98701,refund=100)
+    check("unknown",0)
+    print("PASS exact Native order, zero allocation, owner mismatch, checkout/auto renewal and net proof",flush=True)
 
 
-def qualify_trial_customers(invoke, sql, user, peer):
+
+def qualify_trial_customers(invoke, sql, user, peer, now):
     """Distinguish public receipts from group claims on the same source."""
     public, group, pending, replaced = range(876581001, 876581005)
     sql("""INSERT INTO trial_offers(id,name,group_id,plan_id,server_id,volume_bytes,
@@ -398,9 +435,9 @@ def qualify_trial_customers(invoke, sql, user, peer):
                 reserved_count,effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,
                 remote_username,requested_expire,requested_bytes,request_sha256,state,provider_state)
                 VALUES({key},'{kind}','{ref}',{uid},1,LPAD('{key}',32,'0'),1,'create',2,'fixture',
-                REPEAT('b',64),7,'fixture{key}',1900000000,100,REPEAT('c',64),'local_recorded','linked');
+                REPEAT('b',64),7,'fixture{key}',{now+86400},100,REPEAT('c',64),'local_recorded','linked');
                 INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,provider_effect_id)
-                VALUES({key},{uid},'',7,2,'fixture{key}',1900000000,'',0,1,'0',{key});
+                VALUES({key},{uid},'',7,2,'fixture{key}',{now+86400},'',0,1,'0',{key});
                 UPDATE service_effects SET order_id={key} WHERE id={key};
                 INSERT INTO payment_delivery_intents(ordinal,effect_id,order_id,user_id,source_digest,
                 sealed_payload,payload_sha256,state,part_count)
@@ -410,6 +447,14 @@ def qualify_trial_customers(invoke, sql, user, peer):
     for uid in (public, group, pending, replaced):
         row = invoke("customer", "peer", dict(customer_id=uid, section="profile"))["customer"]
         assert all(row[flag] is (uid in ids) for flag, ids in expected.items()), row
+        trial = uid in (public, group)
+        assert (row["valid_local_orders"], row["valid_trial_orders"], row["valid_paid_orders"],
+                row["valid_unknown_orders"]) == (1, int(trial), 0, int(not trial)), row
+        record = invoke("customer", "peer", dict(customer_id=uid, section="orders"))["page"]["rows"][0]
+        assert record["coverage_type"] == {public:"public_trial",group:"group_trial"}.get(uid,"unknown")
+        d = invoke("decision_intelligence", "peer", dict(customer_id=uid, days=30))["decision"]
+        assert d["retention_counts"] == {("active_trial" if trial else "review_evidence"):1}, d
+        assert d["signal_counts"]["renewal_review"] == 0
     for flag, ids in expected.items():
         found = invoke("customers", "peer", dict(filters={flag: True}))
         assert found["matched"] == len(ids) and {r["customer_id"] for r in found["page"]["rows"]} == ids, found

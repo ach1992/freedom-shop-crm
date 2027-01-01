@@ -99,6 +99,63 @@ if ($mode==='intelligence') {
  exit;
 }
 
+// One row per local order. A historical purchase, account-level trial
+// marker or today's catalogue price cannot identify this subscription.
+// Use the same Native completion and net-ledger contract as service history.
+function growthOrderCoverageSql(array $sources,int $now,string $scope,bool $details): string {
+    $sale=static function(string $source,string $match) use ($sources,$now): string {
+        $s=$sources[$source];
+        return "EXISTS (SELECT 1 FROM ".$s['from']." WHERE $match AND ".$s['owner']."=ob.userid
+            AND (".$s['predicate'].") AND (".$s['amount'].")>0
+            AND (".$s['date'].") BETWEEN 1 AND $now)";
+    };
+    $buy=$sale('checkout',"o.id=CAST(x.source_ref AS UNSIGNED) AND CAST(o.id AS CHAR)=x.source_ref
+        AND o.user_row_id=cu.id AND o.kind='BUY' AND x.ordinal BETWEEN 1 AND CAST(o.reserved_count AS SIGNED)-o.cancelled_count");
+    $legacy=$sale('historical',"p.id=x.pay_row_id AND p.type='BUY_SUB' AND p.plan_id=x.plan_id
+        AND p.server_id=x.target_server_id AND x.ordinal BETWEEN 1 AND GREATEST(p.agent_count,1)");
+    $renew="o.id=rn.id AND o.user_row_id=cu.id AND o.subject_order_id=ob.id AND o.kind='RENEW'";
+    $manual=$sale('checkout',$renew);$auto=$sale('automatic',$renew);
+    $historical=$sale('historical',"p.id=lr.id AND p.type='RENEW_ACCOUNT'");
+    // Only customer reports have trial_claims access. Other readers need
+    // the same paid boundary, never an extra grant for trial attribution.
+    $trial=$details?<<<SQL
+ WHEN x.actor_userid=ob.userid AND x.pay_row_id IS NULL
+ AND EXISTS (SELECT 1 FROM payment_delivery_intents di WHERE di.effect_id=x.id AND di.order_id=ob.id
+     AND di.user_id=ob.userid AND di.service_operation_id IS NULL AND di.state='acknowledged')
+ THEN CASE WHEN x.source_kind='free_trial' THEN 'public_trial'
+      WHEN x.source_kind='free_trial_offer' AND x.ordinal=1 AND x.provider_state='linked'
+      AND EXISTS (SELECT 1 FROM trial_claims tc WHERE tc.userid=ob.userid AND tc.user_row_id=cu.id
+         AND tc.dispatch_failed=0 AND x.source_ref=CONCAT('trial_offer:',tc.userid,':',tc.id))
+      THEN 'group_trial' ELSE 'unknown' END
+SQL:'';
+    // Renewal changes the term on the original order without necessarily
+    // replacing its creation effect or allocation. Never fall through from
+    // a zero/refunded/unproven renewal to an older paid term.
+    return <<<SQL
+ SELECT ob.id,ob.userid,ob.status,ob.expire_date,ob.autoRenew,
+ CASE
+ WHEN rn.id IS NOT NULL THEN IF($manual OR $auto,'paid_renewal','unknown')
+ WHEN lr.id IS NOT NULL THEN IF($historical,'legacy_paid_renewal','unknown')
+ WHEN ob.provider_effect_id IS NULL THEN IF(ob.amount>0 AND
+   NOT EXISTS (SELECT 1 FROM service_effects rev WHERE rev.order_id=ob.id),'legacy_amount_proxy','unknown')
+ WHEN x.id IS NULL THEN 'unknown'
+ WHEN x.source_kind='service_operation' AND x.actor_userid=ob.userid AND x.pay_row_id IS NULL AND $buy THEN 'paid_purchase'
+ WHEN x.source_kind IS NULL AND x.actor_userid IS NULL AND x.source_ref IS NULL AND $legacy THEN 'legacy_paid_purchase'
+ $trial
+ ELSE 'unknown' END coverage_type
+ FROM orders_list ob$scope JOIN users cu ON cu.userid=ob.userid
+ LEFT JOIN service_effects x ON x.id=ob.provider_effect_id AND x.order_id=ob.id
+   AND x.effect_kind='create' AND x.state='local_recorded'
+ LEFT JOIN service_operations rn ON rn.id=(SELECT ro.id FROM service_operations ro
+   WHERE ro.subject_order_id=ob.id AND ro.kind='RENEW' AND ro.stage='completed'
+   ORDER BY COALESCE(ro.successful_at_us,UNIX_TIMESTAMP(ro.created_at)*1000000) DESC,ro.id DESC LIMIT 1)
+ LEFT JOIN pays lr ON lr.id=(SELECT lp.id FROM pays lp WHERE lp.order_id=ob.id
+   AND lp.checkout_operation_id IS NULL AND lp.type='RENEW_ACCOUNT'
+   AND lp.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
+   ORDER BY lp.request_date DESC,lp.id DESC LIMIT 1)
+SQL;
+}
+
 $uncertainCte=$structured?"uncertain_sales AS (".implode("\nUNION ALL\n",$uncertain)."),\nuncertain_by_user AS (SELECT uid,COUNT(*) unknown_sales FROM uncertain_sales GROUP BY uid),\n":"";
 $uncertainField=$structured?", COALESCE(us.unknown_sales,0) unknown_sales":"";
 $uncertainJoin=$structured?" LEFT JOIN uncertain_by_user us ON us.uid=u.userid":"";
@@ -114,7 +171,8 @@ SQL;
 // aggregates before materialization; an explorer still evaluates all accounts.
 $customerScope=$customerScoped?'customer_scope AS (SELECT id,userid uid FROM users WHERE id=?),': '';
 $customerJoin=static fn(string $owner)=>$customerScoped?' JOIN customer_scope cv ON cv.uid='.$owner:'';
-$ordersJoin=$customerJoin('orders_list.userid');$paysJoin=$customerJoin('p.user_id');
+$coverage=growthOrderCoverageSql($sources,$now,$customerJoin('ob.userid'),$customerMode);
+$paysJoin=$customerJoin('p.user_id');
 $operationsJoin=$customerJoin('service_operations.userid');$usersJoin=$customerScoped?' JOIN customer_scope cv ON cv.id=u.id':'';
 $prefix=<<<SQL
 WITH
@@ -140,14 +198,26 @@ events AS ($events),
  SUM(IF(route IN ('volume','time') AND ts >=$now-60*86400 AND ts<$now-30*86400,amount,0)) addon_sales_prev30
  FROM events WHERE route<>'other' AND (ts IS NULL OR ts<=$now) GROUP BY uid
 ),
+order_coverage AS ($coverage),
+order_flags AS (
+ SELECT *,status=1 AND (expire_date=0 OR expire_date>$now) valid_now,
+ coverage_type IN ('paid_purchase','legacy_paid_purchase','paid_renewal','legacy_paid_renewal','legacy_amount_proxy') commercial
+ FROM order_coverage
+),
 o AS (
- SELECT userid uid,SUM(status=1 AND (expire_date=0 OR expire_date>$now)) valid_orders,
+ SELECT userid uid,SUM(valid_now) valid_orders,
+ SUM(valid_now AND commercial) paid_orders,
+ SUM(valid_now AND coverage_type='legacy_amount_proxy') proxy_orders,
+ SUM(valid_now AND coverage_type IN ('public_trial','group_trial')) trial_orders,
+ SUM(valid_now AND coverage_type='unknown') unknown_orders,
+ SUM(commercial AND status=1 AND expire_date>$now AND expire_date<=$now+7*86400) paid_expiring7,
+ SUM(commercial AND status=1 AND expire_date>$now AND expire_date<=$now+7*86400 AND autoRenew='on') paid_expiring7_auto,
  SUM(expire_date=0 OR expire_date>$now) any_future_order,
  SUM(status=1 AND expire_date>$now AND expire_date<=$now+7*86400) expiring7,
  SUM(status=1 AND expire_date>$now AND expire_date<=$now+7*86400 AND autoRenew='on') expiring7_auto,
  SUM(status=1 AND (expire_date=0 OR expire_date>$now) AND autoRenew='on') auto_on,
  SUM(expire_date>0 AND expire_date<=$now) stored_expired,
- MAX(expire_date) last_expiry FROM orders_list$ordersJoin GROUP BY userid
+ MAX(expire_date) last_expiry FROM order_flags GROUP BY userid
 ),
 horizon AS (
  SELECT a.uid,MAX(a.ts+COALESCE(sp.duration_seconds,0)) latest_projected,
@@ -184,6 +254,8 @@ f AS (
  COALESCE(e.buy_sales30,0) buy_sales30,COALESCE(e.renew_sales30,0) renew_sales30,COALESCE(e.addon_sales30,0) addon_sales30,
  COALESCE(e.buy_sales_prev30,0) buy_sales_prev30,COALESCE(e.renew_sales_prev30,0) renew_sales_prev30,COALESCE(e.addon_sales_prev30,0) addon_sales_prev30,
  COALESCE(o.valid_orders,0) valid_orders,COALESCE(o.any_future_order,0) any_future_order,COALESCE(o.expiring7,0) expiring7,COALESCE(o.expiring7_auto,0) expiring7_auto,COALESCE(o.auto_on,0) auto_on,
+ COALESCE(o.paid_orders,0) paid_orders,COALESCE(o.proxy_orders,0) proxy_orders,COALESCE(o.trial_orders,0) trial_orders,
+ COALESCE(o.unknown_orders,0) unknown_orders,COALESCE(o.paid_expiring7,0) paid_expiring7,COALESCE(o.paid_expiring7_auto,0) paid_expiring7_auto,
  COALESCE(o.stored_expired,0) stored_expired,COALESCE(o.last_expiry,0) last_expiry,
  COALESCE(p.last_failed_buy,0) last_failed_buy,
  COALESCE(p.open_drafts,0)+COALESCE(pending.n,0)+COALESCE(ops.nonterminal,0) unresolved,
@@ -225,14 +297,14 @@ if (in_array($mode,['planning','opportunities'],true)) {
 }
 if (!$structured) echo $session."\n".$prefix."\n";
  $age=$structured?"{$registrationAge} AS age,":"";
- $extra=$structured?", SUM(wallet>0) AS wallet_positive, SUM(expiring7_auto>0) AS expiring7_auto, SUM(unresolved>0) AS unresolved_accounts, SUM(unknown_event_dates>0) AS unknown_event_date_accounts, SUM(registered=0) AS unknown_registration_accounts, SUM(unknown_sales) AS unknown_native_sale_events, SUM(unknown_sales>0) AS unknown_native_sale_accounts":"";
+ $extra=$structured?", SUM(wallet>0) AS wallet_positive, SUM(paid_expiring7_auto>0) AS expiring7_auto, SUM(unresolved>0) AS unresolved_accounts, SUM(unknown_event_dates>0) AS unknown_event_date_accounts, SUM(registered=0) AS unknown_registration_accounts, SUM(unknown_sales) AS unknown_native_sale_events, SUM(unknown_sales>0) AS unknown_native_sale_accounts":"";
  $groupBy=$structured?'cohort,age':'cohort';
  $select=<<<SQL
 SELECT cohort,{$age}COUNT(*) AS users,SUM(spend) AS history_spend_toman,SUM(spend90) AS spend90_toman,
  SUM(positive_events>0) paid_history,SUM(positive_events>0 AND valid_orders=0) paid_no_valid,
- SUM(cohort='current_paid_history' AND expiring7>expiring7_auto) expiring7_no_auto,
- SUM(cohort='current_paid_history' AND volumes90>0) current_volume90,
- SUM(cohort='current_paid_history' AND times90>0) current_time90,
+ SUM(cohort='current_paid_history' AND paid_expiring7>paid_expiring7_auto) expiring7_no_auto,
+ SUM(cohort='current_paid_history' AND paid_orders>0 AND volumes90>0) current_volume90,
+ SUM(cohort='current_paid_history' AND paid_orders>0 AND times90>0) current_time90,
  SUM(cohort='current_paid_history' AND wallet>0) current_wallet_positive,
  SUM(cohort='never_paid_abandoned30' AND registered>=$now-30*86400) abandoned_new_signup,
  SUM(positive_events>0 AND valid_orders=0 AND blocked=1) blocked_paid_no_valid,
