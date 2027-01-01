@@ -9,8 +9,8 @@ require_once __DIR__.'/purchased_volume.php';
 const GROWTH_DECISION_SIGNALS=['evidence_review','payment_service_review','renewal_review',
     'support_review','referral_reward_review','purchased_allowance_evidence_review','abandoned_first_buy_review','winback_review','purchased_allowance_expansion_review',
     'volume_addon_review','time_addon_review','retained_value_decline_review','first_buy_review',
-    'loyalty_review','no_specific_action'];
-const GROWTH_DECISION_CONTEXT=['acquisition','economics','campaigns'];
+    'loyalty_review','retention_at_risk','retention_overdue','retention_long_overdue','regular_repeat_review','no_specific_action'];
+const GROWTH_DECISION_CONTEXT=['acquisition','economics','campaigns','plan_options'];
 
 function growthDecisionTerms(mixed $raw): array {
     growthEconomicShape($raw,['payable_toman','duration_days','volume_state','purchased_volume_bytes','evidence_ref','observed_at','economics','observation_days','plan_id','server_id']);
@@ -64,6 +64,8 @@ function growthDecisionInput(mixed $raw,?string $selected): array {
     if ($campaign!==null&&!in_array('campaigns',$context,true)) throw new RuntimeException('decision_campaign_requires_context');
     $view=$raw->view??'ranked';
     if (!in_array($view,['ranked','summary'],true)) throw new RuntimeException('decision_invalid_view');
+    if (in_array('plan_options',$context,true)&&($p['customer_id']===null||$view!=='ranked'))
+        throw new RuntimeException('decision_plan_requires_ranked_customer');
     $terms=null;
     if (property_exists($raw,'terms')) {
         if ($p['customer_id']===null) throw new RuntimeException('decision_terms_require_customer');
@@ -128,7 +130,110 @@ function growthDecisionMatches(array $h,array $filters,int $cutoff): bool {
 function growthDecisionCompareExact(int|string $a,int|string $b): int {
     $a=(string)$a;$b=(string)$b;return strlen($a)<=>strlen($b)?:strcmp($a,$b);
 }
-function growthDecisionHealth(array $p,array $s,array $windows,array $options,?int $uid,array $policy,array $aux=[]): array {
+// Use a bounded, order-independent sample. Several checkouts on one UTC
+// date are a single buying occasion. Keep the most recent timestamp.
+function growthDecisionOccasion(array &$days,int $ts): void {
+    $day=intdiv($ts,86400);
+    $days[$day]=max($ts,$days[$day]??0);
+    if (count($days)>7) unset($days[min(array_keys($days))]);
+}
+
+function growthDecisionMedian(array $values): int {
+    sort($values,SORT_NUMERIC);
+    $mid=intdiv(count($values),2);
+    return count($values)%2?$values[$mid]:intdiv($values[$mid-1]+$values[$mid],2);
+}
+
+function growthDecisionCadence(array $days,int $cutoff,bool $review): array {
+    $times=array_values($days);
+    sort($times,SORT_NUMERIC);
+    $gaps=[];
+    for ($i=1;$i<count($times);++$i) $gaps[]=$times[$i]-$times[$i-1];
+    $typical=$deviation=$expected=$late=$threshold=null;
+    $status=match(true) {
+        $review=>'history_uncertain',
+        !$times=>'no_subscription_history',
+        count($gaps)<2=>'insufficient_history',
+        default=>'regular'
+    };
+    if ($status==='regular') {
+        $typical=growthDecisionMedian($gaps);
+        $deviation=growthDecisionMedian(array_map(static fn($gap)=>abs($gap-$typical),$gaps));
+        if ($typical<86400||2*$deviation>$typical) $status='irregular';
+        else {
+            $expected=end($times)+$typical;
+            $late=max(0,$cutoff-$expected);
+            // Allow for normal variation and whole-day reporting noise.
+            $threshold=max(86400,(int)ceil($typical*0.30),2*$deviation);
+        }
+    }
+    $delayed=$late!==null&&$late>=$threshold;
+    return ['cadence'=>$status,'sample_occasions'=>count($times),'median_gap_seconds'=>$typical,
+        'median_absolute_deviation_seconds'=>$deviation,'expected_purchase_at'=>$expected,
+        'delay_days'=>$late===null?null:intdiv($late,86400),'tolerance_seconds'=>$threshold,
+        'timing_band'=>$expected===null?'timing_unknown':($delayed?($late>=$typical?'timing_long_overdue':'timing_overdue'):'timing_within_tolerance')];
+}
+
+// Current account evidence only. No inference about usage, delivery,
+// entitlement or causality. This must never gate checkout or send a message.
+function growthDecisionRetention(array $p,array $s,array $history,int $cutoff,bool $review,
+    bool $comparable,array $current,array $previous,?bool $reserved,?bool $test): array {
+    $timing=growthDecisionCadence($s['occasions']??[],$cutoff,$review||$p['registered_at']===null);
+    $status=$timing['cadence'];
+    $delayed=in_array($timing['timing_band'],['timing_overdue','timing_long_overdue'],true);
+    $last=$history['last_subscription'];
+    $active=$p['valid_local_orders']>0;
+    $expiring=$active&&$p['expiring7_orders']===$p['valid_local_orders'];
+    $auto=$p['expiring7_auto_orders']>0;
+    $prior=$previous['retained_positive_service_net_toman'];
+    $delta=$comparable?$current['retained_positive_service_net_toman']-$prior:null;
+    $declining=$delta!==null&&$delta<0;
+    $risk=match(true) {
+        $status==='history_uncertain'||$p['unresolved_markers']>0=>'review_evidence',
+        !$timing['sample_occasions']=>'unassessed',
+        $active&&!$expiring=>'covered',
+        $auto=>'check_auto_renewal',
+        $expiring&&($declining||$delayed)=>'at_risk',
+        $expiring=>'renewal_due',
+        $timing['timing_band']==='timing_long_overdue'=>'long_overdue',
+        $delayed=>'overdue',
+        $timing['expected_purchase_at']===null=>'unassessed',
+        default=>'within_tolerance'
+    };
+    $reasons=[$status,$active?($expiring?'all_orders_expire_within_week':'active_coverage'):'no_valid_local_order'];
+    if ($auto) $reasons[]='automatic_renewal_enabled';
+    if ($delayed) $reasons[]='personal_interval_exceeded';
+    if ($declining) $reasons[]='comparable_net_decline';
+    if ($p['unresolved_markers']>0) $reasons[]='unresolved_operation';
+    $blocked=$p['blocked']||$p['banned']||!$p['marketing_enabled']||$p['staff']||$reserved===true||$test===true;
+    $action=match(true) {
+        $risk==='review_evidence'=>'resolve_evidence_first',
+        $blocked=>'no_outreach',
+        $risk==='check_auto_renewal'=>'verify_automatic_renewal',
+        in_array($risk,['renewal_due','at_risk'],true)=>'review_renewal_reminder',
+        $risk==='long_overdue'=>'review_winback_offer',
+        $risk==='overdue'=>'review_return_reminder',
+        default=>'monitor'
+    };
+    $plan=match(true) {
+        !$last||$risk==='review_evidence'||!$current['financial_coverage_complete']=>null,
+        $current['volume_addon_events']>0&&$current['time_addon_events']>0=>'compare_duration_and_allowance',
+        $current['volume_addon_events']>0=>'compare_more_volume',
+        $current['time_addon_events']>0=>'compare_longer_term',
+        $declining=>'compare_lower_cost',
+        default=>'compare_last_plan'
+    };
+    return $timing+['risk'=>$risk,'reasons'=>$reasons,'action'=>$action,'contact_authorized'=>false,
+        'net_change_toman'=>$delta,'net_change_percent'=>$delta!==null&&$prior>0?round(100*$delta/$prior,2):null,
+        'legacy_proxy'=>($history['by_owner']['legacy_uid_only']['subscription_events']??0)>0,
+        'loyalty'=>match(true) {
+            $risk==='review_evidence'=>'unknown',!$timing['sample_occasions']=>'no_observed_subscription',
+            $timing['sample_occasions']===1=>'one_occasion',$status==='regular'=>'regular_repeat',default=>'repeat'
+        },
+        'plan_review'=>$plan,'last_plan_id'=>$last['plan_id']??null,'last_server_id'=>$last['server_id']??null];
+}
+
+function growthDecisionHealth(array $p,array $s,array $windows,array $options,?int $uid,array $policy,int $cutoff,array $aux=[]): array {
     $review=growthDecisionHistoryReview($p,$s);
     $history=growthDecisionHistory($s);
     $current=growthDecisionWindow($s['current']??[],$windows['current'],$p['identity_known']);
@@ -156,14 +261,18 @@ function growthDecisionHealth(array $p,array $s,array $windows,array $options,?i
         $signals[]='retained_value_decline_review';
     if (!$history['positive_events']&&!$p['valid_local_orders']&&!$review) $signals[]='first_buy_review';
     if ($history['subscription_events']>1) $signals[]='loyalty_review';
+    $reserved=$uid!==null&&($policy['summary']['reservations_provided']??false)?isset($policy['reserved'][$uid]):null;
+    $test=$uid!==null&&($policy['summary']['test_accounts_provided']??false)?isset($policy['tests'][$uid]):null;
+    $retention=growthDecisionRetention($p,$s,$history,$cutoff,$review,$sameComparable,$current,$previous,$reserved,$test);
+    if (in_array($retention['risk'],['at_risk','overdue','long_overdue'],true))
+        $signals[]='retention_'.$retention['risk'];
+    if ($retention['loyalty']==='regular_repeat') $signals[]='regular_repeat_review';
     if (!$signals) $signals[]='no_specific_action';
     // Keep multiple reasons, rank the first observed reason in the chosen
     // ordering. No score is interpreted as churn probability or uplift.
     $ordered=array_values(array_intersect($options['priority'],$signals));
-    $reserved=$uid!==null&&($policy['summary']['reservations_provided']??false)?isset($policy['reserved'][$uid]):null;
-    $test=$uid!==null&&($policy['summary']['test_accounts_provided']??false)?isset($policy['tests'][$uid]):null;
     return ['customer_id'=>$p['customer_id'],'rank'=>array_search($ordered[0],$options['priority'],true)+1,
-        'signals'=>$ordered,'primary_signal'=>$ordered[0],'customer'=>$p,'periods'=>['current'=>$current,'previous'=>$previous],
+        'retention'=>$retention,'signals'=>$ordered,'primary_signal'=>$ordered[0],'customer'=>$p,'periods'=>['current'=>$current,'previous'=>$previous],
         'full_comparable_registration_windows'=>$mature,'retained_history_review'=>$review,
         'observed_customer_value_toman'=>$history['retained_net_toman'],'observed_history'=>$history,
         'observed_value_basis'=>'dated_native_owner_match_and_registration_compatible_legacy_uid_proxy',
@@ -220,6 +329,54 @@ function growthDecisionCompare(array $h,array $terms,int $cutoff): array {
         'limitations'=>['not_native_payable_or_eligibility_verification','historical_net_not_single_payment_or_cash',
             'duration_normalization_not_forecast','no_measured_usage','displacement_not_incremental_profit','prospective_assumptions_not_observed_causal_effect']];
 }
+// Compare like-for-like stored offers only. The Native quote remains
+// authoritative for current eligibility, capacity and customer pricing.
+function growthDecisionPlanChoice(array $rows,array $retention): ?array {
+    $base=null;$choices=[];
+    foreach ($rows as $r) {
+        if ($r['server_id']!==$retention['last_server_id']||$r['raw_active_flag']!==1||
+            $r['server_active_flag']!==1||$r['category_active_flag']!==1||
+            !($r['stored_catalogue_price_toman']>0&&$r['stored_volume_bytes']>0&&$r['stored_duration_seconds']>0)) continue;
+        $item=array_intersect_key($r,array_flip(['plan_id','server_id','category_id','stored_catalogue_price_toman',
+            'stored_volume_bytes','stored_duration_seconds']));
+        if ($r['plan_id']===$retention['last_plan_id']) $base=$item;
+        $choices[]=$item;
+    }
+    if ($base===null) return null;
+    $best=null;$key=null;
+    foreach ($choices as $item) {
+        if ($item['category_id']!==$base['category_id']) continue;
+        $volume=$item['stored_volume_bytes']<=>$base['stored_volume_bytes'];
+        $term=$item['stored_duration_seconds']<=>$base['stored_duration_seconds'];
+        $price=$item['stored_catalogue_price_toman'];
+        $match=match($retention['plan_review']) {
+            'compare_more_volume'=>$volume>0&&$term>=0,
+            'compare_longer_term'=>$term>0&&$volume>=0,
+            'compare_duration_and_allowance'=>$volume>0&&$term>0,
+            'compare_lower_cost'=>$price<$base['stored_catalogue_price_toman']&&$term>=0,
+            'compare_last_plan'=>$item===$base,
+            default=>false
+        };
+        $order=[$price,-$item['stored_volume_bytes'],-$item['stored_duration_seconds'],$item['plan_id']];
+        if ($match&&($key===null||$order<$key)) {$best=$item;$key=$order;}
+    }
+    return ['reference'=>$base,'candidate'=>$best,'reason'=>$retention['plan_review']];
+}
+
+function growthDecisionPlanContext(array $config,string $instance,array $results): array {
+    $h=$results[$instance]['decision']['page']['rows'][0]['retention']??null;
+    $out=['ok'=>!isset($results[$instance]['error']),'instance'=>$instance,'comparison'=>null,
+        'basis'=>'current_stored_catalogue_requires_native_quote','launch_authorized'=>false];
+    if (!$h||!$h['plan_review']||!$h['last_server_id']||!$h['last_plan_id']) return $out;
+    $catalogue=growthCatalogueRun($config,$instance,(object)['server_id'=>$h['last_server_id'],'active'=>true,'limit'=>PHP_INT_MAX]);
+    $source=((array)$catalogue['instances'])[$instance]??null;
+    if (!$source||isset($source['error'])||$source['source_id']!==$results[$instance]['source']['source_id'])
+        throw new RuntimeException('decision_catalogue_unavailable');
+    $out['source_cutoff']=$source['source_cutoff'];
+    $out['comparison']=growthDecisionPlanChoice($source['page']['rows'],$h);
+    return $out;
+}
+
 function growthDecisionRun(array $config,?string $selected,mixed $raw,?array &$selection=null): array {
     $q=growthDecisionInput($raw,$selected);$options=$q['purchase'];$options['decision']=$q['decision'];
     if ($selection!==null) $options['decision']['collect_selection']=true;
@@ -251,6 +408,7 @@ function growthDecisionRun(array $config,?string $selected,mixed $raw,?array &$s
     foreach ($q['context'] as $which) {
         try {
             $r=match($which) {
+                'plan_options'=>growthDecisionPlanContext($config,$selected,$results),
                 'acquisition'=>growthIntelligenceRun($config,$selected,$options['days']),
                 'economics'=>growthOpportunitiesRun($config,$selected),
                 'campaigns'=>growthExperimentRun($config,$selected,$options['days'][0],$q['campaign'],true)

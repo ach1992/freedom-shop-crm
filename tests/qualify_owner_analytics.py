@@ -137,6 +137,8 @@ def qualify_decision_workspaces(web,cookie,token,api):
         assert data["population"]==expected["instances"]["fixture"]["decision"]["population"]
         assert data["population"]["current_observed_net_toman"]==net,data["population"]
         assert source["periods"][0]["current"]["start"]==end-days*86400
+        assert "<details><summary>Retention · " in body and "Estimated next purchase" in body and "Suggested review" in body
+        assert sum(data["retention_counts"].values())==data["population"]["current_accounts"]
         assert "Applied observation scope" in body and "Previous:" in body
         assert "Applied request" in body and f"Days: {days}</li>" in body and "View: ranked</li>" in body
         assert f'Current observed net (Toman)</h2>' in body and f'class="overview-number">{net:,}</strong>' in body

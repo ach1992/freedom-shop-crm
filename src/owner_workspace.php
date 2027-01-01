@@ -181,6 +181,7 @@ function growthOwnerWorkspaceForm(array $config,array $principal,array $route,st
             $covered=array_merge($covered,$keys);
             $active=array_intersect_key($values,array_fill_keys($keys,true));
             $html.='<details class="analytics-options"'.(growthOwnerFormHasInput($active)?' open':'').'><summary>'.growthOwnerEscape($label).'</summary>'.
+                ($label==='Review signals'?'<p class="help">Retention at risk covers expiring accounts. Overdue and long overdue cover customers without a valid local order. Select any combination to review.</p>':'').
                 growthOwnerFormSection($displaySchema,$keys,$values).'</details>';
         }
         $html.=growthOwnerFormSection($displaySchema,array_diff(array_keys((array)$displaySchema['properties']),$covered),$values);
@@ -468,6 +469,22 @@ function growthOwnerOpportunitySignals(string $instance,array $signals,string $c
         ' · '.growthOwnerLink('Preview an explicit audience',['view'=>'campaigns','command'=>'audience_preview','instance'=>$instance]).'</p></section>';
     return $html;
 }
+function growthOwnerRetention(array $r): string {
+    if (!$r) return '';
+    $label=static fn(string $key)=>growthOwnerEscape(growthOwnerLabel((string)($r[$key]??'unknown')));
+    $days=static fn($seconds)=>$seconds===null?'Unknown':growthOwnerEscape(round($seconds/86400,1)).' days';
+    return '<details><summary>Retention · '.$label('risk').'</summary>'.
+        '<p>Reasons: '.growthOwnerEscape(implode(' · ',array_map('growthOwnerLabel',$r['reasons']))).'</p>'.
+        '<p>Estimated next purchase: '.growthOwnerCampaignTime($r['expected_purchase_at']).
+        '<br>Typical interval: '.$days($r['median_gap_seconds']).' · Tolerance: '.$days($r['tolerance_seconds']).
+        '<br>Days past estimate: '.growthOwnerDisplayValue($r['delay_days']).
+        '<br>Purchase dates sampled: '.growthOwnerDisplayValue($r['sample_occasions']).
+        ($r['legacy_proxy']?' (includes legacy UID evidence)':'').
+        '<br>Loyalty: '.$label('loyalty').'<br>Net change (Toman): '.growthOwnerDisplayValue($r['net_change_toman']).
+        '<br>Suggested review: '.$label('action').($r['plan_review']?'<br>Plan: '.$label('plan_review'):'').
+        '</p><small class="muted">Based on purchases and local orders. No contact clearance.</small></details>';
+}
+
 /** Use the existing ranked decision response; never score or select a
  * population in the presentation layer. */
 function growthOwnerDecisionPage(array $page,string $instance): string {
@@ -477,7 +494,7 @@ function growthOwnerDecisionPage(array $page,string $instance): string {
         $r=(array)$entry;$id=$r['customer_id']??null;$contact=(array)($r['contact_context']??[]);
         $current=(array)($r['periods']['current']??[]);$previous=(array)($r['periods']['previous']??[]);
         $html.='<tr><th scope="row">'.(is_int($id)&&$id>0?growthOwnerLink('#'.$id,growthOwnerCustomerTarget($instance,$id,'profile',[])):growthOwnerDisplayValue($id)).'</th>'.
-            '<td>'.growthOwnerEscape(growthOwnerLabel((string)($r['primary_signal']??'unknown'))).'</td>'.
+            '<td>'.growthOwnerEscape(growthOwnerLabel((string)($r['primary_signal']??'unknown'))).growthOwnerRetention((array)($r['retention']??[])).'</td>'.
             '<td>'.growthOwnerEscape(implode(' · ',array_map('growthOwnerLabel',$r['signals']??[]))).'</td>'.
             '<td>Current: '.growthOwnerAnalyticsExact($current['retained_positive_service_net_toman']??null).'<br>Previous: '.growthOwnerAnalyticsExact($previous['retained_positive_service_net_toman']??null).'<br><small class="muted">'.(($current['financial_coverage_complete']??null)===true&&($previous['financial_coverage_complete']??null)===true?'Financial coverage complete':'Coverage incomplete or unknown').'</small></td>'.
             '<td>Protected: '.growthOwnerDisplayValue($contact['known_protected_experiment']??null).'<br>Test: '.growthOwnerDisplayValue($contact['known_test_account']??null).'</td>'.

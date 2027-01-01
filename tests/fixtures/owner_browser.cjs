@@ -379,6 +379,9 @@ function expectedFirstBuy(facts,cutoff,days) {
     await decision.getByRole('button',{name:'30 days',exact:true}).click();
     await decision.getByRole('button',{name:'View results',exact:true}).click();
     await page.getByRole('heading',{name:'Applied observation scope',exact:true}).waitFor();
+    const retention=page.locator('details > summary').filter({hasText:'Retention · '}).first();
+    await retention.click();
+    assert.ok(await retention.locator('..').getByText(/Estimated next purchase/).isVisible());
     await checkLayout('decision-evidence-desktop',1440);
     await checkLayout('decision-evidence-narrow',320);
     await page.locator('details.workspace-request > summary').click();

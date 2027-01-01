@@ -213,6 +213,45 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
         result=subprocess.run(["php","-r",code],cwd=ROOT,env=env,
             input=json.dumps(dict(config=custom,query=q)),text=True,capture_output=True,check=True,timeout=150)
         return json.loads(result.stdout)
+    # A retained buyer paid every 20 days. A newer add-on is not a new
+    # subscription. History can arrive out of order or twice on one day.
+    test_uid=876500077
+    user(test_uid,400)
+    for age in [47,67,27,47]:
+        pay(test_uid,age,100,days=20,volume=10)
+    pay(test_uid,1,30,kind="INCREASE_VOLUME_1",volume=3)
+    def retention():
+        return row(decision(dict(customer_id=test_uid,days=30)))["retention"]
+    risk=retention()
+    assert risk["legacy_proxy"] and risk["sample_occasions"]==3 and risk["median_gap_seconds"]==20*DAY,risk
+    assert risk["expected_purchase_at"]==now-7*DAY and risk["risk"]=="overdue",risk
+    assert risk["plan_review"]=="compare_more_volume" and not risk["contact_authorized"]
+    sql("INSERT INTO server_categories(id,title,active) VALUES(1,'Fixture',1)",db)
+    sql("UPDATE server_info SET active=1 WHERE id=2",db)
+    plan_query=dict(customer_id=test_uid,days=30,context=["plan_options"])
+    options=decision(plan_query,raw=True)["context"]["plan_options"]
+    assert options["comparison"]["candidate"]["plan_id"]==8 and not options["launch_authorized"],options
+    sql("UPDATE server_categories SET active=0 WHERE id=1",db)
+    assert decision(plan_query,raw=True)["context"]["plan_options"]["comparison"] is None
+    sql("DELETE FROM server_categories WHERE id=1",db)
+    assert not decision(dict(context=["plan_options"]),raw=True,ok=False)["ok"]
+    query_risk=dict(signals=["retention_overdue"],days=30)
+    assert test_uid in collect_selection(query_risk)["ids"]
+    sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date{oc}) VALUES({test_uid},'fixture',7,2,'fixture',{now+3*DAY},'fixture',100,1,'{now}'{ov})",db)
+    assert retention()["risk"]=="at_risk",retention()
+    assert test_uid not in collect_selection(query_risk)["ids"]
+    sql(f"UPDATE orders_list SET expire_date={now+100*DAY} WHERE userid={test_uid}",db)
+    assert retention()["risk"]=="covered",retention()
+    sql(f"DELETE FROM orders_list WHERE userid={test_uid}",db)
+    pay(test_uid,1,100,volume=10,days=20)
+    assert retention()["risk"]=="within_tolerance"
+    report=decision(dict(customer_id=test_uid,days=5,end_exclusive=now+1))["decision"]
+    assert report["retention_counts"]=={"within_tolerance":1}
+    before=report["backtest"]["retrospective_windows"]["current"]
+    assert before["timing_within_tolerance"]["observed_next_subscription"]==1,before
+    sql(f"DELETE FROM pays WHERE user_id={test_uid}",db)
+    sql(f"DELETE FROM users WHERE userid={test_uid}",db)
+    print("PASS retention: selection, delayed repeat, add-on, renewal risk, coverage and recovery",flush=True)
     qualify_decision_page_parity(decision,collect_selection,now,
         [uid,active_uid,quiet_uid,876500020,876500023,876500024,876500025,876500026])
     # Correctly hashed but inconsistent promotion facts don't erase sale or
