@@ -328,7 +328,12 @@ function growthApiSelectionSchema(): array {
         $q=$query[$kind];unset($q['properties']->limit,$q['properties']->offset);
         if ($kind==='decision_intelligence')
             $q['properties']->context=growthApiList(growthApiEnum(array_values(array_diff(GROWTH_DECISION_CONTEXT,['plan_options']))));
-        $forms[]=growthApiObject(['kind'=>growthApiEnum([$kind]),'query'=>$q],['kind']);
+        $fields=['kind'=>growthApiEnum([$kind]),'query'=>$q];
+        if ($kind==='decision_intelligence')
+            $fields['split']=growthApiObject(['seed'=>['type'=>'string','minLength'=>1],
+                'arm'=>growthApiEnum(['treatment','control']),'treatment_basis_points'=>growthApiInteger()+['maximum'=>10000]],
+                ['seed','arm','treatment_basis_points'])+['description'=>'Optional deterministic arm over the complete matched population. Verify identical pool and assignment digests across arms. No conflict screen, reservation or contact clearance.'];
+        $forms[]=growthApiObject($fields,['kind']);
     }
     return ['oneOf'=>$forms,'description'=>'Select the complete matching set, not a page. A changed membership invalidates the source-bound handle.'];
 }

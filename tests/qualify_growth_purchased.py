@@ -270,7 +270,9 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     sql(f"UPDATE orders_list SET autoRenew='off' WHERE userid={test_uid}",db)
     sql(f"DELETE FROM pays WHERE user_id={test_uid} AND request_date<{now-120*DAY}",db)
     assert "first_renewal_review" in row(decision(long_query))["signals"]
-    pay(test_uid,3,75,state="expired")
+    expired=pay(test_uid,3,75,state="expired")
+    assert "repeat_abandoned_review" not in row(decision(long_query))["signals"]
+    sql(f"UPDATE pays SET checkout_draft_context=JSON_OBJECT('version',1) WHERE id={expired}",db)
     assert "repeat_abandoned_review" in row(decision(long_query))["signals"]
     pay(test_uid,2,60,days=30,volume=10)
     recovery=row(decision(long_query))
