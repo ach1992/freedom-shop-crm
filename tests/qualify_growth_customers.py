@@ -383,7 +383,7 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
     sql(f"""INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,operation_id,
             effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,
             requested_expire,requested_bytes,request_sha256,state,order_id)
-            VALUES(98701,'service_operation','98701',{uid},2,LPAD('98701',32,'0'),'create',2,'fixture',
+            VALUES(98701,'service_operation','98701',{uid},2,LPAD('98701',32,'0'),'create',2,'pg:{PRIVATE}',
             REPEAT('b',64),7,'fixture98701',{now+86400},100,REPEAT('c',64),'local_recorded',98701);
             INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,provider_effect_id)
             VALUES(98701,{uid},'',7,2,'fixture98701',{now+86400},'',0,1,'0',98701)""",db)
@@ -392,6 +392,10 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
         assert result["page"]["rows"][0]["coverage_type"]==kind,result
         assert result["customer"]["valid_paid_orders"]==paid,result
     check("paid_purchase",1)
+    sql("UPDATE service_effects SET target_key='wrong' WHERE id=98701",db)
+    check("unknown",0)
+    assert not invoke("decision_intelligence","main",dict(customer_id=uid))["decision"]["signal_counts"]["renewal_review"]
+    sql(f"UPDATE service_effects SET target_key='pg:{PRIVATE}' WHERE id=98701",db)
     sql("UPDATE service_effects SET actor_userid=1 WHERE id=98701",db)
     check("unknown",0)
     sql(f"""UPDATE service_effects SET source_kind='free_trial',source_ref='trial:{uid}',ordinal=1,
@@ -400,16 +404,52 @@ def qualify_customers(cfg, call, sql, cli, env, native, tables, work, *, api=Fal
            sealed_payload,payload_sha256,state,part_count)
            VALUES(1,98701,98701,{uid},REPEAT('e',64),'fixture',REPEAT('c',64),'acknowledged',1)""",db)
     check("public_trial",0)
+    sql("UPDATE orders_list SET amount=100,provider_effect_id=NULL WHERE id=98701",db)
+    check("unknown",0)  # Missing forward link must not promote trial to a paid proxy.
+    sql("UPDATE orders_list SET amount=0,provider_effect_id=98701 WHERE id=98701",db)
     operation(uid,owner,98702,10,100,kind="RENEW",order_id=98702)
     check("public_trial",0)
     operation(uid,owner,98703,8,100,kind="RENEW",order_id=98701)
     check("paid_renewal",1)
+    sql("UPDATE service_operations SET quote_sha256=REPEAT('a',64) WHERE id=98703",db)
+    check("unknown",0)
     operation(uid,owner,98704,7,100,kind="RENEW",order_id=98701,valid=False)
     check("unknown",0)
     operation(uid,owner,98705,5,100,kind="RENEW",source="automatic_renewal",order_id=98701)
     check("paid_renewal",1)
     operation(uid,owner,98706,3,100,kind="RENEW",order_id=98701,refund=100)
     check("unknown",0)
+    # Legacy creation links must be verifiable even on a changed catalogue.
+    old=pay(uid,30,75,plan=7)
+    sql(f"""INSERT INTO service_effects(id,pay_row_id,ordinal,operation_id,effect_kind,target_server_id,
+        target_key,endpoint_sha256,plan_id,remote_username,requested_expire,requested_bytes,
+        request_sha256,state,order_id,provider_operation_marker)
+        VALUES(98709,{old},1,LPAD('98709',32,'0'),'create',2,'fixture',REPEAT('b',64),7,
+        'fixture98709',{now+86400},100,REPEAT('c',64),'local_recorded',98709,CONCAT('achbot:v1:',LPAD('98709',32,'0')));
+        INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,provider_effect_id)
+        VALUES(98709,{uid},'',8,2,'fixture98709',{now+86400},'',75,1,'0',98709)""",db)
+    check("legacy_paid_purchase",1)
+    sql("UPDATE service_effects SET provider_operation_marker=NULL WHERE id=98709",db)
+    check("unknown",0)
+    sql("""UPDATE service_effects SET source_kind='legacy_migration',effect_kind='adopt',order_id=NULL,
+           pay_row_id=NULL,provider_state='linked',provider_remote_user_id=72,provider_remote_created_at='fixture',
+           provider_reference_id=id WHERE id=98709;
+           UPDATE orders_list SET provider_remote_user_id=72,provider_remote_created_at='fixture' WHERE id=98709""",db)
+    check("legacy_amount_proxy",1)
+    sql("UPDATE orders_list SET provider_remote_user_id=73 WHERE id=98709",db)
+    check("unknown",0)
+    if scale:
+        sql(f"""INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date)
+            SELECT seq,900000000+seq,'',7,2,'fixture',{now+3*86400},'',0,1,'0' FROM seq_1_to_20000;
+            INSERT INTO pays(hash_id,user_id,type,order_id,price,request_date,state)
+            SELECT CONCAT('coverage-',seq),900000000+seq,'RENEW_ACCOUNT',seq,50,{now}-86400,'approved'
+            FROM seq_1_to_10000""",empty)
+        start=time.monotonic()
+        d=invoke("decision_intelligence","empty",dict(days=90,view="summary"))["decision"]
+        p=d["population"]
+        assert (p["valid_paid_accounts"],p["valid_unknown_accounts"],p["valid_trial_accounts"])==(10000,10000,0),p
+        assert d["signal_counts"]["renewal_review"]==10000
+        print(f"PASS coverage scale: 40k accounts, 20k orders, 10k renewals in {time.monotonic()-start:.2f}s",flush=True)
     print("PASS exact Native order, zero allocation, owner mismatch, checkout/auto renewal and net proof",flush=True)
 
 

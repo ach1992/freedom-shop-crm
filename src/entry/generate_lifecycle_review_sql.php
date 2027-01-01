@@ -109,11 +109,25 @@ function growthOrderCoverageSql(array $sources,int $now,string $scope,bool $deta
             AND (".$s['predicate'].") AND (".$s['amount'].")>0
             AND (".$s['date'].") BETWEEN 1 AND $now)";
     };
-    $buy=$sale('checkout',"o.id=CAST(x.source_ref AS UNSIGNED) AND CAST(o.id AS CHAR)=x.source_ref
+    // Mirror Native immutable quote binding. Comparing JSON tokens as
+    // binary text keeps strings and fractional values out of integer IDs.
+    $integer=static fn(string $key,string $column): string=>
+        "BINARY JSON_EXTRACT(o.quote_payload,'$.request.$key')=BINARY CAST($column AS CHAR)";
+    $bound="BINARY SHA2(o.quote_payload,256)=BINARY o.quote_sha256
+        AND JSON_TYPE(JSON_EXTRACT(o.quote_payload,'$.target'))='OBJECT'
+        AND BINARY JSON_VALUE(o.quote_payload,'$.request.kind')=BINARY o.kind
+        AND ".$integer('price','o.price_toman')." AND ".$integer('order_id','o.subject_order_id')."
+        AND ".$integer('server_id','o.target_server_id');
+    $buy=$sale('checkout',"$bound AND o.id=CAST(x.source_ref AS UNSIGNED) AND BINARY CAST(o.id AS CHAR)=BINARY x.source_ref
+        AND x.reserved_count=0 AND o.subject_order_id=0 AND o.target_server_id=x.target_server_id
+        AND BINARY JSON_VALUE(o.quote_payload,'$.target.physical')=BINARY x.target_key
+        AND ".$integer('quantity','o.reserved_count')." AND ".$integer('plan_id','x.plan_id')."
         AND o.user_row_id=cu.id AND o.kind='BUY' AND x.ordinal BETWEEN 1 AND CAST(o.reserved_count AS SIGNED)-o.cancelled_count");
     $legacy=$sale('historical',"p.id=x.pay_row_id AND p.type='BUY_SUB' AND p.plan_id=x.plan_id
-        AND p.server_id=x.target_server_id AND x.ordinal BETWEEN 1 AND GREATEST(p.agent_count,1)");
-    $renew="o.id=rn.id AND o.user_row_id=cu.id AND o.subject_order_id=ob.id AND o.kind='RENEW'";
+        AND p.plan_id>0 AND p.server_id>0 AND p.agent_count>=0 AND p.server_id=x.target_server_id
+        AND BINARY x.operation_id REGEXP '^[a-f0-9]{32}$'
+        AND BINARY x.provider_operation_marker=BINARY CONCAT('achbot:v1:',x.operation_id) AND x.ordinal BETWEEN 1 AND GREATEST(p.agent_count,1)");
+    $renew="$bound AND o.id=rn.id AND o.user_row_id=cu.id AND o.subject_order_id=ob.id AND o.kind='RENEW'";
     $manual=$sale('checkout',$renew);$auto=$sale('automatic',$renew);
     $historical=$sale('historical',"p.id=lr.id AND p.type='RENEW_ACCOUNT'");
     // Only customer reports have trial_claims access. Other readers need
@@ -139,13 +153,19 @@ SQL:'';
  WHEN ob.provider_effect_id IS NULL THEN IF(ob.amount>0 AND
    NOT EXISTS (SELECT 1 FROM service_effects rev WHERE rev.order_id=ob.id),'legacy_amount_proxy','unknown')
  WHEN x.id IS NULL THEN 'unknown'
+ WHEN x.source_kind='legacy_migration' AND x.effect_kind='adopt'
+   AND x.actor_userid IS NULL AND x.pay_row_id IS NULL AND x.ordinal=1 AND x.reserved_count=0
+   AND x.provider_reference_id=x.id AND x.provider_state IN ('linked','mutating')
+   AND x.provider_remote_user_id=ob.provider_remote_user_id
+   AND BINARY x.provider_remote_created_at=BINARY ob.provider_remote_created_at
+   AND BINARY x.remote_username=BINARY ob.remark AND ob.amount>0 THEN 'legacy_amount_proxy'
+ WHEN x.effect_kind<>'create' OR x.order_id IS NULL OR x.order_id<>ob.id THEN 'unknown'
  WHEN x.source_kind='service_operation' AND x.actor_userid=ob.userid AND x.pay_row_id IS NULL AND $buy THEN 'paid_purchase'
  WHEN x.source_kind IS NULL AND x.actor_userid IS NULL AND x.source_ref IS NULL AND $legacy THEN 'legacy_paid_purchase'
  $trial
  ELSE 'unknown' END coverage_type
  FROM orders_list ob$scope JOIN users cu ON cu.userid=ob.userid
- LEFT JOIN service_effects x ON x.id=ob.provider_effect_id AND x.order_id=ob.id
-   AND x.effect_kind='create' AND x.state='local_recorded'
+ LEFT JOIN service_effects x ON x.id=ob.provider_effect_id AND x.state='local_recorded'
  LEFT JOIN service_operations rn ON rn.id=(SELECT ro.id FROM service_operations ro
    WHERE ro.subject_order_id=ob.id AND ro.kind='RENEW' AND ro.stage='completed'
    ORDER BY COALESCE(ro.successful_at_us,UNIX_TIMESTAMP(ro.created_at)*1000000) DESC,ro.id DESC LIMIT 1)
