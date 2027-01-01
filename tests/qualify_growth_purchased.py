@@ -272,7 +272,7 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
     assert "first_renewal_review" in row(decision(long_query))["signals"]
     expired=pay(test_uid,3,75,state="expired")
     assert "repeat_abandoned_review" not in row(decision(long_query))["signals"]
-    sql(f"UPDATE pays SET checkout_draft_context=JSON_OBJECT('version',1) WHERE id={expired}",db)
+    sql(f"UPDATE pays SET payid=NULL,checkout_draft_context=JSON_OBJECT('version',1) WHERE id={expired}",db)
     assert "repeat_abandoned_review" in row(decision(long_query))["signals"]
     pay(test_uid,2,60,days=30,volume=10)
     recovery=row(decision(long_query))
@@ -381,7 +381,7 @@ def qualify_purchased(custom,writer,invoke,detail,user,pay,operation,sql,env,nat
         summary=decision(dict(days=180,end_exclusive=now+1,view="summary"),key="empty")["decision"]
         summary_seconds=time.monotonic()-started
         assert summary["page"] is None
-        for field in ("population","signal_counts","matched","backtest"):
+        for field in ("population","signal_counts","retention_counts","matched","backtest"):
             assert health[field]==summary[field],field
         assert len(json.dumps(summary))<len(json.dumps(health))
         print(f"PASS summary parity: ranked {len(json.dumps(health))} bytes/{ranked_seconds:.3f}s; summary {len(json.dumps(summary))} bytes/{summary_seconds:.3f}s",flush=True)
