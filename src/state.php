@@ -6,7 +6,7 @@ declare(strict_types=1);
 // The meaning of a retained aggregate is independent of the wire envelope
 // and source identity. An upgrade must not present an old calculation as
 // current merely because its timestamp is recent. Preserve last-good data.
-const GROWTH_SNAPSHOT_SEMANTICS='native_completed_legacy_sales_v2';
+const GROWTH_SNAPSHOT_SEMANTICS='order_level_paid_coverage_v3';
 
 function growthStateTable(string $kind): string {
     return match($kind) {'refresh'=>'growth_instance_state','review'=>'growth_review_state',
